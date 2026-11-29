@@ -502,14 +502,15 @@ For record rain, the Bihoro sample includes an estimated one-hour total near the
 
 ### Follow a municipality while the collector runs
 
-Start the collector and local dev server in separate terminals, using the same archive path. This example follows heavy-rain bulletins for Nago City.
+Start the local drill console and the JMA collector together. This example collects the R06 heavy-rain product and follows Nago City.
 
 ```sh
 mkdir -p .jma-replay
-python3 scripts/archive_jma.py capture --watch .jma-replay/bulletins.sqlite weather '気象警報・注意報（Ｒ０６）（大雨）'
-npm run dev -- --follow-archive .jma-replay/bulletins.sqlite rain 4720900
+npm run dev -- --collect-and-follow .jma-replay/bulletins.sqlite rain 4720900
 ```
 
-Open `/demo`. The console rereads yesterday’s and today’s JST bulletins every minute while the page is open. **Refresh saved bulletins** checks again on demand. The count of pending downloads covers the entire selected product. Reports that omit the selected municipality add no bulletin. To follow landslides, select `landslide` and collect `気象警報・注意報（Ｒ０６）（土砂）`.
+The command creates or reopens the SQLite archive and starts the console as soon as the database is ready. It checks the fast weather feed at most once per minute, checks the long-term feed on startup and hourly, and downloads up to five queued reports per poll. The terminal shows saved URLs, pending counts and feed errors. Collection continues while the browser is closed. Ctrl-C stops both processes. If a separate collector already writes the archive, use `--follow-archive` to open just the console.
+
+Open `/demo`. The console rereads yesterday’s and today’s JST bulletins every minute while the page is open. **Refresh saved bulletins** checks again on demand. The count of pending downloads covers the entire selected product. Reports that omit the selected municipality add no bulletin. Use `landslide` in the same command to collect and follow the R06 landslide product.
 
 To replay a fixed period as reports arrive, append `2026-11-27 2026-11-28` to the dev command. Choose an issue time and select **Replay selected bulletin** to rehearse it. A refresh preserves the selected bulletin while its source digest is available. Issuances use the existing two-stage municipal preview. Cancellations display their original status with zero deliveries. Archive conflicts and read errors suspend the preview until the archive can be read again.

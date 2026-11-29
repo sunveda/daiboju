@@ -1,7 +1,8 @@
 // Local development: the production server with safe defaults (in-memory store, dry-run channels).
 // Reads .env.local if present.  npm run dev  →  http://localhost:3000
 import { existsSync, readFileSync } from 'node:fs';
-import { execFile, execFileSync } from 'node:child_process';
+import { execFile, execFileSync, spawn } from 'node:child_process';
+import { createInterface } from 'node:readline';
 import { promisify } from 'node:util';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -22,6 +23,7 @@ process.env.PORT ||= '3000';
 process.env.ALLOWED_ORIGINS ||= `https://sunveda.tech,http://localhost:${process.env.PORT}`;
 
 // Load local archives only from the operator's command line, before serving requests.
+let collectMunicipal;
 if (process.argv.length > 2) {
   const [option, ...args] = process.argv.slice(2);
   const { SCENARIOS, archivedRainScenarios, archivedMunicipalHistory, archivedAreaScenario } = await import('../api/_lib/drills.js');
@@ -54,7 +56,7 @@ if (process.argv.length > 2) {
     const label = `Replay archived ${hazard} reports · ${count} municipal areas · ${range} JST · ${pendingDownloads} pending for this product`;
     SCENARIOS[`jma-local-${hazard}-areas`] = archivedAreaScenario(label, municipalTimelines, hazard);
     console.log(label);
-  } else if (option === '--follow-archive' && [3, 4, 5].includes(args.length)) {
+  } else if (['--follow-archive', '--collect-and-follow'].includes(option) && [3, 4, 5].includes(args.length)) {
     const [database, hazard, code, from, to = from] = args;
     if (!['rain', 'landslide'].includes(hazard) || !/^\d{7}$/.test(code))
       throw new Error('Choose rain or landslide and a seven-digit JMA municipal area code');
@@ -65,6 +67,7 @@ if (process.argv.length > 2) {
         throw new Error('Expected a date in YYYY-MM-DD form');
     }
     if (from > to) throw new Error('End date precedes start date');
+    if (option === '--collect-and-follow') collectMunicipal = { database, hazard };
     const { configureMunicipalFollow } = await import('../api/drill.js');
     const run = promisify(execFile);
     configureMunicipalFollow(hazard, code, async () => {
@@ -86,10 +89,55 @@ if (process.argv.length > 2) {
     SCENARIOS[`jma-local-${hazard}-history`] = scenario;
     console.log(`${scenario.label}. ${history.bulletins.length} bulletin(s), ${history.unlistedReports} report(s) in range omit this area.`);
   } else {
-    throw new Error('Usage: npm run dev -- --rain-report FILE or (--rain-history | --landslide-history) AREA_CODE FILE [FILE ...] or --archive-history DATABASE (rain | landslide) AREA_CODE START_DATE [END_DATE] or --follow-archive DATABASE (rain | landslide) AREA_CODE [START_DATE [END_DATE]] or --archive-areas DATABASE (rain | landslide) START_DATE [END_DATE] or --typhoon-history DATABASE AREA_CODE START_DATE [END_DATE]');
+    throw new Error('Usage: npm run dev -- --rain-report FILE or (--rain-history | --landslide-history) AREA_CODE FILE [FILE ...] or --archive-history DATABASE (rain | landslide) AREA_CODE START_DATE [END_DATE] or (--follow-archive | --collect-and-follow) DATABASE (rain | landslide) AREA_CODE [START_DATE [END_DATE]] or --archive-areas DATABASE (rain | landslide) START_DATE [END_DATE] or --typhoon-history DATABASE AREA_CODE START_DATE [END_DATE]');
   }
 }
 
 const { createServer } = await import('../server.mjs');
-createServer().listen(Number(process.env.PORT), () =>
-  console.log(`Daiboju dev server → http://localhost:${process.env.PORT}  (drill secret: ${process.env.DRILL_SECRET})`));
+const server = createServer();
+function listen() {
+  server.listen(Number(process.env.PORT), () =>
+    console.log(`Daiboju dev server → http://localhost:${server.address().port}  (drill secret: ${process.env.DRILL_SECRET})`));
+}
+
+if (collectMunicipal) {
+  const { database, hazard } = collectMunicipal;
+  const collector = spawn('python3', [join(root, 'scripts/archive_jma.py'), 'watch-municipal', '--parent-pipe', '--', database, hazard],
+    { stdio: ['pipe', 'pipe', 'inherit'] });
+  // The writer also observes EOF on stdin if the console is killed without a signal handler.
+  process.once('exit', () => collector.kill());
+  let stopping = false;
+  function stop(code) {
+    stopping = true;
+    process.exitCode = code;
+    collector.kill();
+    server.close();
+    server.closeAllConnections();
+  }
+  process.once('SIGINT', () => stop(130));
+  process.once('SIGTERM', () => stop(143));
+  collector.once('error', error => {
+    console.error('Could not start municipal collector:', error.message);
+    process.exitCode = 1;
+  });
+  collector.once('close', (code, signal) => {
+    if (!stopping) {
+      console.error(`Municipal collector stopped (${signal ?? code}). Closing the drill console.`);
+      stop(1);
+    }
+  });
+  let ready = false;
+  const output = createInterface({ input: collector.stdout });
+  output.on('line', line => {
+    if (stopping) return;
+    if (!ready) {
+      if (JSON.parse(line).ready !== true) throw new Error('Municipal collector did not initialize the archive');
+      ready = true;
+      listen();
+    } else {
+      console.log('[JMA]', line);
+    }
+  });
+} else {
+  listen();
+}
