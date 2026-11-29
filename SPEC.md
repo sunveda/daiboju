@@ -293,6 +293,21 @@ Save a copy of the official [随時 Atom feed](https://www.data.jma.go.jp/develo
 
 On 2026-11-29 the feed contained H27, R06 and other warning formats at the same time. A [Niigata H27 bulletin](https://www.data.jma.go.jp/developer/xml/data/20261129014820_0_VPWW54_150000.xml) reported information-kind version `1.2_2` and separate warning groups for prefectural, subdivision and municipal areas. The listener still needs a supported-format and geographic matching policy, update/cancellation handling and deduplication before live delivery. JMA publishes volcanic bulletins in the earthquake/volcano feed. [JMA feed guide](https://xml.kishou.go.jp/xmlpull.html)
 
+### Capture a report for replay
+
+Run the collector once with an exact Atom title and a private local archive path. The capture reports how many selected links remain pending. It defaults to one report per invocation. A later invocation can continue that queue even after the feed rotates. The collector uses the official weather or earthquake/volcano feed, sends the stored `Last-Modified` validator when available, and reuses reports by their full official XML URL. A changed title selection has its own feed validator. JMA describes the update cadence and download limits in its [feed guide](https://xml.kishou.go.jp/xmlpull.html).
+
+```sh
+mkdir -p .jma-replay
+archive=.jma-replay/bulletins.sqlite
+title='気象警報・注意報（Ｒ０６）（大雨）'
+python3 scripts/archive_jma.py capture "$archive" weather "$title" --limit 1
+report=$(python3 scripts/archive_jma.py list "$archive" weather "$title" | head -n 1)
+python3 scripts/archive_jma.py read "$archive" "$report" | python3 scripts/inspect_jma.py
+```
+
+On 2026-11-29 this procedure saved an [R06 heavy-rain report](https://www.data.jma.go.jp/developer/xml/data/20261129010554_0_VPWW55_260000.xml) with information-kind version `1.5_0`. The four groups contained 1, 2, 7 and 26 items. The saved bytes had SHA-256 `244d2caca088ff95a9e155befa4a1109ce6104021cc23efa69d24a52ffc5bf74`. These are properties of that specific report. The collector runs locally, independently of the listener. Version-specific warning mapping and two-stage drill replay remain open.
+
 ## 13. Sources
 
 - P2P地震情報 API v2 (JSON + WebSocket): https://mill.gitbook.io/p2pq_ts/
