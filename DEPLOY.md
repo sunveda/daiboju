@@ -73,3 +73,14 @@ With no Upstash variables set, subscribers are kept **in memory** in the single 
 ## Vercel (alternative)
 
 The same `api/` handlers also run on Vercel (`vercel.json`). There, the listener can't hold a WebSocket, so run `worker/` separately (it forwards to `/api/ingest`).
+
+
+## Alert stage metrics
+
+Filter application logs for JSON records whose `metric` is `alert_stage`. The server emits one after each completed stage, for both authenticated ingest and the drill console. Match stages using `eventKey` when they have the same source event ID. It is the SHA-256 of that ID. Early warnings and later bulletins with different IDs have different keys.
+
+- `drill`, `hazard`, `stage` and `areas` identify the exercise or live stage and the number of prefectures processed after filtering and deduplication.
+- `deliveries` counts channel sends accepted by a provider, simulated sends, expired destinations (`gone`) and errors. Provider acceptance does not confirm that a person received the alert.
+- `argon` counts successful and failed model attempts and language/prefecture pairs served directly by a fixed template. A failed attempt includes time spent waiting before fallback. `totalMs` is the sum of attempt durations, including parallel attempts. `maxMs` is the longest single attempt and is null when none ran.
+
+An area with zero subscribers can produce zero sends. A repeated, deduplicated stage can also log zero areas. A message discarded before the pipeline produces no stage record. Listener disconnect notifications still need an operational destination.
