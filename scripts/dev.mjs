@@ -23,11 +23,14 @@ process.env.ALLOWED_ORIGINS ||= `https://sunveda.tech,http://localhost:${process
 // Load local archives only from the operator's command line, before serving requests.
 if (process.argv.length > 2) {
   const [option, ...args] = process.argv.slice(2);
-  const { SCENARIOS, archivedRainScenarios, archivedMunicipalHistory } = await import('../api/_lib/drills.js');
+  const { SCENARIOS, VOLCANO_BULLETINS, archivedRainScenarios, archivedMunicipalHistory } = await import('../api/_lib/drills.js');
   const load = (script, params) => JSON.parse(execFileSync('python3', [join(root, 'scripts', script), ...params],
     { encoding: 'utf8', maxBuffer: 16 * 1024 * 1024 }));
   const converter = 'build_jma_rain_drill.py';
-  if (option === '--rain-report' && args.length === 1) {
+  if (option === '--volcano-report' && args.length === 1) {
+    const report = load('build_jma_volcano_drill.py', ['--municipal-bulletin', '--', ...args]);
+    VOLCANO_BULLETINS.set('jma-local-volcano', { label: `Preview locally loaded volcano bulletin · ${report.volcano.area} · ${report.issuedAt}`, report });
+  } else if (option === '--rain-report' && args.length === 1) {
     const added = archivedRainScenarios(load(converter, ['--archived-warnings', '--', ...args]));
     Object.assign(SCENARIOS, added);
     console.log(`Archived report: ${Object.keys(added).length} newly issued municipal warning(s) available for replay.`);
@@ -47,7 +50,7 @@ if (process.argv.length > 2) {
     SCENARIOS[`jma-local-${hazard}-history`] = scenario;
     console.log(`${scenario.label}. ${history.bulletins.length} bulletin(s), ${history.unlistedReports} report(s) in range omit this area.`);
   } else {
-    throw new Error('Usage: npm run dev -- --rain-report FILE or (--rain-history | --landslide-history) AREA_CODE FILE [FILE ...] or --archive-history DATABASE (rain | landslide) AREA_CODE START_DATE [END_DATE]');
+    throw new Error('Usage: npm run dev -- (--rain-report | --volcano-report) FILE or (--rain-history | --landslide-history) AREA_CODE FILE [FILE ...] or --archive-history DATABASE (rain | landslide) AREA_CODE START_DATE [END_DATE]');
   }
 }
 

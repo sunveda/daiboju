@@ -655,3 +655,28 @@ test('archived Nago landslide history stages only the newly issued level 4 warni
     assert.equal(saved.event.facts.bulletin.warning, 'レベル４土砂災害危険警報');
   }
 });
+
+test('volcano preview keeps local warning cancellations separate from continuing municipal responses', async () => {
+  const scenario = 'jma-kusatsu-shirane';
+  const catalog = await drill.GET().json();
+  assert.deepEqual(catalog.volcanoAreas[scenario].map(a => a.code), ['1042100', '1042500', '1042600']);
+  const run = (args) => drill.POST(post('/api/drill', { secret: 'drill-secret', scenario, ...args }));
+  for (const args of [{}, { areaCode: '10' }, { areaCode: 1042100 }, { areaCode: '1042600', bulletinId: 'other' }])
+    assert.equal((await run(args)).status, 400);
+  assert.equal((await run({ areaCode: '1042600', secret: 'wrong' })).status, 401);
+  for (const { code } of catalog.volcanoAreas[scenario]) {
+    const r = await (await run({ areaCode: code })).json();
+    assert.deepEqual([r.events, r.previews, r.deliveries], [[], [], []]);
+    const { volcano, municipality, issuedAt } = r.volcanoBulletin;
+    assert.equal(issuedAt, '2020-07-31T11:03:00+09:00');
+    assert.deepEqual([volcano.previousCode, volcano.code, volcano.condition], ['12', '11', '引下げ']);
+    assert.equal(municipality.code, code);
+    if (code === '1042100') {
+      assert.equal(municipality.warning, null);
+      assert.equal(municipality.response.condition, '継続');
+    } else {
+      assert.equal(municipality.warning.condition, '解除');
+      assert.equal(municipality.response.previousCode, '43');
+    }
+  }
+});

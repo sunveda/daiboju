@@ -46,6 +46,14 @@
 
   <p id="bulletin-detail" hidden></p>
 
+  <section class="card forecast" id="volcano-bulletin" hidden>
+    <h2 id="volcano-place"></h2>
+    <p id="volcano-time"></p>
+    <table><caption>Changes reported by JMA</caption>
+      <thead><tr><th scope="col">Scope</th><th scope="col">Previous</th><th scope="col">Published</th><th scope="col">Change</th></tr></thead>
+      <tbody id="volcano-changes"></tbody></table>
+  </section>
+
   <section class="card forecast" id="forecast" hidden>
     <h2>Typhoon wind forecast</h2>
     <p id="forecast-summary"></p>
@@ -71,32 +79,35 @@ const API = window.DAIBOJU_API || '';
 const esc = (s) => String(s ?? '').replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]);
 
 const safeLink = (u) => { try { const x = new URL(u, location.href); return ['https:', 'http:'].includes(x.protocol) ? x.href : '#'; } catch { return '#'; } };
-const { scenarios, bulletins = {}, municipalTimelines = {}, forecastAreas = {} } = await fetch(API + '/api/drill', { signal: AbortSignal.timeout(10000) }).then((r) => (r.ok ? r.json() : Promise.reject(new Error(`HTTP ${r.status}`)))).catch((err) => {
+const { scenarios, bulletins = {}, municipalTimelines = {}, forecastAreas = {}, volcanoAreas = {} } = await fetch(API + '/api/drill', { signal: AbortSignal.timeout(10000) }).then((r) => (r.ok ? r.json() : Promise.reject(new Error(`HTTP ${r.status}`)))).catch((err) => {
   $('status').textContent = `The Daiboju API is not reachable (${err.message}). Drills need a deployed API.`;
   return { scenarios: {} };
 });
 for (const [key, label] of Object.entries(scenarios)) {
   const b = Object.assign(document.createElement('button'), { className: 'btn' + (key === 'p2p-latest' ? ' ghost' : ' signal'), type: 'button', textContent: label });
-  if (forecastAreas[key]) {
+  if (forecastAreas[key] || volcanoAreas[key]) {
+    const isVolcano = Boolean(volcanoAreas[key]);
     const group = Object.assign(document.createElement('div'), { className: 'bulletin-choice' });
     const select = Object.assign(document.createElement('select'), { id: key + '-area' });
-    const areaLabel = Object.assign(document.createElement('label'), { htmlFor: select.id, textContent: 'JMA forecast area' });
-    select.add(new Option('Choose a forecast area', ''));
+    const areaLabel = Object.assign(document.createElement('label'), { htmlFor: select.id, textContent: isVolcano ? 'Municipality in the volcano bulletin' : 'JMA forecast area' });
+    select.add(new Option(isVolcano ? 'Choose a municipality' : 'Choose a forecast area', ''));
     const districts = new Map();
-    for (const area of forecastAreas[key]) {
+    for (const area of volcanoAreas[key] || forecastAreas[key]) {
+      const option = new Option(area.name + ' (' + area.code + ')', area.code);
+      if (isVolcano) { select.add(option); continue; }
       if (!districts.has(area.districtCode)) {
         const district = Object.assign(document.createElement('optgroup'), { label: area.district });
         districts.set(area.districtCode, district);
         select.append(district);
       }
-      districts.get(area.districtCode).append(new Option(area.name + ' (' + area.code + ')', area.code));
+      districts.get(area.districtCode).append(option);
     }
     select.onchange = () => {
       clearResults();
-      $('status').textContent = 'Select Preview to inspect the archived forecast.';
+      $('status').textContent = 'Select Preview to inspect the bulletin.';
     };
     b.onclick = () => {
-      if (!select.value) { select.focus(); $('status').textContent = 'Choose a forecast area first.'; return; }
+      if (!select.value) { select.focus(); $('status').textContent = select.options[0].textContent + '.'; return; }
       run(key, b, {areaCode: select.value});
     };
     group.append(areaLabel, select, b);
@@ -148,12 +159,33 @@ for (const [key, label] of Object.entries(scenarios)) {
 }
 
 function clearResults() {
+  $('volcano-bulletin').hidden = true;
   $('forecast').hidden = true;
   $('forecast-periods').open = false;
   $('alert-lanes').hidden = false;
   $('bulletin-detail').hidden = true;
   $('s1').replaceChildren();
   $('s2').replaceChildren();
+}
+
+function showVolcano({ volcano, municipality, issuedAt }) {
+  $('volcano-place').textContent = `[DRILL] ${volcano.area} · ${municipality.name} (${municipality.code})`;
+  $('volcano-time').textContent = 'JMA bulletin issued ' + issuedAt;
+  const rows = [['Volcano', volcano], ['Municipal warning', municipality.warning], ['Municipal response', municipality.response]];
+  $('volcano-changes').replaceChildren(...rows.map(([scope, change]) => {
+    const row = document.createElement('tr');
+    row.append(Object.assign(document.createElement('th'), { scope: 'row', textContent: scope }));
+    if (change) {
+      for (const value of [change.previousKind, change.kind, change.condition])
+        row.append(Object.assign(document.createElement('td'), { textContent: value, lang: 'ja' }));
+    } else {
+      row.append(Object.assign(document.createElement('td'), { colSpan: 3, textContent: 'Municipality not listed in this group' }));
+    }
+    return row;
+  }));
+  $('alert-lanes').hidden = true;
+  $('volcano-bulletin').hidden = false;
+  $('status').textContent = 'Volcano bulletin preview · 0 alerts sent';
 }
 
 function showForecast(forecast) {
@@ -185,6 +217,7 @@ async function run(scenario, button, selection = {}) {
     const res = await fetch(API + '/api/drill', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ secret: $('secret').value, scenario, ...selection }), signal: AbortSignal.timeout(90000) });
     const r = await res.json();
     if (!res.ok) throw new Error(r.error);
+    if (r.volcanoBulletin) { showVolcano(r.volcanoBulletin); return; }
     if (r.forecast) { showForecast(r.forecast); return; }
     const sent = r.deliveries.filter((d) => d.status === 'sent').length;
     const sim = r.deliveries.filter((d) => d.status === 'simulated').length;

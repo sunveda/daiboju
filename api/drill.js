@@ -2,7 +2,7 @@
 // Only subscribers who signed up with "drill" checked receive it, and every message is marked DRILL.
 // Returns the previews (what each language receives) for the stage demo screen.
 import { baseUrl, checkSecret, json, readJson } from './_lib/http.js';
-import { buildDrill, SCENARIOS } from './_lib/drills.js';
+import { buildDrill, SCENARIOS, VOLCANO_BULLETINS } from './_lib/drills.js';
 import { handleEvents } from './_lib/pipeline.js';
 import typhoon from './_lib/jma-typhoon-sample.json' with { type: 'json' };
 
@@ -16,9 +16,12 @@ export function GET() {
     bulletins,
     municipalTimelines: Object.fromEntries(Object.entries(SCENARIOS).filter(([, s]) => s.municipalTimelines)
       .map(([key, s]) => [key, s.municipalTimelines])),
+    volcanoAreas: Object.fromEntries(Array.from(VOLCANO_BULLETINS, ([key, { report }]) =>
+      [key, report.municipalities.map(({ code, name }) => ({ code, name }))])),
     forecastAreas: { [windScenario]: windAreas.map(({code, name, district, districtCode}) =>
       ({ code, name, district, districtCode })) },
     scenarios: {
+      ...Object.fromEntries(Array.from(VOLCANO_BULLETINS, ([key, { label }]) => [key, label])),
       [windScenario]: 'Preview JMA’s typhoon wind probabilities',
       ...Object.fromEntries(Object.entries(SCENARIOS).map(([key, scenario]) => [key, scenario.label])),
       'p2p-latest': 'Replay the latest real earthquake report',
@@ -30,6 +33,13 @@ export async function POST(request) {
   const body = await readJson(request);
   if (!checkSecret(body?.secret, 'DRILL_SECRET')) return json({ error: 'Wrong drill secret' }, 401);
   if (typeof body.scenario !== 'string') return json({ error: 'Unknown scenario' }, 400);
+  if (VOLCANO_BULLETINS.has(body.scenario)) {
+    const { municipalities, ...bulletin } = VOLCANO_BULLETINS.get(body.scenario).report;
+    const municipality = municipalities.find(area => area.code === body.areaCode);
+    if (!municipality || Object.hasOwn(body, 'bulletinId'))
+      return json({ error: 'Choose a municipality listed in the volcano bulletin' }, 400);
+    return json({ ok: true, volcanoBulletin: { ...bulletin, municipality }, events: [], previews: [], deliveries: [] });
+  }
   if (body.scenario === windScenario) {
     const area = windAreas.find(a => a.code === body.areaCode);
     if (!area || Object.hasOwn(body, 'bulletinId')) return json({ error: 'Choose an area from the typhoon forecast' }, 400);

@@ -1,6 +1,7 @@
 // Drill scenarios for the stage demo and for testing. Earthquake and tsunami drills use the real
 // P2P Earthquake Information message shapes, so they exercise exactly the same code path as a real event.
 import { randomUUID } from 'node:crypto';
+import kusatsuShirane from './jma-kusatsu-shirane.json' with { type: 'json' };
 import hakoneSample from './jma-hakone-sample.json' with { type: 'json' };
 import landslideTimelines from './jma-landslide-sample.json' with { type: 'json' };
 import rainTimelines from './jma-rain-timelines.json' with { type: 'json' };
@@ -74,6 +75,10 @@ export function archivedMunicipalHistory({ municipality, bulletins }, hazard, lo
       : [],
   };
 }
+
+export const VOLCANO_BULLETINS = new Map([
+  ['jma-kusatsu-shirane', { label: 'Preview the Kusatsu-Shirane volcanic warning downgrade', report: kusatsuShirane }],
+]);
 
 export const SCENARIOS = {
   ...archivedRainScenarios(nagoRain),
