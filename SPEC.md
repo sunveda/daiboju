@@ -470,4 +470,19 @@ For another area, run `npm run dev -- --landslide-history AREA_CODE REPORT.xml [
 
 The drill console includes **Preview the Kusatsu-Shirane volcanic warning downgrade**. Select Kusatsu or Tsumagoi to see the municipal warning lifted on 31 July 2020 at 11:03 JST. Select Nakanojo to see its continuing municipal response. JMA listed Nakanojo only in the response group. The table shows the previous wording, published wording and change separately for the volcano, municipal warning and municipal response. All selections are archival previews with zero deliveries. [JMA technical materials and sample XML](https://xml.kishou.go.jp/tec_material.html)
 
-To inspect a saved bulletin on your machine, run `npm run dev -- --volcano-report REPORT.xml` and open the locally loaded bulletin in the drill console. For JSON with the original report time and SHA-256, run `python3 scripts/build_jma_volcano_drill.py --municipal-bulletin REPORT.xml`. The importer accepts normal VFVO50 1.0_0 issuances for one volcano with the two municipal groups, including a municipal warning lifted within an issuance. Report-level corrections and withdrawals require separate handling. The bundled source is JMA's unmodified `45_03_01_200731_VFVO50.xml`.
+To inspect a saved bulletin on your machine, run `npm run dev -- --volcano-report REPORT.xml` and open the locally loaded bulletin in the drill console. For JSON with the original report time and SHA-256, run `python3 scripts/build_jma_volcano_drill.py --municipal-bulletin REPORT.xml`. The importer accepts normal VFVO50 1.0_0 issuances for one volcano with the two municipal groups, including a municipal warning lifted within an issuance. The archive history below preserves report-level corrections and withdrawals for inspection. The bundled source is JMA's unmodified `45_03_01_200731_VFVO50.xml`.
+
+### Inspect archived volcanic bulletins by volcano and issue date
+
+From the repository root, collect the volcanic warning and forecast product, then open a read-only snapshot for a three-digit JMA volcano code. This example selects Kusatsu-Shirane (350). Substitute the dates you want to inspect.
+
+```sh
+mkdir -p .jma-replay
+archive=.jma-replay/bulletins.sqlite
+python3 scripts/archive_jma.py capture --backfill "$archive" volcano '噴火警報・予報'
+npm run dev -- --volcano-history "$archive" 350 2026-11-28 2026-11-30
+```
+
+In `/demo`, open **Archived volcanic bulletins**, select an issue time, select a municipality if offered, and choose **Inspect archived report**. The table shows the municipality’s warning and response separately. The source reference and SHA-256 identify the exact archived bytes. Corrections, withdrawals, and issuances whose municipal format is unsupported show their original report header and source. Every archive selection sends zero alerts.
+
+The inclusive dates use the JMA report time in Japan. The history lists saved normal reports for the selected volcano. Multiple source files with the same report time remain individually selectable. Pending downloads count the whole product because the missing bodies have yet to identify their volcano. The display covers the archive at startup. An empty period is reported explicitly. For the same records as JSON, run `python3 scripts/archive_jma.py volcano-history "$archive" 350 2026-11-28 2026-11-30`. [JMA feed guide](https://xml.kishou.go.jp/xmlpull.html) · [JMA technical materials and original samples](https://xml.kishou.go.jp/tec_material.html)

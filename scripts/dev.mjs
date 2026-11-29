@@ -30,6 +30,11 @@ if (process.argv.length > 2) {
   if (option === '--volcano-report' && args.length === 1) {
     const report = load('build_jma_volcano_drill.py', ['--municipal-bulletin', '--', ...args]);
     VOLCANO_BULLETINS.set('jma-local-volcano', { label: `Preview locally loaded volcano bulletin · ${report.volcano.area} · ${report.issuedAt}`, report });
+  } else if (option === '--volcano-history' && [3, 4].includes(args.length)) {
+    const history = load('archive_jma.py', ['volcano-history', '--', ...args]);
+    const { configureVolcanoArchive } = await import('../api/drill.js');
+    configureVolcanoArchive(history);
+    console.log(`Volcano ${history.volcanoCode}: ${history.reports.length} archived report(s), ${history.pendingDownloads} pending product download(s).`);
   } else if (option === '--rain-report' && args.length === 1) {
     const added = archivedRainScenarios(load(converter, ['--archived-warnings', '--', ...args]));
     Object.assign(SCENARIOS, added);
@@ -50,7 +55,7 @@ if (process.argv.length > 2) {
     SCENARIOS[`jma-local-${hazard}-history`] = scenario;
     console.log(`${scenario.label}. ${history.bulletins.length} bulletin(s), ${history.unlistedReports} report(s) in range omit this area.`);
   } else {
-    throw new Error('Usage: npm run dev -- (--rain-report | --volcano-report) FILE or (--rain-history | --landslide-history) AREA_CODE FILE [FILE ...] or --archive-history DATABASE (rain | landslide) AREA_CODE START_DATE [END_DATE]');
+    throw new Error('Usage: npm run dev -- (--rain-report | --volcano-report) FILE or (--rain-history | --landslide-history) AREA_CODE FILE [FILE ...] or --volcano-history DATABASE VOLCANO_CODE START_DATE [END_DATE] or --archive-history DATABASE (rain | landslide) AREA_CODE START_DATE [END_DATE]');
   }
 }
 

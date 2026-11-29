@@ -5,10 +5,10 @@ import json
 import re
 import sys
 import xml.etree.ElementTree as ET
-from datetime import datetime
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
-from inspect_jma import HEAD, inspect_document
+from inspect_jma import HEAD, REPORT, inspect_document
 
 VOLCANO = "{http://xml.kishou.go.jp/jmaxml1/body/volcanology1/}"
 SAMPLE_SHA256 = "af9a592424447e1a751f03544df3f8773208ae8c486c6e89b5b55a95ab131730"
@@ -70,7 +70,10 @@ def municipal_change(record):
 
 def project_bulletin(xml):
     root = ET.fromstring(xml)
-    report = inspect_document(root)
+    return project_municipalities(root, inspect_document(root), hashlib.sha256(xml).hexdigest())
+
+
+def project_municipalities(root, report, digest):
     product = "噴火警報・予報"
     if tuple(report.get(k) for k in ("title", "infoKind", "infoKindVersion", "status", "infoType")) != (
         product, product, "1.0_0", "通常", "発表"
@@ -95,10 +98,58 @@ def project_bulletin(xml):
             "warning": municipal_change(warning), "response": municipal_change(response),
         })
     return {
-        "issuedAt": issued, "sourceSha256": hashlib.sha256(xml).hexdigest(),
+        "issuedAt": issued, "sourceSha256": digest,
         "infoKindVersion": report["infoKindVersion"], "volcano": next(iter(volcanoes.values())),
         "municipalities": municipalities,
     }
+
+
+def volcano_history(documents, code, start, end):
+    if not re.fullmatch(r"[0-9]{3}", code):
+        raise ValueError("Expected a three-digit JMA volcano code")
+    if end < start:
+        raise ValueError("End date precedes start date")
+    rows = []
+    for source, xml in documents:
+        try:
+            root = ET.fromstring(xml)
+            report = inspect_document(root)
+            head = root.find(HEAD + "Head")
+            if report.get("title") != "噴火警報・予報" or head is None:
+                raise ValueError("Expected a volcanic warning or forecast")
+            if report["status"] != "通常":
+                continue
+            issued = report["reportedAt"]
+            instant = datetime.fromisoformat((issued or "").replace("Z", "+00:00"))
+            if instant.utcoffset() is None:
+                raise ValueError("ReportDateTime is missing its time zone")
+            day = instant.astimezone(timezone(timedelta(hours=9))).date()
+            if not start <= day <= end:
+                continue
+            volcano_id = head.findtext(HEAD + "EventID") or ""
+            if not re.fullmatch(r"[0-9]{3}", volcano_id):
+                raise ValueError("Expected a volcano code in EventID")
+            if volcano_id != code:
+                continue
+            row = {
+                "source": source, "sourceSha256": hashlib.sha256(xml).hexdigest(),
+                "issuedAt": issued, "publishedAt": root.findtext(f"{REPORT}Control/{REPORT}DateTime"),
+                "title": head.findtext(HEAD + "Title"), "infoType": report["infoType"],
+                "infoKindVersion": report["infoKindVersion"], "municipalities": [],
+            }
+            if report["infoType"] == "発表" and report["infoKindVersion"] == "1.0_0":
+                try:
+                    projection = project_municipalities(root, report, row["sourceSha256"])
+                except ValueError as exc:
+                    row["projectionNote"] = f"Municipal details unavailable: {exc}"
+                else:
+                    row.update(projection)
+            else:
+                row["projectionNote"] = "Source record only for this report type or version."
+            rows.append((instant, source, row))
+        except (ValueError, ET.ParseError) as exc:
+            raise ValueError(f"{source}: {exc}") from exc
+    return [row for _, _, row in sorted(rows, key=lambda item: item[:2])]
 
 
 def build_sample(xml):

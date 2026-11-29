@@ -15,6 +15,7 @@ from urllib.error import HTTPError
 from urllib.request import HTTPRedirectHandler, Request, build_opener
 
 from build_jma_rain_drill import PRODUCTS, project_timeline
+from build_jma_volcano_drill import volcano_history
 from inspect_jma import ATOM, inspect_document, municipal_history
 
 BASE = "https://www.data.jma.go.jp/developer/xml"
@@ -191,11 +192,11 @@ def run_capture(db, feed, title, limit, watch, *, backfill=False):
             time.sleep(remaining)
 
 
-def weather_snapshot(db, title):
+def product_snapshot(db, feed, title):
     # Report bodies are immutable. Snapshot only their URLs so capture can commit during replay.
     urls = [url for (url,) in db.execute(
         """SELECT r.url FROM entries e LEFT JOIN reports r ON e.url=r.url
-           WHERE e.feed='weather' AND e.title=? ORDER BY e.url""", (title,)
+           WHERE e.feed=? AND e.title=? ORDER BY e.url""", (feed, title)
     )]
 
     def documents():
@@ -208,7 +209,7 @@ def weather_snapshot(db, title):
 
 
 def archived_municipal_history(db, title, area_code):
-    documents, pending = weather_snapshot(db, title)
+    documents, pending = product_snapshot(db, "weather", title)
     result = municipal_history(documents, area_code)
     result["pendingDownloads"] = pending
     return result
@@ -219,7 +220,7 @@ def drill_history(db, hazard, area_code, start, end):
         raise ValueError("Expected a seven-digit JMA municipal area code")
     if end < start:
         raise ValueError("End date precedes start date")
-    documents, pending = weather_snapshot(db, PRODUCTS[hazard][0])
+    documents, pending = product_snapshot(db, "weather", PRODUCTS[hazard][0])
     try:
         history = project_timeline(documents, area_code, hazard, (start, end))
     except (ValueError, ET.ParseError) as exc:
@@ -268,13 +269,26 @@ def main():
     drill.add_argument("area_code")
     drill.add_argument("start", type=date.fromisoformat, help="first JST date (YYYY-MM-DD)")
     drill.add_argument("end", type=date.fromisoformat, nargs="?", help="last JST date (inclusive, defaults to first)")
+    volcano = commands.add_parser("volcano-history", help="inspect volcanic bulletins by JMA volcano code and JST issue date")
+    volcano.add_argument("database")
+    volcano.add_argument("volcano_code")
+    volcano.add_argument("start", type=date.fromisoformat)
+    volcano.add_argument("end", type=date.fromisoformat, nargs="?")
     args = parser.parse_args()
-    if args.command in ("read", "list", "municipal-history", "drill-history"):
+    if args.command in ("read", "list", "municipal-history", "drill-history", "volcano-history"):
         with closing(
             sqlite3.connect(
                 Path(args.database).resolve().as_uri() + "?mode=ro", uri=True
             )
         ) as db:
+            if args.command == "volcano-history":
+                documents, pending = product_snapshot(db, "volcano", "噴火警報・予報")
+                end = args.end or args.start
+                rows = volcano_history(documents, args.volcano_code, args.start, end)
+                print(json.dumps({"volcanoCode": args.volcano_code, "start": args.start.isoformat(),
+                                  "end": end.isoformat(), "reports": rows, "pendingDownloads": pending},
+                                 ensure_ascii=False))
+                return 0
             if args.command == "drill-history":
                 result = drill_history(db, args.hazard, args.area_code, args.start, args.end or args.start)
                 print(json.dumps(result, ensure_ascii=False))
