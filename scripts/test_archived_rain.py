@@ -1,10 +1,11 @@
 """Verify the projection used by the archived municipal rain drill."""
 import json
+import zipfile
 import unittest
 import xml.etree.ElementTree as ET
 from pathlib import Path
 
-from build_jma_rain_drill import archived_warnings
+from build_jma_rain_drill import archived_warnings, archived_timeline
 from inspect_jma import MUNICIPAL_GROUP, WEATHER
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -61,3 +62,29 @@ class ArchivedRainTests(unittest.TestCase):
                          ("<Status>通常", "<Status>訓練"), ("4720900", "4720100")]:
             with self.subTest(new=new), self.assertRaises(ValueError):
                 archived_warnings(XML.replace(old.encode(), new.encode()))
+
+    def test_real_nago_lifecycle_matches_bundled_projection(self):
+        with zipfile.ZipFile(ROOT / "test/fixtures/jma/nago-rain-followups.zip") as archive:
+            followups = [archive.read(name) for name in sorted(archive.namelist())]
+        history = archived_timeline([*reversed(followups), XML, XML], "4720900")
+        self.assertEqual(history, json.loads((ROOT / "api/_lib/jma-nago-rain-history.json").read_text()))
+        self.assertEqual(history["municipality"], {"name": "名護市", "code": "4720900"})
+        self.assertEqual([(b["status"], b["previousLevel"], b["level"]) for b in history["bulletins"]],
+                         [("発表", 2, 3)] + [("継続", 3, 3)] * 3 + [("発表", 3, 4)] +
+                         [("継続", 4, 4)] * 6 + [("危険警報から注意報", 4, 2), ("解除", 2, None)])
+        self.assertEqual(archived_warnings(followups[-2])["warnings"], [])
+        self.assertEqual(archived_timeline([XML], "4720100")["bulletins"][0]["status"], "発表警報・注意報はなし")
+
+    def test_downgrade_status_must_match_the_reported_warning_kinds(self):
+        with zipfile.ZipFile(ROOT / "test/fixtures/jma/nago-rain-followups.zip") as archive:
+            xml = archive.read("20261127011929_0_VPWW55_471000.xml")
+        tampered = xml.replace("危険警報から注意報".encode(), "危険警報から警報".encode())
+        with self.assertRaisesRegex(ValueError, "conflict with the reported downgrade"):
+            archived_timeline([tampered], "4720900")
+
+    def test_ambiguous_or_missing_history_cannot_become_a_cancellation(self):
+        for files, code in [([], "4720900"), ([XML], "9999999"),
+                            ([XML, XML + b"\n"], "4720900"),
+                            ([XML.replace(b'1.5_0', b'0.9')], "4720900")]:
+            with self.subTest(code=code), self.assertRaises(ValueError):
+                archived_timeline(files, code)
