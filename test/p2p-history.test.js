@@ -3,7 +3,7 @@ import { setImmediate as nextTurn } from 'node:timers/promises';
 import { test } from 'node:test';
 import { startP2P } from '../worker/p2p.mjs';
 
-const message = (id, code = 551) => ({ id, code });
+const message = (id, code = 551) => ({ id, code, time: '2026/11/29 12:00:00.000' });
 const timed = (id, seconds) => ({ ...message(id), time: '2026/11/29 12:00:' + seconds });
 
 function listener(t, responses) {
@@ -129,4 +129,30 @@ test('a successful cold start stays quiet when its newest ID rotates off the pag
   assert.deepEqual(run.delivered, []);
   await run.poll();
   assert.deepEqual(run.delivered, ['newer']);
+});
+
+test('a malformed startup receipt time cannot disable fallback after the ID rotates out', async (t) => {
+  const run = listener(t, [
+    Response.json([{ ...message('broken'), time: '2026/02/31 12:00:00.000' }]),
+    Response.json([timed('valid-baseline', '01')]),
+    Response.json([timed('new', '02')]),
+  ]);
+  await nextTurn();
+  await run.poll();
+  await run.poll();
+  assert.deepEqual(run.delivered, ['new']);
+});
+
+test('a live frame without a usable receipt time cannot pin the history window', async (t) => {
+  const run = listener(t, [
+    Response.json([], { status: 503 }),
+    Response.json([timed('baseline', '01')]),
+    Response.json([timed('new', '02')]),
+  ]);
+  await nextTurn();
+  const live = { ...message('live'), time: 'unavailable' };
+  run.socket.dispatchEvent(new MessageEvent('message', { data: JSON.stringify(live) }));
+  await run.poll();
+  await run.poll();
+  assert.deepEqual(run.delivered, ['live', 'new']);
 });

@@ -8,8 +8,11 @@ const CODES = new Set([551, 552, 556]);
 // BasicData.time is the provider's receipt time. Comparing its normalized fields
 // needs neither the host clock nor a conversion to the host time zone.
 function receiptTime(msg) {
-  const parts = /^(\d{4}\/\d{2}\/\d{2} \d{2}:\d{2}:\d{2})(?:\.(\d{1,3}))?$/.exec(msg.time);
-  return parts ? parts[1] + '.' + (parts[2] || '').padEnd(3, '0') : '';
+  const parts = /^(\d{4}\/\d{2}\/\d{2}) (\d{2}:\d{2}:\d{2})(?:\.(\d{1,3}))?$/.exec(msg.time);
+  if (!parts) return null;
+  const iso = parts[1].replaceAll('/', '-') + 'T' + parts[2] + '.' + (parts[3] || '').padEnd(3, '0') + 'Z';
+  const time = Date.parse(iso);
+  return Number.isFinite(time) && new Date(time).toISOString() === iso ? time : null;
 }
 
 export function startP2P(onMessage) {
@@ -28,7 +31,7 @@ export function startP2P(onMessage) {
     if (!msg || !CODES.has(msg.code) || !msg.id || state.seen.has(msg.id)) return;
     if (live && !historyReady) {
       const time = receiptTime(msg);
-      if (!boundary || time >= boundary.time) boundary = { id: msg.id, time };
+      if (time !== null && (!boundary || time >= boundary.time)) boundary = { id: msg.id, time };
     }
     remember(msg.id);
     Promise.resolve(onMessage(msg)).catch((err) => console.error(`[p2p] handler failed for ${msg.id}: ${err.message}`));
@@ -65,23 +68,27 @@ export function startP2P(onMessage) {
       const response = await fetch(HISTORY_URL, { signal: AbortSignal.timeout(8000) });
       if (!response.ok) throw new Error(`history HTTP ${response.status}`);
       const list = await response.json();
-      if (!Array.isArray(list) || !list.every((msg) =>
-        msg && typeof msg.id === 'string' && msg.id.length > 0 && Number.isInteger(msg.code)
-      )) {
-        throw new Error('invalid history response');
+      if (!Array.isArray(list)) throw new Error('invalid history response');
+      const reports = [];
+      for (const msg of list) {
+        if (!msg || typeof msg.id !== 'string' || !msg.id || !Number.isInteger(msg.code)) {
+          throw new Error('invalid history record');
+        }
+        if (!CODES.has(msg.code)) continue;
+        const time = receiptTime(msg);
+        if (time === null) throw new Error('invalid history receipt time');
+        reports.push({ msg, time });
       }
-      const reports = list.filter((msg) => CODES.has(msg.code)).reverse();
+      reports.reverse();
       if (!historyReady && !boundary && reports.length) {
         const last = reports.at(-1);
-        boundary = { id: last.id, time: receiptTime(last) };
+        boundary = { id: last.msg.id, time: last.time };
       }
-      const anchor = boundary ? reports.findLastIndex((msg) => msg.id === boundary.id) : -1;
-      for (const [index, msg] of reports.entries()) {
+      const anchor = boundary ? reports.findLastIndex(({ msg }) => msg.id === boundary.id) : -1;
+      for (const [index, { msg, time }] of reports.entries()) {
         // An overlapping ID distinguishes separate reports with the same receipt time.
         // When it rotates out, only strictly later provider times establish newness.
-        const newer = anchor >= 0
-          ? index > anchor
-          : !boundary || (boundary.time !== '' && receiptTime(msg) > boundary.time);
+        const newer = anchor >= 0 ? index > anchor : !boundary || time > boundary.time;
         if (newer) handle(msg);
         else remember(msg.id);
       }
