@@ -83,4 +83,12 @@ Filter application logs for JSON records whose `metric` is `alert_stage`. The se
 - `deliveries` counts channel sends accepted by a provider, simulated sends, expired destinations (`gone`) and errors. Provider acceptance does not confirm that a person received the alert.
 - `argon` counts successful and failed model attempts and language/prefecture pairs served directly by a fixed template. A failed attempt includes time spent waiting before fallback. `totalMs` is the sum of attempt durations, including parallel attempts. `maxMs` is the longest single attempt and is null when none ran.
 
-An area with zero subscribers can produce zero sends. A repeated, deduplicated stage can also log zero areas. A message discarded before the pipeline produces no stage record. Listener disconnect notifications still need an operational destination.
+An area with zero subscribers can produce zero sends. A repeated, deduplicated stage can also log zero areas. A message discarded before the pipeline produces no stage record.
+
+## Monitor the listener connection
+
+Run `npm run monitor` on an always-on host independent of the listener. Set `MONITOR_HEALTH_URL` to the Cloud Run or standalone listener health URL. Leave `MONITOR_WEBHOOK_URL` unset for local structured logs, or set it via secret configuration to the team's HTTPS receiver. One running monitor per listener avoids duplicate observations.
+
+The monitor checks every ten seconds after each completed poll. It opens an incident once observations have failed to confirm a connection for more than two minutes. The notice reports whether the latest probe found a disconnected socket, a disabled listener or an unavailable health endpoint. A quiet but connected socket stays healthy. The next connected observation closes the incident.
+
+The receiver gets a JSON POST containing `text`, `incident`, `event` and `state`. A 2xx acknowledges delivery. Failed or ambiguous deliveries stay in order and retry with the same `Idempotency-Key` (incident ID plus event name). Deduplicate on that key if a response is lost. Observation state and undelivered notices live in monitor memory and reset on restart. No team receiver or monitor host has been provisioned by this change.

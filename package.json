@@ -13,6 +13,7 @@
     "test": "node --test test/*.test.js",
     "keys": "node scripts/keys.mjs",
     "listener": "node worker/listener.mjs",
+    "monitor": "node worker/monitor.mjs",
     "demo-data": "node scripts/build-demo-data.mjs"
   },
   "dependencies": {
