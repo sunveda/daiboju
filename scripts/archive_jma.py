@@ -1,0 +1,197 @@
+"""Capture official JMA reports for local replay. No connection to alert delivery."""
+
+import argparse
+import json
+import re
+import sqlite3
+import sys
+import time
+import xml.etree.ElementTree as ET
+from contextlib import closing
+from http.client import HTTPException
+from pathlib import Path
+from urllib.error import HTTPError
+from urllib.request import HTTPRedirectHandler, Request, build_opener
+
+from inspect_jma import ATOM, inspect_document
+
+
+BASE = "https://www.data.jma.go.jp/developer/xml"
+FEEDS = {"weather": f"{BASE}/feed/extra.xml", "volcano": f"{BASE}/feed/eqvol.xml"}
+REPORT_URL = re.compile(re.escape(BASE) + r"/data/[A-Za-z0-9_-]+\.xml")
+MAX_BYTES = 8 * 1024 * 1024
+
+
+class NoRedirect(HTTPRedirectHandler):
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        return None
+
+
+def fetch(url, modified=None):
+    headers = {"If-Modified-Since": modified} if modified else {}
+    try:
+        with build_opener(NoRedirect()).open(
+            Request(url, headers=headers), timeout=15
+        ) as response:
+            data = response.read(MAX_BYTES + 1)
+            if len(data) > MAX_BYTES:
+                raise ValueError("XML exceeds archive input limit")
+            return data, response.headers.get("Last-Modified")
+    except HTTPError as exc:
+        if exc.code == 304 and modified:
+            exc.close()
+            return None, modified
+        exc.close()
+        raise
+
+
+def open_archive(path):
+    db = sqlite3.connect(path, timeout=30)
+    db.executescript("""
+        CREATE TABLE IF NOT EXISTS feeds (
+            feed TEXT NOT NULL, title TEXT NOT NULL, modified TEXT,
+            PRIMARY KEY (feed, title)
+        );
+        CREATE TABLE IF NOT EXISTS entries (
+            feed TEXT NOT NULL, title TEXT NOT NULL, url TEXT NOT NULL,
+            attempted REAL NOT NULL DEFAULT 0, PRIMARY KEY (feed, title, url)
+        );
+        CREATE TABLE IF NOT EXISTS reports (url TEXT PRIMARY KEY, body BLOB NOT NULL);
+    """)
+    return db
+
+
+def remember_feed(db, feed, title, request):
+    # Serialize refreshes so an older feed cannot overwrite a newer validator.
+    errors = []
+    with db:
+        db.execute("BEGIN IMMEDIATE")
+        prior = db.execute(
+            "SELECT modified FROM feeds WHERE feed=? AND title=?", (feed, title)
+        ).fetchone()
+        body, modified = request(FEEDS[feed], prior[0] if prior else None)
+        if body is None:
+            return errors
+        root = ET.fromstring(body)
+        if root.tag != ATOM + "feed":
+            raise ValueError("Expected a JMA Atom feed")
+        for entry in root.findall(ATOM + "entry"):
+            if entry.findtext(ATOM + "title") != title:
+                continue
+            links = [
+                node.get("href", "")
+                for node in entry.findall(ATOM + "link")
+                if node.get("type") == "application/xml"
+            ]
+            if len(links) != 1 or not REPORT_URL.fullmatch(links[0]):
+                errors.append(
+                    {
+                        "url": FEEDS[feed],
+                        "message": "Skipped selected entry without one official report URL",
+                    }
+                )
+                continue
+            db.execute(
+                "INSERT OR IGNORE INTO entries(feed,title,url) VALUES(?,?,?)",
+                (feed, title, links[0]),
+            )
+        db.execute(
+            "INSERT OR REPLACE INTO feeds VALUES(?,?,?)", (feed, title, modified)
+        )
+    return errors
+
+
+def capture(db, feed, title, limit=1, request=fetch):
+    errors, saved = [], []
+    try:
+        errors.extend(remember_feed(db, feed, title, request))
+    except (OSError, HTTPException, ValueError, ET.ParseError) as exc:
+        errors.append({"url": FEEDS[feed], "message": str(exc)})
+
+    pending = """FROM entries e WHERE feed=? AND title=? AND NOT EXISTS
+                 (SELECT 1 FROM reports r WHERE r.url=e.url)"""
+    params = (feed, title)
+    urls = db.execute(
+        "SELECT url " + pending + " ORDER BY attempted, rowid LIMIT ?", (*params, limit)
+    ).fetchall()
+    for (url,) in urls:
+        with db:
+            db.execute("BEGIN IMMEDIATE")
+            if db.execute("SELECT 1 FROM reports WHERE url=?", (url,)).fetchone():
+                continue
+            try:
+                body, _ = request(url)
+                if (
+                    body is None
+                    or inspect_document(ET.fromstring(body))["kind"] != "report"
+                ):
+                    raise ValueError("Expected a JMA report")
+            except (OSError, HTTPException, ValueError, ET.ParseError) as exc:
+                errors.append({"url": url, "message": str(exc)})
+                db.execute(
+                    "UPDATE entries SET attempted=? WHERE feed=? AND title=? AND url=?",
+                    (time.time(), feed, title, url),
+                )
+                continue
+            db.execute("INSERT INTO reports VALUES(?,?)", (url, body))
+            saved.append(url)
+    remaining = db.execute("SELECT count(*) " + pending, params).fetchone()[0]
+    return {"saved": saved, "pending": remaining, "errors": errors}
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    commands = parser.add_subparsers(dest="command", required=True)
+    poll = commands.add_parser(
+        "capture", help="refresh a feed and archive selected reports once"
+    )
+    poll.add_argument("database")
+    poll.add_argument("feed", choices=FEEDS)
+    poll.add_argument("title", help="exact Atom entry title from inspect_jma.py")
+    poll.add_argument(
+        "--limit", type=int, default=1, choices=range(1, 21), metavar="1..20"
+    )
+    read = commands.add_parser(
+        "read", help="write previously saved report bytes to stdout"
+    )
+    read.add_argument("database")
+    read.add_argument("url")
+    ls = commands.add_parser(
+        "list", help="list saved report URLs for an exact feed and title"
+    )
+    ls.add_argument("database")
+    ls.add_argument("feed", choices=FEEDS)
+    ls.add_argument("title")
+    args = parser.parse_args()
+    if args.command in ("read", "list"):
+        with closing(
+            sqlite3.connect(
+                Path(args.database).resolve().as_uri() + "?mode=ro", uri=True
+            )
+        ) as db:
+            if args.command == "list":
+                for (url,) in db.execute(
+                    """SELECT e.url FROM entries e JOIN reports r ON e.url=r.url
+                                           WHERE e.feed=? AND e.title=? ORDER BY e.rowid""",
+                    (args.feed, args.title),
+                ):
+                    print(url)
+                return 0
+            row = db.execute(
+                "SELECT body FROM reports WHERE url=?", (args.url,)
+            ).fetchone()
+        if row is None:
+            parser.exit(1, "Report not found in archive\n")
+        sys.stdout.buffer.write(row[0])
+        return 0
+    with closing(open_archive(args.database)) as db:
+        result = capture(db, args.feed, args.title, args.limit)
+    print(json.dumps(result, ensure_ascii=False))
+    return int(bool(result["errors"]))
+
+
+if __name__ == "__main__":
+    try:
+        sys.exit(main())
+    except (OSError, sqlite3.Error) as exc:
+        sys.exit(str(exc))
