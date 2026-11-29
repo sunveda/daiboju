@@ -142,7 +142,20 @@ def capture(db, feed, title, limit=1, request=fetch):
 def run_capture(db, feed, title, limit, watch):
     while True:
         started = time.monotonic()
-        result = capture(db, feed, title, limit)
+        try:
+            result = capture(db, feed, title, limit)
+        except sqlite3.OperationalError as exc:
+            # sqlite_errorcode is available from Python 3.11. Older runtimes
+            # report SQLITE_BUSY on these separate connections with this text.
+            code = getattr(exc, "sqlite_errorcode", None)
+            if code is None:
+                busy = str(exc) == "database is locked"
+            else:
+                busy = (code & 0xff) == sqlite3.SQLITE_BUSY
+            if not (watch and busy):
+                raise
+            # Earlier transactions in this poll may already have committed.
+            result = {"saved": None, "pending": None, "errors": [{"message": str(exc)}]}
         print(json.dumps(result, ensure_ascii=False), flush=True)
         if not watch:
             return int(bool(result["errors"]))

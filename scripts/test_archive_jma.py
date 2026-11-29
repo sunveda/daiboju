@@ -1,5 +1,6 @@
 import io
 import json
+import sqlite3
 import subprocess
 import sys
 import tempfile
@@ -116,6 +117,37 @@ class ArchiveTests(unittest.TestCase):
         self.assertEqual(results[0]["errors"][0]["message"], "offline")
         self.assertEqual([result["saved"] for result in results], [[], [R1], [R2]])
         self.assertEqual(self.downloads, [R1, R2])
+
+    def test_watch_resumes_after_another_writer_releases_the_archive(self):
+        self.db.execute("PRAGMA busy_timeout=0")
+        output = io.StringIO()
+        with closing(sqlite3.connect(self.path)) as writer:
+            writer.execute("BEGIN IMMEDIATE")
+
+            def wait(_seconds):
+                if writer.in_transaction:
+                    writer.rollback()
+                else:
+                    raise KeyboardInterrupt
+
+            with (
+                patch("archive_jma.time.sleep", side_effect=wait),
+                patch("archive_jma.capture", side_effect=lambda *args: capture(*args, request=self.request)),
+                redirect_stdout(output),
+                self.assertRaises(KeyboardInterrupt),
+            ):
+                run_capture(self.db, "weather", TITLE, 1, watch=True)
+        blocked, resumed = map(json.loads, output.getvalue().splitlines())
+        self.assertEqual(blocked["errors"][0]["message"], "database is locked")
+        self.assertIsNone(blocked["pending"])
+        self.assertIsNone(blocked["saved"])
+        self.assertEqual(resumed["saved"], [R1])
+        self.assertEqual(resumed["pending"], 1)
+
+    def test_watch_surfaces_unrecoverable_storage_errors(self):
+        self.db.execute("DROP TABLE feeds")
+        with self.assertRaisesRegex(sqlite3.OperationalError, "no such table"):
+            run_capture(self.db, "weather", TITLE, 1, watch=True)
 
     def test_two_collectors_share_one_download(self):
         self.feed = atom([(TITLE, R1)])
