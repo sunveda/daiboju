@@ -5,7 +5,7 @@ import { json, readJson, clientIp } from './_lib/http.js';
 import { store } from './_lib/store.js';
 import { prefByCode } from './_lib/areas.js';
 import { LANGUAGES } from './_lib/templates.js';
-import { CHANNELS, validContact } from './_lib/channels.js';
+import { CHANNELS, validContact, whatsappLanguages } from './_lib/channels.js';
 import { upsertSubscriber, unsubToken, takeRenewable, dropRenewalNote, deleteSubscriber } from './_lib/subscribers.js';
 import { randomCode } from './_lib/crypto.js';
 
@@ -38,6 +38,9 @@ export async function POST(request) {
   if (!LANGUAGES[lang]) return json({ error: 'Unsupported language' }, 400);
   if (!prefByCode(pref)) return json({ error: 'Unknown prefecture' }, 400);
 
+  if (channel === 'whatsapp' && process.env.CHANNELS_DRY_RUN !== '1' && !whatsappLanguages().includes(lang)) {
+    return json({ error: 'WhatsApp unavailable for this language' }, 400);
+  }
   if (channel === 'line') {
     const code = randomCode();
     await s.set(`pending:${code}`, JSON.stringify({ lang, pref: prefByCode(pref).code, drill: Boolean(drill) }), { ex: 900 });

@@ -56,6 +56,17 @@ Add keys, then redeploy with `CHANNELS_DRY_RUN=0 ./scripts/deploy-cloudrun.sh`:
 
 Add a secret with `printf '%s' "<value>" | gcloud secrets create <name> --data-file=-` and attach it with `gcloud run services update daiboju --region asia-northeast1 --update-secrets ENV_NAME=<name>:latest`.
 
+### WhatsApp alert templates
+
+Create and submit two localized WhatsApp text templates per supported language through Twilio. Use the following numbered variables in the template body. Add fixed, localized text around them, including a label for each link. Provide synthetic sample values during approval. [Twilio template sending](https://www.twilio.com/docs/content/send-templates-created-with-the-content-template-builder) · [Variable rules](https://www.twilio.com/docs/content/using-variables-with-content-api)
+
+| Template | `{{1}}` | `{{2}}` | `{{3}}` |
+|---|---|---|---|
+| Stage 1 | Fixed first-alert text, including the drill label during exercises | Full subscription-removal URL | — |
+| Stage 2 | Next-steps text, including the drill label during exercises | Full guidance URL | Full subscription-removal URL |
+
+After approval, set `TWILIO_WHATSAPP_STAGE1_JA` and `TWILIO_WHATSAPP_STAGE2_JA` to their respective `HX` Content SIDs. Use the suffix `EN`, `ZH`, `KO`, `VI`, `PT`, or `ES` for the other alert languages. Configure `TWILIO_WHATSAPP_FROM` as the registered sender number with its leading `+`. The real sign-up form offers WhatsApp for languages with both SIDs and a configured sender. If a template later becomes unavailable, delivery reports an error for the affected stage. The operator is responsible for verifying that each SID is approved for its configured language and stage. Local dry runs support all languages without Twilio credentials.
+
 ## 6. Use it from sunveda.tech
 
 The same pages are hosted at `https://sunveda.tech/app/daiboju/`. Point them at this service in the site repo's `app/daiboju/config.js`:
