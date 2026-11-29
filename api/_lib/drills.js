@@ -5,6 +5,7 @@ import hakoneSample from './jma-hakone-sample.json' with { type: 'json' };
 import landslideTimelines from './jma-landslide-sample.json' with { type: 'json' };
 import rainTimelines from './jma-rain-timelines.json' with { type: 'json' };
 import nagoHistory from './jma-nago-rain-history.json' with { type: 'json' };
+import nagoLandslideHistory from './jma-nago-landslide-history.json' with { type: 'json' };
 import nagoRain from './jma-nago-rain.json' with { type: 'json' };
 import rainSample from './jma-rain-sample.json' with { type: 'json' };
 import { replayRainSample } from './jma-rain-drill.js';
@@ -46,6 +47,7 @@ function municipalExercise(label, hazard, hazardLabel, timelines) {
   };
 }
 
+const landslideLabel = { en: 'landslide', ja: '土砂災害' };
 const rainLabel = { en: 'heavy rain', ja: '大雨' };
 
 export function archivedRainScenarios(report) {
@@ -60,22 +62,25 @@ export function archivedRainScenarios(report) {
   }));
 }
 
-export function archivedRainHistory({ municipality, bulletins }, local = false) {
+export function archivedMunicipalHistory({ municipality, bulletins }, hazard, local = false) {
+  const label = hazard === 'rain' ? rainLabel : landslideLabel;
+  const sourceKind = hazard === 'rain' ? 'Archived JMA municipal heavy-rain warning' : 'Archived JMA municipal landslide warning';
   return {
-    label: `Replay ${local ? 'locally loaded' : 'archived JMA'} rain history · ${municipality.name} (${municipality.code})`,
+    label: `Replay ${local ? 'locally loaded' : 'archived JMA'} ${hazard} history · ${municipality.name} (${municipality.code})`,
     defaultArea: municipality.code,
     bulletins: bulletins.map(b => ({ ...b, municipality })),
     build: b => b.status === '発表'
-      ? municipalStages(b, 'rain', rainLabel, 'Archived JMA municipal heavy-rain warning')
+      ? municipalStages(b, hazard, label, sourceKind)
       : [],
   };
 }
 
 export const SCENARIOS = {
   ...archivedRainScenarios(nagoRain),
-  'jma-nago-rain-history': archivedRainHistory(nagoHistory),
+  'jma-nago-rain-history': archivedMunicipalHistory(nagoHistory, 'rain'),
+  'jma-nago-landslide-history': archivedMunicipalHistory(nagoLandslideHistory, 'landslide'),
   'jma-yokohama-landslide': municipalExercise('Preview JMA’s Kanagawa landslide exercise',
-    'landslide', { en: 'landslide', ja: '土砂災害' }, landslideTimelines),
+    'landslide', landslideLabel, landslideTimelines),
   'jma-kanagawa-municipal-rain': municipalExercise('Preview JMA’s Kanagawa municipal heavy-rain exercise',
     'rain', rainLabel, rainTimelines),
   'jma-hakone-volcano': {

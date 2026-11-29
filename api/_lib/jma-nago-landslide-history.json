@@ -1,0 +1,118 @@
+{
+  "municipality": {
+    "name": "名護市",
+    "code": "4720900"
+  },
+  "bulletins": [
+    {
+      "id": "57c6e8e6250d3da850427e2f9c2918c705c804c9687658e1dbcfe9f1e6835d09",
+      "sourceSha256": "57c6e8e6250d3da850427e2f9c2918c705c804c9687658e1dbcfe9f1e6835d09",
+      "issuedAt": "2026-11-27T02:00:00+09:00",
+      "warning": "レベル２土砂災害注意報",
+      "code": "29",
+      "status": "継続",
+      "level": 2,
+      "previousLevel": 2
+    },
+    {
+      "id": "faaaa37f91f37fa23c2a060c8c9b3f22e00aabff17a3f0a6701bccd759504f9e",
+      "sourceSha256": "faaaa37f91f37fa23c2a060c8c9b3f22e00aabff17a3f0a6701bccd759504f9e",
+      "issuedAt": "2026-11-27T03:15:00+09:00",
+      "warning": "レベル２土砂災害注意報",
+      "code": "29",
+      "status": "継続",
+      "level": 2,
+      "previousLevel": 2
+    },
+    {
+      "id": "c4123328b46fc0e623f66147daa972300d26702296ecd894f0a101023f8a093c",
+      "sourceSha256": "c4123328b46fc0e623f66147daa972300d26702296ecd894f0a101023f8a093c",
+      "issuedAt": "2026-11-27T03:32:00+09:00",
+      "warning": "レベル２土砂災害注意報",
+      "code": "29",
+      "status": "継続",
+      "level": 2,
+      "previousLevel": 2
+    },
+    {
+      "id": "8fc01b4a675bf3c964909fc10d4af2efc26d03d059c48ccaa4c311eaff090bb3",
+      "sourceSha256": "8fc01b4a675bf3c964909fc10d4af2efc26d03d059c48ccaa4c311eaff090bb3",
+      "issuedAt": "2026-11-27T03:42:00+09:00",
+      "warning": "レベル４土砂災害危険警報",
+      "code": "49",
+      "status": "発表",
+      "level": 4,
+      "previousLevel": 2
+    },
+    {
+      "id": "3b32fa40a7bb31e2c6e3314d7028dd5747d2f3d2d5a6e55e1da73d935d05abda",
+      "sourceSha256": "3b32fa40a7bb31e2c6e3314d7028dd5747d2f3d2d5a6e55e1da73d935d05abda",
+      "issuedAt": "2026-11-27T03:53:00+09:00",
+      "warning": "レベル４土砂災害危険警報",
+      "code": "49",
+      "status": "継続",
+      "level": 4,
+      "previousLevel": 4
+    },
+    {
+      "id": "cda91b6a6745578475e6eff775cd15640ea46763c7237c61d2be142244ed4463",
+      "sourceSha256": "cda91b6a6745578475e6eff775cd15640ea46763c7237c61d2be142244ed4463",
+      "issuedAt": "2026-11-27T05:51:00+09:00",
+      "warning": "レベル４土砂災害危険警報",
+      "code": "49",
+      "status": "継続",
+      "level": 4,
+      "previousLevel": 4
+    },
+    {
+      "id": "36515930abd2183200ab33b54627dcbbeea7d1c3b1512f786f37ec442edaec6b",
+      "sourceSha256": "36515930abd2183200ab33b54627dcbbeea7d1c3b1512f786f37ec442edaec6b",
+      "issuedAt": "2026-11-27T10:19:00+09:00",
+      "warning": "レベル４土砂災害危険警報",
+      "code": "49",
+      "status": "継続",
+      "level": 4,
+      "previousLevel": 4
+    },
+    {
+      "id": "24fceacf12eb7b09ce7aca48262d011de8f8fb012ba9f633a0f128c7a5b74653",
+      "sourceSha256": "24fceacf12eb7b09ce7aca48262d011de8f8fb012ba9f633a0f128c7a5b74653",
+      "issuedAt": "2026-11-27T13:47:00+09:00",
+      "warning": "レベル２土砂災害注意報",
+      "code": "29",
+      "status": "危険警報から注意報",
+      "level": 2,
+      "previousLevel": 4
+    },
+    {
+      "id": "60ddc75b7174cd1993792b3a6fec13f312be1435de442ec10a6ad154f647a57e",
+      "sourceSha256": "60ddc75b7174cd1993792b3a6fec13f312be1435de442ec10a6ad154f647a57e",
+      "issuedAt": "2026-11-27T22:17:00+09:00",
+      "warning": "レベル２土砂災害注意報",
+      "code": "29",
+      "status": "継続",
+      "level": 2,
+      "previousLevel": 2
+    },
+    {
+      "id": "5e92e4e99735e5071cd5b6c0e2cb1657c15338c29bd6e1919bd5a19b46b88514",
+      "sourceSha256": "5e92e4e99735e5071cd5b6c0e2cb1657c15338c29bd6e1919bd5a19b46b88514",
+      "issuedAt": "2026-11-28T03:58:00+09:00",
+      "warning": "レベル２土砂災害注意報",
+      "code": "29",
+      "status": "継続",
+      "level": 2,
+      "previousLevel": 2
+    },
+    {
+      "id": "5398bdebae97dd0844b8fddc522bb444b143b3edc7c137e8f831441fae64674c",
+      "sourceSha256": "5398bdebae97dd0844b8fddc522bb444b143b3edc7c137e8f831441fae64674c",
+      "issuedAt": "2026-11-28T16:02:00+09:00",
+      "warning": "レベル２土砂災害注意報",
+      "code": "29",
+      "status": "解除",
+      "level": null,
+      "previousLevel": 2
+    }
+  ]
+}
