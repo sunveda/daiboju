@@ -58,19 +58,24 @@ def open_archive(path):
             feed TEXT NOT NULL, title TEXT NOT NULL, url TEXT NOT NULL,
             attempted REAL NOT NULL DEFAULT 0, PRIMARY KEY (feed, title, url)
         );
+        CREATE TABLE IF NOT EXISTS fast_entries (
+            feed TEXT NOT NULL, title TEXT NOT NULL, url TEXT NOT NULL,
+            PRIMARY KEY (feed, title, url)
+        );
         CREATE TABLE IF NOT EXISTS reports (url TEXT PRIMARY KEY, body BLOB NOT NULL);
     """)
     return db
 
 
 def remember_feed(db, feed, titles, url, request):
-    # Keep the existing high-frequency validator keys when reopening older archives.
-    validator_key = feed if url == FEEDS[feed] else url
+    # A pre-snapshot archive uses the short feed name for its fast validator.
+    # Keying by URL forces one full fast refresh before a 304 can reuse the snapshot.
+    fast = url == FEEDS[feed]
     # Serialize refreshes so an older feed cannot overwrite a newer validator.
     errors = []
     with db:
         db.execute("BEGIN IMMEDIATE")
-        prior = dict(db.execute("SELECT title, modified FROM feeds WHERE feed=?", (validator_key,)))
+        prior = dict(db.execute("SELECT title, modified FROM feeds WHERE feed=?", (url,)))
         # A newly selected title must see the feed even if another title saw this version.
         validators = {prior.get(title) for title in titles}
         validator = validators.pop() if len(validators) == 1 else None
@@ -82,6 +87,11 @@ def remember_feed(db, feed, titles, url, request):
         root = ET.fromstring(body)
         if root.tag != ATOM + "feed":
             raise ValueError("Expected a JMA Atom feed")
+        if fast:
+            db.executemany("DELETE FROM feeds WHERE feed=? AND title=?",
+                           ((feed, title) for title in titles))
+            db.executemany("DELETE FROM fast_entries WHERE feed=? AND title=?",
+                           ((feed, title) for title in titles))
         for entry in root.findall(ATOM + "entry"):
             title = entry.findtext(ATOM + "title")
             if title not in titles:
@@ -99,13 +109,16 @@ def remember_feed(db, feed, titles, url, request):
                     }
                 )
                 continue
+            if fast:
+                db.execute("INSERT OR IGNORE INTO fast_entries(feed,title,url) VALUES(?,?,?)",
+                           (feed, title, links[0]))
             db.execute(
                 "INSERT OR IGNORE INTO entries(feed,title,url) VALUES(?,?,?)",
                 (feed, title, links[0]),
             )
         db.executemany(
             "INSERT OR REPLACE INTO feeds VALUES(?,?,?)",
-            ((validator_key, title, modified) for title in titles),
+            ((url, title, modified) for title in titles),
         )
     return errors
 
@@ -126,11 +139,15 @@ def capture(db, feed, title, limit=1, request=fetch, *, backfill=False):
 
     placeholders = ",".join("?" for _ in titles)
     selection = f"feed=? AND title IN ({placeholders})"
-    pending = f"""FROM entries e WHERE {selection} AND NOT EXISTS
+    pending = f"""WHERE {selection} AND NOT EXISTS
                  (SELECT 1 FROM reports r WHERE r.url=e.url)"""
     params = (feed, *titles)
     urls = db.execute(
-        "SELECT e.url " + pending + " GROUP BY e.url ORDER BY MAX(attempted), MIN(e.rowid) LIMIT ?",
+        f"""SELECT e.url FROM entries e LEFT JOIN fast_entries f USING(feed,title,url)
+            {pending} GROUP BY e.url
+            ORDER BY MAX(e.attempted),
+                     CASE WHEN MAX(e.attempted)=0 THEN MAX(f.url IS NOT NULL) ELSE 0 END DESC,
+                     MIN(e.rowid) LIMIT ?""",
         (*params, limit),
     ).fetchall()
     for (url,) in urls:
@@ -154,7 +171,7 @@ def capture(db, feed, title, limit=1, request=fetch, *, backfill=False):
                 continue
             db.execute("INSERT INTO reports VALUES(?,?)", (url, body))
             saved.append(url)
-    remaining = db.execute("SELECT count(DISTINCT e.url) " + pending, params).fetchone()[0]
+    remaining = db.execute("SELECT count(DISTINCT e.url) FROM entries e " + pending, params).fetchone()[0]
     return {"saved": saved, "pending": remaining, "errors": errors}
 
 

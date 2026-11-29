@@ -331,7 +331,7 @@ After downtime, add `--backfill` to discover entries retained in JMA’s long-te
 python3 scripts/archive_jma.py capture "$archive" weather "$title" --backfill --limit 5
 ```
 
-Both feeds share the download queue and the per-poll report limit. A regular capture can finish downloading older entries after the backfill run exits. Each feed keeps its own validator, and overlapping report URLs are saved once. Backfill writes to the local replay archive.
+Both feeds share the download queue and the per-poll report limit. Among reports awaiting their first download, the collector gives priority to URLs listed in the latest successful fast-feed refresh for the selected titles. When a report rotates out, it stays queued. Failed downloads retry after untried reports, oldest attempt first. The archive retains the last fast snapshot across restarts and HTTP 304 responses. On first use with an older archive, the collector fetches the fast feed in full to initialize that snapshot. A regular capture can finish downloading older entries after the backfill run exits. Each feed keeps its own validator, and overlapping report URLs are saved once. Backfill writes to the local replay archive.
 
 On 2026-11-29 this procedure saved an [R06 heavy-rain report](https://www.data.jma.go.jp/developer/xml/data/20261129010554_0_VPWW55_260000.xml) with information-kind version `1.5_0`. The four groups contained 1, 2, 7 and 26 items. The saved bytes had SHA-256 `244d2caca088ff95a9e155befa4a1109ce6104021cc23efa69d24a52ffc5bf74`. These are properties of that specific report. The collector runs locally, independently of the listener. The Kanagawa exercise below covers one version and one issuance state. Broader version-specific mapping and live routing remain open.
 
