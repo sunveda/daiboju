@@ -50,7 +50,7 @@ test('test is unavailable for live-only, non-browser, expired, replaced and dele
   assert.equal((await sendTest(receipt)).status, 410);
   const now = Date.now();
   t.mock.method(Date, 'now', () => now + 15 * 60_000);
-  assert.equal((await sendTest(replacement)).status, 410);
+  assert.equal((await sendTest(replacement)).status, 403);
   const deleted = await register();
   await deleteSubscriber(deleted.id);
   assert.equal((await sendTest(deleted)).status, 410);
@@ -96,6 +96,29 @@ test('withdrawing while a test is being reserved prevents dispatch', async (t) =
     await deleteSubscriber(receipt.id);
     return originalSet(...args);
   });
+  const send = t.mock.method(webpush, 'sendNotification', async () => {});
+  assert.equal((await sendTest(receipt)).status, 410);
+  assert.equal(send.mock.callCount(), 0);
+});
+
+test('renewal after endpoint expiry cannot restart the test receipt clock', async (t) => {
+  const old = await register();
+  await deleteSubscriber(old.id, { renewable: true });
+  const afterExpiry = Date.now() + 16 * 60_000;
+  t.mock.method(Date, 'now', () => afterExpiry);
+  const changed = { ...contact, endpoint: contact.endpoint + '-renewed' };
+  assert.equal((await subscribe(post({ channel: 'webpush', contact: changed, renews: contact.endpoint }))).status, 200);
+  assert.equal((await sendTest(old)).status, 403);
+  const [, mac] = old.pushTestToken.split('.');
+  assert.equal((await sendTest({ ...old, pushTestToken: (afterExpiry + 60_000) + '.' + mac })).status, 403);
+});
+
+test('new and legacy unsupported languages cannot dispatch a test', async (t) => {
+  const unsupported = 'constructor';
+  assert.equal((await subscribe(post({ ...input, lang: unsupported }))).status, 400);
+  const receipt = await register();
+  const existing = await getSubscriber(receipt.id);
+  await _memoryStore.set('sub:' + receipt.id, JSON.stringify({ ...existing, lang: unsupported }));
   const send = t.mock.method(webpush, 'sendNotification', async () => {});
   assert.equal((await sendTest(receipt)).status, 410);
   assert.equal(send.mock.callCount(), 0);

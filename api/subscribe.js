@@ -33,7 +33,7 @@ export async function POST(request) {
   if (!drill && !signupOpen()) return json({ error: 'Sign-up is not open yet' }, 403);
 
   if (!CHANNELS.includes(channel)) return json({ error: 'Unknown channel' }, 400);
-  if (!LANGUAGES[lang]) return json({ error: 'Unsupported language' }, 400);
+  if (typeof lang !== 'string' || !Object.hasOwn(LANGUAGES, lang)) return json({ error: 'Unsupported language' }, 400);
   if (!prefByCode(pref)) return json({ error: 'Unknown prefecture' }, 400);
 
   if (channel === 'line') {
