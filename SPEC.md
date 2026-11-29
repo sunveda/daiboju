@@ -414,7 +414,7 @@ python3 scripts/build_jma_landslide_drill.py 20260323_sample_timeline_landslide.
 
 ### Replay a regional typhoon wind forecast
 
-In the drill console, select a six-digit JMA forecast area and choose **Preview JMA’s typhoon wind probabilities**. The archived DAMREY sample covers 375 areas. For 種子島地方 (Tanegashima, `460031`), it reports 0% within 24 hours and 93% within 48 hours. Expand **Three-hour forecast periods (JST)** to see all 40 individual windows. All periods start from the observation time in the sample, 30 September 2020 at 15:00 JST. Its publication time is recorded separately.
+In the drill console, select a six-digit JMA forecast area and choose **Preview JMA’s typhoon wind probabilities**. The archived DAMREY sample covers 375 areas. For 種子島地方 (Tanegashima, `460031`), it reports 0% within 24 hours and 93% within 48 hours. Expand **Three-hour forecast periods (JST)** to see all 40 individual windows. The forecast timeline begins at the sample’s observation time, 30 September 2020 at 15:00 JST. The publication time is recorded separately.
 
 VPTA50 supplies the probability that a region or part of it enters the typhoon’s storm zone. Each cumulative period starts at the observation time. Each three-hour value applies to its own window. The console displays the source percentages and issues zero alerts. Replaying an actionable typhoon warning through both delivery stages still requires a source with the applicable severity and area. [JMA distribution specification 11903](https://www.data.jma.go.jp/suishin/shiyou/pdf/no11903)
 

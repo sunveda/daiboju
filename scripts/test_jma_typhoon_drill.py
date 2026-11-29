@@ -39,6 +39,17 @@ class TyphoonForecastTests(unittest.TestCase):
         source = json.loads((ROOT / "api/_lib/jma-typhoon-sample.json").read_text())
         self.assertEqual({a["code"]: a for a in result["areas"]}, {a["code"]: a for a in source["areas"]})
 
+    def test_equivalent_offsets_and_invalid_local_times(self):
+        root = ET.fromstring(self.raw)
+        cumulative = root.find(f".//{W}MeteorologicalInfo[@type='台風の暴風域に入る確率（1日積算）']/{W}DateTime")
+        cumulative.text = "2020-09-30T06:00:00+00:00"
+        result = decode_report(ET.tostring(root), "archived.xml")
+        self.assertEqual(result["areas"], build_sample(FIXTURE)["areas"])
+        first = root.find(f".//{W}TimeDefine/{W}DateTime")
+        first.text = "2020-09-30T15:00:00"
+        with self.assertRaisesRegex(ValueError, "timezone offset"):
+            decode_report(ET.tostring(root), "invalid.xml")
+
     def test_rejects_cancellations_unknown_formats_and_incomplete_periods(self):
         for original, replacement in [
             (b"1.4_0", b"2.0_0"), ("<InfoType>発表", "<InfoType>取消"),

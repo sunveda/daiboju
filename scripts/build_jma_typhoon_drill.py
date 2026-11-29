@@ -31,6 +31,13 @@ def field(parent, name, namespace=W):
     return text
 
 
+def instant(value):
+    parsed = datetime.fromisoformat(value)
+    if parsed.tzinfo is None:
+        raise ValueError(f"Expected a timezone offset on {value}")
+    return parsed
+
+
 def percent(node):
     if node.get("unit") != "%" or not (node.text or "").isdigit() or not 0 <= int(node.text) <= 100:
         raise ValueError("Expected an integer storm-zone probability in percent")
@@ -70,24 +77,24 @@ def decode_report(raw, filename):
     head = child(root, HEAD + "Head")
     start = field(head, "TargetDateTime", HEAD)
     issued = field(head, "ReportDateTime", HEAD)
-    if not datetime.fromisoformat(issued).tzinfo:
-        raise ValueError("Expected a time-zoned issue timestamp")
-    forecast_start = datetime.fromisoformat(start)
-    if not forecast_start.tzinfo or head.findtext(HEAD + "TargetDuration") != "PT120H":
-        raise ValueError("Expected a time-zoned 120-hour forecast")
+    instant(issued)
+    forecast_start = instant(start)
+    if head.findtext(HEAD + "TargetDuration") != "PT120H":
+        raise ValueError("Expected a 120-hour forecast")
 
     group = child(root, f"{W}Body/{W}MeteorologicalInfos[@type='台風情報']")
     storm = child(group, f"{W}MeteorologicalInfo[@type='台風呼称']/"
                          f"{W}Item/{W}Kind/{W}Property/{W}TyphoonNamePart")
     series = child(group, W + "TimeSeriesInfo")
     definitions = child(series, W + "TimeDefines").findall(W + "TimeDefine")
-    definitions.sort(key=lambda time: datetime.fromisoformat(field(time, "DateTime")))
-    refs = [time.get("timeId") for time in definitions]
+    periods = [(instant(field(time, "DateTime")), time) for time in definitions]
+    periods.sort(key=lambda period: period[0])
+    refs = [time.get("timeId") for _, time in periods]
     if not all(refs) or len(set(refs)) != 40 or len(refs) != 40:
         raise ValueError("Expected 40 distinct three-hour windows")
-    for i, time in enumerate(definitions):
+    for i, (begins, time) in enumerate(periods):
         expected = forecast_start + timedelta(hours=3 * i)
-        if time.findtext(W + "Duration") != "PT3H" or datetime.fromisoformat(field(time, "DateTime")) != expected:
+        if time.findtext(W + "Duration") != "PT3H" or begins != expected:
             raise ValueError("Unexpected three-hour forecast window")
 
     areas = {}
@@ -102,7 +109,7 @@ def decode_report(raw, filename):
 
     for days in range(1, 6):
         cumulative = child(group, f"{W}MeteorologicalInfo[@type='{TITLE}（{days}日積算）']")
-        if cumulative.findtext(W + "DateTime") != start or cumulative.findtext(W + "Duration") != f"PT{24 * days}H":
+        if instant(field(cumulative, "DateTime")) != forecast_start or cumulative.findtext(W + "Duration") != f"PT{24 * days}H":
             raise ValueError("Unexpected cumulative forecast period")
         records = area_records(cumulative)
         if records.keys() != areas.keys():
