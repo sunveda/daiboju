@@ -2,6 +2,7 @@
 
 import argparse
 import json
+import os
 import re
 import sqlite3
 import sys
@@ -11,6 +12,7 @@ from contextlib import closing
 from datetime import date
 from http.client import HTTPException
 from pathlib import Path
+from threading import Event, Thread
 from urllib.error import HTTPError
 from urllib.request import HTTPRedirectHandler, Request, build_opener
 
@@ -163,7 +165,7 @@ def capture(db, feed, title, limit=1, request=fetch, *, backfill=False):
     return {"saved": saved, "pending": remaining, "errors": errors}
 
 
-def run_capture(db, feed, title, limit, watch, *, backfill=False):
+def run_capture(db, feed, title, limit, watch, *, backfill=False, stop_event=None):
     next_backfill = None
     while True:
         started = time.monotonic()
@@ -190,7 +192,10 @@ def run_capture(db, feed, title, limit, watch, *, backfill=False):
         # A slow download can occupy a whole interval. Never overlap captures
         # or issue extra requests to make up for missed polls.
         remaining = POLL_SECONDS - (time.monotonic() - started)
-        if remaining > 0:
+        if stop_event is not None:
+            if stop_event.wait(max(0, remaining)):
+                return 0
+        elif remaining > 0:
             time.sleep(remaining)
 
 
@@ -256,6 +261,10 @@ def main():
     poll.add_argument(
         "--limit", type=int, default=1, choices=range(1, 21), metavar="1..20"
     )
+    municipal = commands.add_parser("watch-municipal", help="collect one municipal warning product for the drill console")
+    municipal.add_argument("--parent-pipe", action="store_true", help="stop after the owning console closes stdin")
+    municipal.add_argument("database")
+    municipal.add_argument("hazard", choices=PRODUCTS)
     read = commands.add_parser(
         "read", help="write previously saved report bytes to stdout"
     )
@@ -338,7 +347,25 @@ def main():
             parser.exit(1, "Report not found in archive\n")
         sys.stdout.buffer.write(row[0])
         return 0
+    if args.command == "watch-municipal":
+        if args.database in ("", ":memory:"):
+            parser.error("The municipal console needs a named SQLite archive file")
+        # Use the same literal filesystem path as the separate read-only projection.
+        args.database = Path(args.database).resolve()
     with closing(open_archive(args.database)) as db:
+        if args.command == "watch-municipal":
+            # The console can begin reading the initialized archive before the network responds.
+            print(json.dumps({"ready": True}), flush=True)
+            stopped = None
+            if args.parent_pipe:
+                stopped = Event()
+                def until_parent_exits():
+                    # The console writes no data. EOF wakes an idle collector after a crash.
+                    os.read(sys.stdin.fileno(), 1)
+                    stopped.set()
+                Thread(target=until_parent_exits, daemon=True).start()
+            return run_capture(db, "weather", PRODUCTS[args.hazard][0], 5, True,
+                               backfill=True, stop_event=stopped)
         return run_capture(db, args.feed, args.title, args.limit, args.watch, backfill=args.backfill)
 
 
