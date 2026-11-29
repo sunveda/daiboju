@@ -105,12 +105,14 @@ if (collectMunicipal) {
   const collector = spawn('python3', [join(root, 'scripts/archive_jma.py'), 'watch-municipal', '--parent-pipe', '--', database, hazard],
     { stdio: ['pipe', 'pipe', 'inherit'] });
   // The writer also observes EOF on stdin if the console is killed without a signal handler.
-  process.once('exit', () => collector.kill());
+  process.once('exit', () => collector.kill('SIGINT'));
   let stopping = false;
   function stop(code) {
+    if (stopping) return;
     stopping = true;
     process.exitCode = code;
-    collector.kill();
+    // SIGINT lets Python unwind the SQLite transaction and close its connection.
+    collector.kill('SIGINT');
     server.close();
     server.closeAllConnections();
   }
@@ -118,7 +120,7 @@ if (collectMunicipal) {
   process.once('SIGTERM', () => stop(143));
   collector.once('error', error => {
     console.error('Could not start municipal collector:', error.message);
-    process.exitCode = 1;
+    stop(1);
   });
   collector.once('close', (code, signal) => {
     if (!stopping) {

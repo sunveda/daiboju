@@ -4,6 +4,7 @@ import json
 import os
 import re
 import signal
+import shutil
 import sqlite3
 import subprocess
 import sys
@@ -40,11 +41,15 @@ class MunicipalCollectionTests(unittest.TestCase):
                 # Replace only urllib's transport in the child. Its parser, collector,
                 # SQLite transactions and read-only drill projection all run normally.
                 (directory / "sitecustomize.py").write_text(f"""
+import atexit
 import io
 import os
+import sys
 from pathlib import Path
 from urllib.request import OpenerDirector
 fixtures = Path(__file__).parent
+if "watch-municipal" in sys.argv:
+    atexit.register((fixtures / "writer.closed").touch)
 def open_fixture(self, request, **kwargs):
     (fixtures / "writer.pid").write_text(str(os.getpid()))
     url = request.full_url
@@ -98,6 +103,7 @@ OpenerDirector.open = open_fixture
                         if hazard == "rain":
                             server.terminate()
                             self.assertEqual(server.wait(timeout=5), 143)
+                            self.assertTrue((directory / "writer.closed").exists())
                         else:
                             os.kill(writer, signal.SIGTERM)
                             self.assertEqual(server.wait(timeout=5), 1)
@@ -136,6 +142,17 @@ with patch.object(archive_jma, 'capture', return_value={'saved': [], 'pending': 
                 self.assertNotIn("Daiboju dev server", result.stdout)
                 self.assertNotIn("[JMA]", result.stdout)
                 self.assertIn("needs a named SQLite archive file", result.stderr)
+
+    def test_missing_python_reports_one_startup_error(self):
+        with tempfile.TemporaryDirectory() as folder:
+            result = subprocess.run([shutil.which("node"), "scripts/dev.mjs", "--collect-and-follow",
+                                     str(Path(folder) / "archive.sqlite"), "rain", "4720900"],
+                                    cwd=ROOT, env={**os.environ, "PATH": folder},
+                                    capture_output=True, text=True, timeout=5)
+            self.assertEqual(result.returncode, 1)
+            self.assertIn("Could not start municipal collector", result.stderr)
+            self.assertNotIn("Municipal collector stopped", result.stderr)
+            self.assertNotIn("Daiboju dev server", result.stdout)
 
     def test_unwritable_archive_does_not_start_a_console(self):
         with tempfile.TemporaryDirectory() as folder:
