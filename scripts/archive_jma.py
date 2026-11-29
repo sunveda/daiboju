@@ -16,6 +16,7 @@ from urllib.request import HTTPRedirectHandler, Request, build_opener
 
 from build_jma_rain_drill import PRODUCTS, project_histories, project_timeline
 from jma_exercise_timelines import group_timelines
+from jma_weather_flashes import PRODUCTS as FLASH_PRODUCTS, weather_flash_history
 from inspect_jma import ATOM, inspect_document, municipal_history
 
 BASE = "https://www.data.jma.go.jp/developer/xml"
@@ -267,6 +268,10 @@ def main():
     history.add_argument("database")
     history.add_argument("title", help="exact Atom entry title")
     history.add_argument("area_code", help="seven-digit municipal area code")
+    flashes = commands.add_parser("weather-flashes", help="show prefectural weather flashes and legacy record-rain reports")
+    flashes.add_argument("database")
+    flashes.add_argument("start", type=date.fromisoformat, help="first JST issue date (YYYY-MM-DD)")
+    flashes.add_argument("end", type=date.fromisoformat, nargs="?", help="last JST issue date (inclusive)")
     for command, help_text in (
         ("drill-history", "project one archived municipality for a local drill"),
         ("drill-areas", "project all archived municipalities for the local drill area selector"),
@@ -279,12 +284,22 @@ def main():
         drill.add_argument("start", type=date.fromisoformat, help="first JST date (YYYY-MM-DD)")
         drill.add_argument("end", type=date.fromisoformat, nargs="?", help="last JST date (inclusive, defaults to first)")
     args = parser.parse_args()
-    if args.command in ("read", "list", "municipal-history", "drill-history", "drill-areas"):
+    if args.command in ("read", "list", "municipal-history", "drill-history", "drill-areas", "weather-flashes"):
         with closing(
             sqlite3.connect(
                 Path(args.database).resolve().as_uri() + "?mode=ro", uri=True
             )
         ) as db:
+            if args.command == "weather-flashes":
+                # Snapshot both products together; release the reader before projecting immutable reports.
+                db.execute("BEGIN")
+                snapshots = {title: weather_snapshot(db, title) for title in FLASH_PRODUCTS}
+                db.commit()
+                documents = ((url, title, xml) for title, (saved, _) in snapshots.items() for url, xml in saved)
+                reports = weather_flash_history(documents, args.start, args.end or args.start)
+                pending = {title: count for title, (_, count) in snapshots.items()}
+                print(json.dumps({"reports": reports, "pendingDownloadsByProduct": pending}, ensure_ascii=False, indent=2))
+                return 0
             if args.command in ("drill-history", "drill-areas"):
                 result = drill_history(db, args.hazard, getattr(args, "area_code", None), args.start, args.end or args.start)
                 print(json.dumps(result, ensure_ascii=False))

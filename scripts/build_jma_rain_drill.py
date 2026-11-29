@@ -3,13 +3,13 @@ import argparse
 import hashlib
 import json
 import re
-from datetime import datetime, timedelta, timezone
+from datetime import timedelta, timezone
 import sys
 import zipfile
 import xml.etree.ElementTree as ET
 from pathlib import Path
 
-from inspect_jma import MUNICIPAL_GROUP, inspect_document
+from inspect_jma import MUNICIPAL_GROUP, inspect_document, report_instant
 from jma_exercise_timelines import municipal_timelines
 
 PREFECTURAL_SAMPLE = "oame_yokohama/VPWW55_JPTF_170925.xml"
@@ -104,16 +104,6 @@ def archived_items(report, hazard, archive_area=None):
         if not archive_area or not outside_prefecture(report, items, archive_area):
             raise ValueError(f"Expected a normally issued R06 {hazard} report (version 1.5_0)")
     return items
-
-
-def report_instant(report):
-    issued = report["reportedAt"]
-    if not issued:
-        raise ValueError("Expected a ReportDateTime with a time zone")
-    instant = datetime.fromisoformat(issued.replace("Z", "+00:00"))
-    if instant.utcoffset() is None:
-        raise ValueError("Expected a ReportDateTime with a time zone")
-    return instant
 
 
 def archived_warnings(xml):
