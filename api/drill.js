@@ -11,9 +11,11 @@ const { areas: windAreas, ...windBulletin } = typhoon;
 
 export function GET() {
   const bulletins = Object.fromEntries(Object.entries(SCENARIOS).filter(([, s]) => s.bulletins)
-    .map(([key, s]) => [key, s.bulletins]));
+    .map(([key, s]) => [key, s.bulletins.filter(b => b.municipality.code === s.defaultArea)]));
   return json({
     bulletins,
+    municipalTimelines: Object.fromEntries(Object.entries(SCENARIOS).filter(([, s]) => s.municipalTimelines)
+      .map(([key, s]) => [key, s.municipalTimelines])),
     forecastAreas: { [windScenario]: windAreas.map(({code, name, district, districtCode}) =>
       ({ code, name, district, districtCode })) },
     scenarios: {
@@ -38,9 +40,12 @@ export async function POST(request) {
       events: [], previews: [], deliveries: [],
     });
   }
-  if (Object.hasOwn(body, 'areaCode')) return json({ error: 'This scenario has no forecast area selector' }, 400);
-  const choices = Object.hasOwn(SCENARIOS, body.scenario) && SCENARIOS[body.scenario].bulletins;
-  const bulletin = choices ? choices.find(b => b.id === body.bulletinId) : undefined;
+  const scenario = Object.hasOwn(SCENARIOS, body.scenario) && SCENARIOS[body.scenario];
+  if (Object.hasOwn(body, 'areaCode') && !scenario?.municipalTimelines)
+    return json({ error: 'This scenario has no forecast area selector' }, 400);
+  const choices = scenario?.bulletins;
+  const code = Object.hasOwn(body, 'areaCode') ? body.areaCode : scenario?.defaultArea;
+  const bulletin = choices?.find(b => b.id === body.bulletinId && b.municipality.code === code);
   if ((choices || Object.hasOwn(body, 'bulletinId')) && !bulletin) return json({ error: 'Choose a bulletin from this exercise' }, 400);
   const events = await buildDrill(body.scenario, bulletin).catch((e) => ({ error: e.message }));
   if (!events || events.error) return json({ error: events?.error || 'Unknown scenario' }, 400);
