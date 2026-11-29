@@ -8,10 +8,19 @@ const CODES = new Set([551, 552, 556]);
 export function startP2P(onMessage) {
   const state = { connected: false, lastMessageAt: 0, seen: new Set() };
 
-  function handle(msg) {
-    if (!msg || !CODES.has(msg.code) || !msg.id || state.seen.has(msg.id)) return;
-    state.seen.add(msg.id);
+  let historyReady = false;
+  let polling = false;
+  let latestLiveId;
+
+  function remember(id) {
+    state.seen.add(id);
     if (state.seen.size > 5000) state.seen.delete(state.seen.values().next().value);
+  }
+
+  function handle(msg, live = false) {
+    if (!msg || !CODES.has(msg.code) || !msg.id || state.seen.has(msg.id)) return;
+    if (live && !historyReady) latestLiveId = msg.id;
+    remember(msg.id);
     Promise.resolve(onMessage(msg)).catch((err) => console.error(`[p2p] handler failed for ${msg.id}: ${err.message}`));
   }
 
@@ -25,7 +34,7 @@ export function startP2P(onMessage) {
     ws.addEventListener('message', (e) => {
       state.lastMessageAt = Date.now();
       try {
-        handle(JSON.parse(e.data));
+        handle(JSON.parse(e.data), true);
       } catch {
         /* ignore non-JSON frames */
       }
@@ -39,19 +48,38 @@ export function startP2P(onMessage) {
     ws.addEventListener('error', () => console.warn('[p2p] socket error'));
   }
 
-  // Prime `seen` with recent history so old messages are not re-sent at startup.
-  async function poll(prime = false) {
+  async function poll() {
+    if (polling) return;
+    polling = true;
     try {
-      const list = await (await fetch(HISTORY_URL, { signal: AbortSignal.timeout(8000) })).json();
-      for (const msg of list.reverse()) prime ? state.seen.add(msg.id) : handle(msg);
+      const response = await fetch(HISTORY_URL, { signal: AbortSignal.timeout(8000) });
+      if (!response.ok) throw new Error(`history HTTP ${response.status}`);
+      const list = await response.json();
+      if (!Array.isArray(list) || !list.every((msg) => msg && typeof msg.id === 'string' && msg.id && Number.isInteger(msg.code))) {
+        throw new Error('invalid history response');
+      }
+      const reports = list.filter((msg) => CODES.has(msg.code)).reverse();
+      if (!historyReady) {
+        // History is newest first on the wire. Only a known live ID proves that
+        // the following records in chronological order arrived after startup.
+        const anchor = reports.findLastIndex((msg) => msg.id === latestLiveId);
+        const baseline = anchor < 0 ? reports.length : anchor + 1;
+        for (const msg of reports.slice(0, baseline)) remember(msg.id);
+        historyReady = true;
+        for (const msg of reports.slice(baseline)) handle(msg);
+      } else {
+        for (const msg of reports) handle(msg);
+      }
     } catch (err) {
       console.warn(`[p2p] poll failed: ${err.message}`);
+    } finally {
+      polling = false;
     }
   }
 
-  poll(true).then(() => {
+  poll().then(() => {
     connect();
-    setInterval(() => !state.connected && poll(), 10000);
+    setInterval(() => (!historyReady || !state.connected) && poll(), 10000);
   });
   return state;
 }

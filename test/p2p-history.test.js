@@ -1,0 +1,99 @@
+import assert from 'node:assert/strict';
+import { setImmediate as nextTurn } from 'node:timers/promises';
+import { test } from 'node:test';
+import { startP2P } from '../worker/p2p.mjs';
+
+const message = (id, code = 551) => ({ id, code });
+
+function listener(t, responses) {
+  const delivered = [];
+  const socket = new EventTarget();
+  let tick;
+  let requests = 0;
+  t.mock.method(globalThis, 'WebSocket', function () { return socket; });
+  t.mock.method(globalThis, 'setInterval', (callback) => { tick = callback; });
+  t.mock.method(globalThis, 'fetch', async () => {
+    const response = responses[requests++];
+    assert.ok(response, 'unexpected history request');
+    return typeof response === 'function' ? response() : response;
+  });
+  const state = startP2P((msg) => delivered.push(msg.id));
+  return { delivered, socket, state, poll: () => tick(), requests: () => requests };
+}
+
+test('a failed startup read cannot release the old history as new alerts', async (t) => {
+  const old = message('old');
+  const fresh = message('fresh', 552);
+  const run = listener(t, [
+    Response.json([], { status: 503 }),
+    Response.json({ error: 'unavailable' }),
+    Response.json([old]),
+    Response.json([fresh, old]),
+    Response.json([fresh, old]),
+  ]);
+  await nextTurn();
+  await run.poll();
+  await run.poll();
+  assert.deepEqual(run.delivered, []);
+  await run.poll();
+  await run.poll();
+  assert.deepEqual(run.delivered, ['fresh']);
+});
+
+test('a live ID anchors recovery when history first returns after startup', async (t) => {
+  const old = message('old');
+  const live = message('live', 556);
+  const gap = message('gap', 552);
+  const run = listener(t, [
+    () => { throw new Error('history unavailable'); },
+    Response.json([gap, live, old]),
+    Response.json([gap, live, old]),
+  ]);
+  await nextTurn();
+  run.socket.dispatchEvent(new Event('open'));
+  run.socket.dispatchEvent(new MessageEvent('message', { data: JSON.stringify(live) }));
+  assert.deepEqual(run.delivered, ['live']);
+  await run.poll();
+  assert.deepEqual(run.delivered, ['live', 'gap']);
+  assert.ok(run.state.seen.has(old.id));
+  run.socket.dispatchEvent(new MessageEvent('message', { data: JSON.stringify(gap) }));
+  await run.poll();
+  assert.deepEqual(run.delivered, ['live', 'gap']);
+  assert.equal(run.requests(), 2, 'a connected socket with a baseline needs no fallback poll');
+});
+
+test('recovery waits for one valid history response while live frames keep flowing', async (t) => {
+  const live = message('live');
+  const newer = message('newer', 552);
+  let release;
+  const run = listener(t, [
+    Response.json([], { status: 500 }),
+    Response.json([message('old'), null]),
+    () => new Promise((resolve) => { release = resolve; }),
+  ]);
+  await nextTurn();
+  run.socket.dispatchEvent(new Event('open'));
+  await run.poll();
+  const pending = run.poll();
+  await run.poll();
+  assert.equal(run.requests(), 3);
+  run.socket.dispatchEvent(new MessageEvent('message', { data: JSON.stringify(live) }));
+  release(Response.json([newer, live, message('earlier')]));
+  await pending;
+  assert.deepEqual(run.delivered, ['live', 'newer']);
+});
+
+test('without a matching live ID the first complete history becomes the baseline', async (t) => {
+  const run = listener(t, [
+    Response.json({}, { status: 503 }),
+    Response.json([message('historical'), message('unrelated', 555)]),
+    Response.json([message('new'), message('historical')]),
+  ]);
+  await nextTurn();
+  run.socket.dispatchEvent(new MessageEvent('message', { data: JSON.stringify(message('socket-only')) }));
+  await run.poll();
+  assert.deepEqual(run.delivered, ['socket-only']);
+  assert.equal(run.state.seen.has('unrelated'), false);
+  await run.poll();
+  assert.deepEqual(run.delivered, ['socket-only', 'new']);
+});
