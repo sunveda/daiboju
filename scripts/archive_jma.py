@@ -208,8 +208,12 @@ def product_snapshot(db, feed, title):
     return documents(), urls.count(None)
 
 
+def weather_snapshot(db, title):
+    return product_snapshot(db, "weather", title)
+
+
 def archived_municipal_history(db, title, area_code):
-    documents, pending = product_snapshot(db, "weather", title)
+    documents, pending = weather_snapshot(db, title)
     result = municipal_history(documents, area_code)
     result["pendingDownloads"] = pending
     return result
@@ -220,7 +224,7 @@ def drill_history(db, hazard, area_code, start, end):
         raise ValueError("Expected a seven-digit JMA municipal area code")
     if end < start:
         raise ValueError("End date precedes start date")
-    documents, pending = product_snapshot(db, "weather", PRODUCTS[hazard][0])
+    documents, pending = weather_snapshot(db, PRODUCTS[hazard][0])
     try:
         history = project_timeline(documents, area_code, hazard, (start, end))
     except (ValueError, ET.ParseError) as exc:
