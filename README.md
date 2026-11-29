@@ -7,7 +7,7 @@ Daiboju sends two messages when an earthquake, tsunami, typhoon or flood hits:
 1. **Within seconds:** a fixed, pre-translated "protect yourself now" alert.
 2. **Once the official severity is known:** clear next steps written by **Gemini 4 Argon** in your language, with a link to the nearest designated evacuation site and a **Google Maps** walking route.
 
-No app to install. No account. We keep only where to send the alert (encrypted), your language and your prefecture. Your exact location never leaves your phone (it downloads public map data for its area to find shelters), and the AI never sees anything about you.
+Sign up from the web without an account. We keep only where to send the alert (encrypted), your language and your prefecture. Your exact location never leaves your phone (it downloads public map data for its area to find shelters), and the AI never sees anything about you.
 
 The name is how a two-year-old says *daijōbu*, "it's okay".
 
@@ -31,6 +31,10 @@ npm run dev        # http://localhost:3000
 
 - Sign up: http://localhost:3000/?drill=1
 - Drill console: http://localhost:3000/demo (drill secret: `drill`)
+
+## Browser alerts on iPhone and iPad
+
+On iOS or iPadOS 16.4 or later, open the sign-up page in Safari and use Share to add Daiboju to your Home Screen. Enable **Open as Web App** if Safari offers it. Launch the icon, choose **Browser**, tap **Turn on alerts** and grant permission. Installing from the drill page creates a **Daiboju Drill** icon that reopens drill sign-up. [Apple’s installation guide](https://support.apple.com/guide/iphone/iphea86e5236/ios) · [WebKit’s push requirements](https://webkit.org/blog/13878/web-push-for-web-apps-on-ios-and-ipados/)
 
 ## How it works
 
