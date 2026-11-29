@@ -9,10 +9,24 @@ import typhoon from './_lib/jma-typhoon-sample.json' with { type: 'json' };
 const windScenario = 'jma-typhoon-wind-probability';
 const { areas: windAreas, ...windBulletin } = typhoon;
 
+const volcanoArchiveScenario = 'jma-local-volcano-history';
+let volcanoArchive;
+
+export function configureVolcanoArchive(history) {
+  volcanoArchive = history;
+}
+
 export function GET() {
   const bulletins = Object.fromEntries(Object.entries(SCENARIOS).filter(([, s]) => s.bulletins)
     .map(([key, s]) => [key, s.bulletins.filter(b => b.municipality.code === s.defaultArea)]));
   return json({
+    ...(volcanoArchive && { volcanoArchive: {
+      ...volcanoArchive,
+      scenario: volcanoArchiveScenario,
+      reports: volcanoArchive.reports.map(({ source, issuedAt, infoType, municipalities }) => ({
+        source, issuedAt, infoType, areas: municipalities.map(({ code, name }) => ({ code, name })),
+      })),
+    } }),
     bulletins,
     municipalTimelines: Object.fromEntries(Object.entries(SCENARIOS).filter(([, s]) => s.municipalTimelines)
       .map(([key, s]) => [key, s.municipalTimelines])),
@@ -33,6 +47,15 @@ export async function POST(request) {
   const body = await readJson(request);
   if (!checkSecret(body?.secret, 'DRILL_SECRET')) return json({ error: 'Wrong drill secret' }, 401);
   if (typeof body.scenario !== 'string') return json({ error: 'Unknown scenario' }, 400);
+  if (volcanoArchive && body.scenario === volcanoArchiveScenario) {
+    const report = volcanoArchive.reports.find(entry => entry.source === body.bulletinId);
+    if (!report) return json({ error: 'Choose a report in this volcano archive' }, 400);
+    const { municipalities, ...bulletin } = report;
+    const municipality = municipalities.find(area => area.code === body.areaCode);
+    if (municipalities.length ? !municipality : Object.hasOwn(body, 'areaCode'))
+      return json({ error: 'Choose a municipality listed in this report' }, 400);
+    return json({ ok: true, volcanoBulletin: { ...bulletin, municipality }, events: [], previews: [], deliveries: [] });
+  }
   if (VOLCANO_BULLETINS.has(body.scenario)) {
     const { municipalities, ...bulletin } = VOLCANO_BULLETINS.get(body.scenario).report;
     const municipality = municipalities.find(area => area.code === body.areaCode);

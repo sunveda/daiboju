@@ -680,3 +680,29 @@ test('volcano preview keeps local warning cancellations separate from continuing
     }
   }
 });
+
+test('archived volcano records require a matching report and municipality and never dispatch', async () => {
+  const base = { source: 'issue.xml', issuedAt: '2020-05-22T13:26:00+09:00', infoType: '発表',
+    municipalities: [{ name: '箱根町', code: '1438200', warning: { condition: '発表' } }] };
+  const withdrawal = { ...base, source: 'withdrawal.xml', infoType: '取消', municipalities: [], projectionNote: 'Source only' };
+  drill.configureVolcanoArchive({ volcanoCode: '315', pendingDownloads: 2, reports: [base, withdrawal] });
+  try {
+    const { volcanoArchive } = await drill.GET().json();
+    assert.deepEqual(volcanoArchive.reports.map(row => row.areas.length), [1, 0]);
+    const run = (args) => drill.POST(post('/api/drill', { scenario: volcanoArchive.scenario, secret: 'drill-secret', ...args }));
+    for (const args of [{}, { bulletinId: 'issue.xml' }, { bulletinId: 'issue.xml', areaCode: 'not-listed' },
+      { bulletinId: 'withdrawal.xml', areaCode: '1438200' }])
+      assert.equal((await run(args)).status, 400);
+    assert.equal((await run({ bulletinId: 'withdrawal.xml', secret: 'wrong' })).status, 401);
+    for (const args of [{ bulletinId: 'issue.xml', areaCode: '1438200' }, { bulletinId: 'withdrawal.xml' }]) {
+      const response = await run(args);
+      assert.equal(response.status, 200);
+      const result = await response.json();
+      assert.deepEqual([result.events, result.previews, result.deliveries], [[], [], []]);
+      assert.equal(result.volcanoBulletin.source, args.bulletinId);
+      assert.equal(result.volcanoBulletin.municipality?.code, args.areaCode);
+    }
+  } finally {
+    drill.configureVolcanoArchive(undefined);
+  }
+});
