@@ -278,7 +278,7 @@ In priority order. Each item lists where to work and how to know it's done.
 4. **Cancellation and updates.** When P2P sends `cancelled: true` (EEW or tsunami), send a short "cancelled / 解除" message to the same prefectures. When a tsunami warning is downgraded, send the new action.
 5. **Translate the sign-up page** (`index.html`) into the 7 template languages; the `/go` page is already done.
 6. **Native-speaker review** of every stage-1 text and the `/go` UI strings, then add Nepali, Indonesian, Thai, Tagalog and Burmese (common resident languages). A language is offered only when it has both first-alert templates and `/go` labels (see `LANGUAGES` in `templates.js`).
-7. **Complete the tsunami region map** in `areas.js` against JMA's 66 forecast regions.
+7. **Tsunami region map — implemented.** P2P code 552 resolves all 66 exact [JMA coastal forecast region names](https://www.jma.go.jp/jma/kishou/know/jishin/joho/tsunami-yohoku.html) to their subscriber prefectures. Tokyo Bay, Ise/Mikawa Bay and the Ariake/Yatsushiro seas span multiple prefectures. Each prefecture retains its strongest reported grade. An unrecognized region selects no prefectures. Offline tests check every mapping against [JMA’s municipal crosswalk](https://www.jma.go.jp/jma/kishou/know/jishin/joho/tsunami-yohoku/tsunami_shichouson.pdf).
 8. **Ward-level areas** (市区町村). P2P `points[].addr` gives municipality names; add an optional ward on sign-up and filter by it, so Tokyo users aren't alerted for Okutama.
 9. **Scale the fan-out.** Sending is done inside one function call; fine for thousands. Beyond that, enqueue per-chunk jobs (Upstash QStash or Cloud Tasks) and keep stage 1 first.
 10. **WhatsApp templates** (see §8) and SMS cost controls.

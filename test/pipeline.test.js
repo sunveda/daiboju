@@ -55,6 +55,30 @@ test('tsunami regions map to prefectures and produce act-now + details', () => {
   assert.equal(matchPref('東京').code, '13');
 });
 
+test('an Okhotsk coast advisory reaches the Hokkaido subscriber in dry run', async () => {
+  for (const pref of ['01', '02']) {
+    const result = await subscribe.POST(post('/api/subscribe', {
+      channel: 'email', contact: `sample-${pref}@example.com`, lang: 'ja', pref,
+    }));
+    assert.equal(result.status, 200);
+  }
+  const bulletin = {
+    code: 552, id: 'offline-okhotsk', issue: { time: '2025/07/30 09:40:10' },
+    areas: [{ name: 'オホーツク海沿岸', grade: 'Watch' }],
+  };
+  const auth = { authorization: 'Bearer ingest-secret' };
+  const response = await ingest.POST(post('/api/ingest', bulletin, auth));
+  assert.equal(response.status, 200);
+  const result = await response.json();
+  assert.deepEqual(result.events.map(e => [e.stage, e.areas]), [[1, 0], [2, 1]]);
+  assert.equal(result.simulated, 1);
+  assert.equal(result.sent, 0);
+  const event = JSON.parse(await _memoryStore.get('evt:' + result.events[1].id));
+  assert.deepEqual(event.areas.map(area => area.prefCode), ['01']);
+  const retry = await ingest.POST(post('/api/ingest', bulletin, auth));
+  assert.equal((await retry.json()).simulated, 0);
+});
+
 test('rules decide the action, never the AI', () => {
   assert.equal(decideAction('tsunami', { grade: 'MajorWarning' }), 'high_ground_now');
   assert.equal(decideAction('tsunami', { grade: 'Watch' }), 'leave_coast');
