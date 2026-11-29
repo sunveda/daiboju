@@ -1,7 +1,8 @@
 // Local development: the production server with safe defaults (in-memory store, dry-run channels).
 // Reads .env.local if present.  npm run dev  →  http://localhost:3000
 import { existsSync, readFileSync } from 'node:fs';
-import { execFileSync } from 'node:child_process';
+import { execFile, execFileSync } from 'node:child_process';
+import { promisify } from 'node:util';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -53,6 +54,27 @@ if (process.argv.length > 2) {
     const label = `Replay archived ${hazard} reports · ${count} municipal areas · ${range} JST · ${pendingDownloads} pending for this product`;
     SCENARIOS[`jma-local-${hazard}-areas`] = archivedAreaScenario(label, municipalTimelines, hazard);
     console.log(label);
+  } else if (option === '--follow-archive' && [3, 4, 5].includes(args.length)) {
+    const [database, hazard, code, from, to = from] = args;
+    if (!['rain', 'landslide'].includes(hazard) || !/^\d{7}$/.test(code))
+      throw new Error('Choose rain or landslide and a seven-digit JMA municipal area code');
+    for (const day of [from, to].filter(Boolean)) {
+      if (!/^\d{4}-\d{2}-\d{2}$/.test(day) || new Date(day).toISOString().slice(0, 10) !== day)
+        throw new Error('Expected a date in YYYY-MM-DD form');
+    }
+    if (from > to) throw new Error('End date precedes start date');
+    const { configureMunicipalFollow } = await import('../api/drill.js');
+    const run = promisify(execFile);
+    configureMunicipalFollow(hazard, code, async () => {
+      const now = Date.now();
+      const jstDate = offset => new Date(now + (9 + offset * 24) * 3600000).toISOString().slice(0, 10);
+      const start = from ?? jstDate(-1);
+      const end = to ?? jstDate(0);
+      const { stdout } = await run('python3', [join(root, 'scripts/archive_jma.py'), 'drill-history',
+        '--allow-empty', '--', database, hazard, code, start, end], { timeout: 45000, maxBuffer: 16 * 1024 * 1024 });
+      return { history: JSON.parse(stdout), start, end };
+    });
+    console.log(`Following the local ${hazard} archive for ${code} (${from ? from + ' to ' + to : 'yesterday and today'} JST).`);
   } else if (option === '--archive-history' && [4, 5].includes(args.length)) {
     const [database, hazard, code, start, end = start] = args;
     const history = load('archive_jma.py', ['drill-history', '--', database, hazard, code, start, end]);
@@ -62,7 +84,7 @@ if (process.argv.length > 2) {
     SCENARIOS[`jma-local-${hazard}-history`] = scenario;
     console.log(`${scenario.label}. ${history.bulletins.length} bulletin(s), ${history.unlistedReports} report(s) in range omit this area.`);
   } else {
-    throw new Error('Usage: npm run dev -- --rain-report FILE or (--rain-history | --landslide-history) AREA_CODE FILE [FILE ...] or --archive-history DATABASE (rain | landslide) AREA_CODE START_DATE [END_DATE] or --archive-areas DATABASE (rain | landslide) START_DATE [END_DATE] or --typhoon-history DATABASE AREA_CODE START_DATE [END_DATE]');
+    throw new Error('Usage: npm run dev -- --rain-report FILE or (--rain-history | --landslide-history) AREA_CODE FILE [FILE ...] or --archive-history DATABASE (rain | landslide) AREA_CODE START_DATE [END_DATE] or --follow-archive DATABASE (rain | landslide) AREA_CODE [START_DATE [END_DATE]] or --archive-areas DATABASE (rain | landslide) START_DATE [END_DATE] or --typhoon-history DATABASE AREA_CODE START_DATE [END_DATE]');
   }
 }
 

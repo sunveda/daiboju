@@ -14,7 +14,7 @@ from pathlib import Path
 from urllib.error import HTTPError
 from urllib.request import HTTPRedirectHandler, Request, build_opener
 
-from build_jma_rain_drill import PRODUCTS, project_histories, project_timeline
+from build_jma_rain_drill import PRODUCTS, project_histories
 from build_jma_typhoon_drill import TITLE as WIND_TITLE, forecast_history
 from jma_exercise_timelines import group_timelines
 from jma_weather_flashes import PRODUCTS as FLASH_PRODUCTS, weather_flash_history
@@ -217,7 +217,7 @@ def archived_municipal_history(db, title, area_code):
     return result
 
 
-def drill_history(db, hazard, area_code, start, end):
+def drill_history(db, hazard, area_code, start, end, *, allow_empty=False):
     if area_code is not None and not re.fullmatch(r"[0-9]{7}", area_code):
         raise ValueError("Expected a seven-digit JMA municipal area code")
     if end < start:
@@ -228,7 +228,9 @@ def drill_history(db, hazard, area_code, start, end):
             histories, _ = project_histories(documents, hazard, (start, end))
             timelines = group_timelines((h["municipality"], h["bulletins"]) for h in histories)
             return {"municipalTimelines": timelines, "pendingDownloads": pending}
-        history = project_timeline(documents, area_code, hazard, (start, end))
+        histories, unlisted = project_histories(documents, hazard, (start, end), area_code, allow_empty=allow_empty)
+        history = histories[0] if histories else {"municipality": None, "bulletins": []}
+        history["unlistedReports"] = unlisted
     except (ValueError, ET.ParseError) as exc:
         raise ValueError(f"{exc} ({pending} pending downloads for this product)") from exc
     return {**history, "pendingDownloads": pending}
@@ -286,6 +288,7 @@ def main():
         drill.add_argument("database")
         drill.add_argument("hazard", choices=PRODUCTS)
         if command == "drill-history":
+            drill.add_argument("--allow-empty", action="store_true", help="return an empty timeline while awaiting a matching saved bulletin")
             drill.add_argument("area_code")
         drill.add_argument("start", type=date.fromisoformat, help="first JST date (YYYY-MM-DD)")
         drill.add_argument("end", type=date.fromisoformat, nargs="?", help="last JST date (inclusive, defaults to first)")
@@ -312,7 +315,8 @@ def main():
                 print(json.dumps({"reports": reports, "pendingDownloadsByProduct": pending}, ensure_ascii=False, indent=2))
                 return 0
             if args.command in ("drill-history", "drill-areas"):
-                result = drill_history(db, args.hazard, getattr(args, "area_code", None), args.start, args.end or args.start)
+                result = drill_history(db, args.hazard, getattr(args, "area_code", None), args.start, args.end or args.start,
+                                       allow_empty=getattr(args, "allow_empty", False))
                 print(json.dumps(result, ensure_ascii=False))
                 return 0
             if args.command == "municipal-history":

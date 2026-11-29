@@ -2,7 +2,7 @@
 // Only subscribers who signed up with "drill" checked receive it, and every message is marked DRILL.
 // Returns the previews (what each language receives) for the stage demo screen.
 import { baseUrl, checkSecret, json, readJson } from './_lib/http.js';
-import { buildDrill, SCENARIOS } from './_lib/drills.js';
+import { archivedMunicipalHistory, buildDrill, SCENARIOS } from './_lib/drills.js';
 import { handleEvents } from './_lib/pipeline.js';
 import typhoon from './_lib/jma-typhoon-sample.json' with { type: 'json' };
 
@@ -22,11 +22,50 @@ function previewForecast(forecast) {
     events: [], previews: [], deliveries: [] });
 }
 
-export function GET() {
+const followedScenario = 'jma-follow-municipality';
+let municipalFollow;
+
+// Only the local dev command can install a reader. Clients supply no path, area or date range.
+export function configureMunicipalFollow(hazard, areaCode, read) {
+  let cached;
+  let expiresAt = 0;
+  async function load() {
+    try {
+      const { history, start, end } = await read();
+      return {
+        scenario: history.bulletins.length ? archivedMunicipalHistory(history, hazard, true) : null,
+        snapshot: { hazard, areaCode, start, end, municipality: history.municipality?.name ?? null,
+          pendingDownloads: history.pendingDownloads, unlistedReports: history.unlistedReports,
+          bulletins: history.bulletins.map(({ id, issuedAt, status, level }) => ({ id, issuedAt, status, level })) },
+      };
+    } catch (error) {
+      console.error('Municipal archive read failed:', error.message);
+      return null;
+    } finally {
+      expiresAt = Date.now() + 5000;
+    }
+  }
+  municipalFollow = { hazard, areaCode, latest() {
+    if (!cached || Date.now() >= expiresAt) {
+      // Share an in-flight read and briefly reuse its result across tabs and replay requests.
+      expiresAt = Infinity;
+      cached = load();
+    }
+    return cached;
+  } };
+}
+
+export function GET(request) {
+  if (request && new URL(request.url).searchParams.get('follow') === 'municipal') {
+    if (!municipalFollow) return json({ error: 'Municipal archive following is unavailable' }, 404);
+    return municipalFollow.latest().then(state => state ? json(state.snapshot) :
+      json({ error: 'Could not read the municipal archive. Check the collector and dev server log.' }, 503));
+  }
   const bulletins = Object.fromEntries(Object.entries(SCENARIOS).filter(([, s]) => s.bulletins)
     .map(([key, s]) => [key, s.bulletins.filter(b => b.municipality.code === s.defaultArea)]));
   return json({
     bulletins,
+    ...(municipalFollow && { municipalFollow: { hazard: municipalFollow.hazard, areaCode: municipalFollow.areaCode } }),
     municipalTimelines: Object.fromEntries(Object.entries(SCENARIOS).filter(([, s]) => s.municipalTimelines)
       .map(([key, s]) => [key, s.municipalTimelines])),
     forecastAreas: { [windScenario]: windAreas.map(({code, name, district, districtCode}) =>
@@ -59,14 +98,19 @@ export async function POST(request) {
     // VPTA50 contains forecast probabilities. It supplies no warning level for the alert pipeline.
     return previewForecast({ ...windBulletin, area });
   }
-  const scenario = Object.hasOwn(SCENARIOS, body.scenario) && SCENARIOS[body.scenario];
+  let scenario = Object.hasOwn(SCENARIOS, body.scenario) ? SCENARIOS[body.scenario] : null;
+  if (body.scenario === followedScenario && municipalFollow) {
+    const state = await municipalFollow.latest();
+    if (!state) return json({ error: 'Could not verify the municipal archive' }, 503);
+    scenario = state.scenario;
+  }
   if (Object.hasOwn(body, 'areaCode') && !scenario?.municipalTimelines)
     return json({ error: 'This scenario has no forecast area selector' }, 400);
   const choices = scenario?.bulletins;
   const code = Object.hasOwn(body, 'areaCode') ? body.areaCode : scenario?.defaultArea;
   const bulletin = choices?.find(b => b.id === body.bulletinId && b.municipality.code === code);
   if ((choices || Object.hasOwn(body, 'bulletinId')) && !bulletin) return json({ error: 'Choose a bulletin from this exercise' }, 400);
-  const events = await buildDrill(body.scenario, bulletin).catch((e) => ({ error: e.message }));
+  const events = await buildDrill(body.scenario, bulletin, scenario).catch((e) => ({ error: e.message }));
   if (!events || events.error) return json({ error: events?.error || 'Unknown scenario' }, 400);
 
   const t0 = Date.now();

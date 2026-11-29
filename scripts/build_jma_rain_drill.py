@@ -162,7 +162,7 @@ def municipal_bulletin(area_code, kind, hazard, issued, digest, source):
     return row
 
 
-def project_histories(documents, hazard, jst_dates, area_code=None):
+def project_histories(documents, hazard, jst_dates, area_code=None, *, allow_empty=False):
     """Parse each report once, tracking conflicts and chronology independently for each area."""
     areas = {}
     rows = {}
@@ -191,7 +191,7 @@ def project_histories(documents, hazard, jst_dates, area_code=None):
                     raise ValueError(f"Conflicting municipal reports at {issued} for {code}")
                 continue
             history[instant] = municipal_bulletin(code, kind, hazard, issued, digest, source)
-    if not rows:
+    if not rows and not allow_empty:
         if area_code is None:
             raise ValueError(f"No saved {hazard} reports in the selected JST dates")
         if jst_dates:
