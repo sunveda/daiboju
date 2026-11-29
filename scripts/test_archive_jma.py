@@ -1,15 +1,14 @@
-from pathlib import Path
-from concurrent.futures import ThreadPoolExecutor
-from contextlib import closing
-from threading import Barrier
 import subprocess
 import sys
 import tempfile
 import unittest
+from concurrent.futures import ThreadPoolExecutor
+from contextlib import closing
+from pathlib import Path
+from threading import Barrier
 from xml.etree import ElementTree as ET
 
 from archive_jma import ATOM, BASE, FEEDS, capture, open_archive
-
 
 TITLE = "気象警報・注意報（Ｈ２７）"
 R1 = BASE + "/data/20260101_A.xml"

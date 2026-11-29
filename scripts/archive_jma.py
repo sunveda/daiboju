@@ -15,7 +15,6 @@ from urllib.request import HTTPRedirectHandler, Request, build_opener
 
 from inspect_jma import ATOM, inspect_document
 
-
 BASE = "https://www.data.jma.go.jp/developer/xml"
 FEEDS = {"weather": f"{BASE}/feed/extra.xml", "volcano": f"{BASE}/feed/eqvol.xml"}
 REPORT_URL = re.compile(re.escape(BASE) + r"/data/[A-Za-z0-9_-]+\.xml")
