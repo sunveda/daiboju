@@ -1,6 +1,7 @@
 """Project municipal transitions from a pinned JMA exercise sequence."""
 import hashlib
 import io
+import json
 import xml.etree.ElementTree as ET
 import zipfile
 from pathlib import Path
@@ -32,12 +33,17 @@ def municipal_timelines(data, member_prefix, digests, levels):
                     "previousLevel": previous[0] if previous else None,
                 })
 
-    # Areas with the same published transitions can share a timeline in the console.
-    groups = []
-    for (code, name), bulletins in sorted(histories.items()):
-        group = next((g for g in groups if g["bulletins"] == bulletins), None)
-        if group is None:
-            group = {"areas": [], "bulletins": bulletins}
-            groups.append(group)
-        group["areas"].append({"code": code, "name": name})
-    return groups
+    return group_timelines(
+        ({"code": code, "name": name}, bulletins)
+        for (code, name), bulletins in sorted(histories.items())
+    )
+
+
+def group_timelines(histories):
+    """Share identical timelines including source evidence, while keeping each area selectable."""
+    groups = {}
+    for area, bulletins in histories:
+        key = json.dumps(bulletins, ensure_ascii=False, sort_keys=True, separators=(",", ":"))
+        group = groups.setdefault(key, {"areas": [], "bulletins": bulletins})
+        group["areas"].append(area)
+    return list(groups.values())

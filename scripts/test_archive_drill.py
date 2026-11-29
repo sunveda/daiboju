@@ -51,6 +51,20 @@ class ArchiveDrillTests(unittest.TestCase):
                     "drill-history", path, hazard, CODE, DAY.isoformat(), "2026-11-28"])
                 result = json.loads(output)
                 self.assertEqual((result.pop("pendingDownloads"), result.pop("unlistedReports")), (0, 0))
+                listing = json.loads(subprocess.check_output([sys.executable, ROOT / "scripts/archive_jma.py",
+                    "drill-areas", path, hazard, DAY.isoformat(), "2026-11-28"]))
+                self.assertEqual(listing["pendingDownloads"], 0)
+                groups = listing["municipalTimelines"]
+                codes = [a["code"] for group in groups for a in group["areas"]]
+                self.assertEqual(len(codes), len(set(codes)))
+                self.assertGreater(len(codes), len(groups))
+                self.assertGreater(len(groups), 1)
+                with closing(open_archive(path)) as db:
+                    for group in groups:
+                        for area in group["areas"]:
+                            scoped = drill_history(db, hazard, area["code"], DAY, date(2026, 11, 28))
+                            self.assertEqual(area, scoped["municipality"])
+                            self.assertEqual(group["bulletins"], scoped["bulletins"])
                 for row in result["bulletins"]:
                     self.assertEqual(hashlib.sha256(bodies[row.pop("sourceUrl")]).hexdigest(), row["sourceSha256"])
                 expected = json.loads((ROOT / f"api/_lib/jma-nago-{hazard}-history.json").read_text())
@@ -74,7 +88,17 @@ class ArchiveDrillTests(unittest.TestCase):
                 drill_history(db, "rain", "0123456", DAY, DAY)
             with self.assertRaisesRegex(ValueError, "End date precedes"):
                 drill_history(db, "rain", CODE, date(2026, 11, 28), DAY)
+            all_areas = drill_history(db, "rain", None, DAY, DAY)
+            timelines = {a["code"]: [r["issuedAt"] for r in group["bulletins"]]
+                         for group in all_areas["municipalTimelines"] for a in group["areas"]}
+            self.assertEqual(all_areas["pendingDownloads"], 1)
+            self.assertEqual(timelines[CODE], ["2026-11-26T15:00:00Z"])
+            self.assertEqual(timelines["4720999"], ["2026-11-27T02:00:00+09:00"])
+            with self.assertRaisesRegex(ValueError, "No saved rain reports.*1 pending"):
+                drill_history(db, "rain", None, date(2000, 1, 1), date(2000, 1, 1))
             db.execute("UPDATE reports SET body=? WHERE url='duplicate'", (early + b"\n",))
+            with self.assertRaisesRegex(ValueError, "Conflicting municipal reports"):
+                drill_history(db, "rain", None, DAY, DAY)
             with self.assertRaisesRegex(ValueError, "Conflicting municipal reports"):
                 drill_history(db, "rain", CODE, DAY, DAY)
 
@@ -88,6 +112,8 @@ class ArchiveDrillTests(unittest.TestCase):
             db.executemany("INSERT INTO reports VALUES(?,?)", [("reviewed", xml), ("correction", other)])
             result = drill_history(db, "rain", CODE, DAY, DAY)
             self.assertEqual((len(result["bulletins"]), result["unlistedReports"]), (1, 1))
+            with self.assertRaisesRegex(ValueError, "normally issued"):
+                drill_history(db, "rain", None, DAY, DAY)
             for ambiguous in (correction, other.replace(b"<Code>181000</Code>", b"<Code>471000</Code>"),
                               other.replace(b"1820900", CODE.encode())):
                 db.execute("UPDATE reports SET body=? WHERE url='correction'", (ambiguous,))

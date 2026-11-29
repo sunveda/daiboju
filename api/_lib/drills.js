@@ -35,16 +35,21 @@ function municipalStages(bulletin, hazard, hazardLabel, kind) {
   }));
 }
 
-function municipalExercise(label, hazard, hazardLabel, timelines) {
+function municipalSelector(label, defaultArea, timelines, build) {
   return {
     label,
-    defaultArea: '1410011',
+    defaultArea,
     municipalTimelines: timelines,
     bulletins: timelines.flatMap(({ areas, bulletins }) =>
       areas.flatMap(municipality => bulletins.map(b => ({ ...b, municipality })))),
 
-    build: bulletin => municipalStages(bulletin, hazard, hazardLabel, 'JMA published exercise sample'),
+    build,
   };
+}
+
+function municipalExercise(label, hazard, hazardLabel, timelines) {
+  return municipalSelector(label, '1410011', timelines,
+    b => municipalStages(b, hazard, hazardLabel, 'JMA published exercise sample'));
 }
 
 const landslideLabel = { en: 'landslide', ja: '土砂災害' };
@@ -62,17 +67,23 @@ export function archivedRainScenarios(report) {
   }));
 }
 
-export function archivedMunicipalHistory({ municipality, bulletins }, hazard, local = false) {
+function archivedStages(b, hazard) {
   const label = hazard === 'rain' ? rainLabel : landslideLabel;
   const sourceKind = hazard === 'rain' ? 'Archived JMA municipal heavy-rain warning' : 'Archived JMA municipal landslide warning';
+  return b.status === '発表' ? municipalStages(b, hazard, label, sourceKind) : [];
+}
+
+export function archivedMunicipalHistory({ municipality, bulletins }, hazard, local = false) {
   return {
     label: `Replay ${local ? 'locally loaded' : 'archived JMA'} ${hazard} history · ${municipality.name} (${municipality.code})`,
     defaultArea: municipality.code,
     bulletins: bulletins.map(b => ({ ...b, municipality })),
-    build: b => b.status === '発表'
-      ? municipalStages(b, hazard, label, sourceKind)
-      : [],
+    build: b => archivedStages(b, hazard),
   };
+}
+
+export function archivedAreaScenario(label, timelines, hazard) {
+  return municipalSelector(label, timelines[0].areas[0].code, timelines, b => archivedStages(b, hazard));
 }
 
 export const SCENARIOS = {

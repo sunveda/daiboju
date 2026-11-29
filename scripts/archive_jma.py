@@ -14,7 +14,8 @@ from pathlib import Path
 from urllib.error import HTTPError
 from urllib.request import HTTPRedirectHandler, Request, build_opener
 
-from build_jma_rain_drill import PRODUCTS, project_timeline
+from build_jma_rain_drill import PRODUCTS, project_histories, project_timeline
+from jma_exercise_timelines import group_timelines
 from inspect_jma import ATOM, inspect_document, municipal_history
 
 BASE = "https://www.data.jma.go.jp/developer/xml"
@@ -215,12 +216,16 @@ def archived_municipal_history(db, title, area_code):
 
 
 def drill_history(db, hazard, area_code, start, end):
-    if not re.fullmatch(r"[0-9]{7}", area_code):
+    if area_code is not None and not re.fullmatch(r"[0-9]{7}", area_code):
         raise ValueError("Expected a seven-digit JMA municipal area code")
     if end < start:
         raise ValueError("End date precedes start date")
     documents, pending = weather_snapshot(db, PRODUCTS[hazard][0])
     try:
+        if area_code is None:
+            histories, _ = project_histories(documents, hazard, (start, end))
+            timelines = group_timelines((h["municipality"], h["bulletins"]) for h in histories)
+            return {"municipalTimelines": timelines, "pendingDownloads": pending}
         history = project_timeline(documents, area_code, hazard, (start, end))
     except (ValueError, ET.ParseError) as exc:
         raise ValueError(f"{exc} ({pending} pending downloads for this product)") from exc
@@ -262,21 +267,26 @@ def main():
     history.add_argument("database")
     history.add_argument("title", help="exact Atom entry title")
     history.add_argument("area_code", help="seven-digit municipal area code")
-    drill = commands.add_parser("drill-history", help="project archived municipal warnings for a local drill")
-    drill.add_argument("database")
-    drill.add_argument("hazard", choices=PRODUCTS)
-    drill.add_argument("area_code")
-    drill.add_argument("start", type=date.fromisoformat, help="first JST date (YYYY-MM-DD)")
-    drill.add_argument("end", type=date.fromisoformat, nargs="?", help="last JST date (inclusive, defaults to first)")
+    for command, help_text in (
+        ("drill-history", "project one archived municipality for a local drill"),
+        ("drill-areas", "project all archived municipalities for the local drill area selector"),
+    ):
+        drill = commands.add_parser(command, help=help_text)
+        drill.add_argument("database")
+        drill.add_argument("hazard", choices=PRODUCTS)
+        if command == "drill-history":
+            drill.add_argument("area_code")
+        drill.add_argument("start", type=date.fromisoformat, help="first JST date (YYYY-MM-DD)")
+        drill.add_argument("end", type=date.fromisoformat, nargs="?", help="last JST date (inclusive, defaults to first)")
     args = parser.parse_args()
-    if args.command in ("read", "list", "municipal-history", "drill-history"):
+    if args.command in ("read", "list", "municipal-history", "drill-history", "drill-areas"):
         with closing(
             sqlite3.connect(
                 Path(args.database).resolve().as_uri() + "?mode=ro", uri=True
             )
         ) as db:
-            if args.command == "drill-history":
-                result = drill_history(db, args.hazard, args.area_code, args.start, args.end or args.start)
+            if args.command in ("drill-history", "drill-areas"):
+                result = drill_history(db, args.hazard, getattr(args, "area_code", None), args.start, args.end or args.start)
                 print(json.dumps(result, ensure_ascii=False))
                 return 0
             if args.command == "municipal-history":
