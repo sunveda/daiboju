@@ -7,7 +7,11 @@ import { store } from './store.js';
 export async function ingest(body, { baseUrl }) {
   let events;
   if (Array.isArray(body?.events)) {
-    events = body.events.filter((e) => e && HAZARDS.includes(e.hazard) && Array.isArray(e.areas) && e.id).map((e) => ({ ...e, drill: false }));
+    // A saved exercise can carry a normal JMA publication status. Keep drill events on the drill route.
+    events = body.events.filter((e) =>
+      e && HAZARDS.includes(e.hazard) && Array.isArray(e.areas) && e.id &&
+      e.source !== 'drill' && (e.drill === undefined || e.drill === false)
+    ).map((e) => ({ ...e, drill: false }));
   } else {
     const msgs = Array.isArray(body) ? body : [body];
     const s = store();

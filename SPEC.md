@@ -306,7 +306,7 @@ report=$(python3 scripts/archive_jma.py list "$archive" weather "$title" | head 
 python3 scripts/archive_jma.py read "$archive" "$report" | python3 scripts/inspect_jma.py
 ```
 
-On 2026-11-29 this procedure saved an [R06 heavy-rain report](https://www.data.jma.go.jp/developer/xml/data/20261129010554_0_VPWW55_260000.xml) with information-kind version `1.5_0`. The four groups contained 1, 2, 7 and 26 items. The saved bytes had SHA-256 `244d2caca088ff95a9e155befa4a1109ce6104021cc23efa69d24a52ffc5bf74`. These are properties of that specific report. The collector runs locally, independently of the listener. Version-specific warning mapping and two-stage drill replay remain open.
+On 2026-11-29 this procedure saved an [R06 heavy-rain report](https://www.data.jma.go.jp/developer/xml/data/20261129010554_0_VPWW55_260000.xml) with information-kind version `1.5_0`. The four groups contained 1, 2, 7 and 26 items. The saved bytes had SHA-256 `244d2caca088ff95a9e155befa4a1109ce6104021cc23efa69d24a52ffc5bf74`. These are properties of that specific report. The collector runs locally, independently of the listener. The Kanagawa exercise below covers one version and one issuance state. Broader version-specific mapping and live routing remain open.
 
 ## 13. Sources
 
@@ -326,3 +326,18 @@ python3 scripts/archive_jma.py read "$archive" "$report" |
 ```
 
 The saved Kyoto bulletin above has report-level `InfoType` of `発表`. Its 36 items contain five `解除` and 31 `発表警報・注意報はなし` kind statuses across four geographic scopes. A report-level publication label alone therefore cannot establish which areas have an active warning. These counts describe that archived bulletin. [Original JMA report](https://www.data.jma.go.jp/developer/xml/data/20261129010554_0_VPWW55_260000.xml)
+
+### Replay the Kanagawa heavy-rain exercise in the drill console
+
+Open the drill console and choose **Replay JMA’s Kanagawa level 3 heavy-rain exercise**. The button runs the archived example through the existing first-alert template and follow-up guidance, with the drill label and Kanagawa drill subscribers at both stages. With dry-run channels, the operator can inspect both previews locally.
+
+The source is the 09:25 bulletin in JMA's published Yokohama exercise sequence. Its issue time is 2026-02-17 09:25 JST. The R06 `1.5_0` prefectural group reports area `140000` (神奈川県), coverage `全域`, kind `03` (レベル３大雨警報) and status `発表`. JMA labels this a sample sequence even though its XML control status is `通常`. [JMA technical guide and exercise sequence](https://www.jma.go.jp/jma/kishou/know/bosai/keiho-update2026/tech-info/index.html) · [Official heavy-rain sample ZIP](https://www.jma.go.jp/jma/kishou/know/bosai/keiho-update2026/tech-info/zip/20260323_sample_timeline_heavyrain.zip)
+
+To reproduce the bundled source record from the downloaded ZIP, run:
+
+```sh
+unzip -p 20260323_sample_timeline_heavyrain.zip oame_yokohama/VPWW55_JPTF_170925.xml > /tmp/VPWW55_JPTF_170925.xml
+python3 scripts/build_jma_rain_drill.py /tmp/VPWW55_JPTF_170925.xml | diff - api/_lib/jma-rain-sample.json
+```
+
+The generator verifies the original XML's SHA-256 before projecting its fields. The drill decoder accepts the documented whole-prefecture issuance. Partial-area warnings, different versions, updates and cancellations still require their own geographic and lifecycle mappings before a live weather adapter can use them. The normalized live ingest path drops exercise events.

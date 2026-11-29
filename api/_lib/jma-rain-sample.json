@@ -1,0 +1,38 @@
+{
+  "title": "気象警報・注意報（Ｒ０６）（大雨）",
+  "status": "通常",
+  "infoKind": "気象警報・注意報",
+  "infoKindVersion": "1.5_0",
+  "infoType": "発表",
+  "reportedAt": "2026-02-17T09:25:00+09:00",
+  "sourceSha256": "d332feb977579aa8eb6f28c699ac10d787e91f257f6f2f11f925d1fb6440b65c",
+  "warningGroup": {
+    "type": "気象警報・注意報（府県予報区等）",
+    "items": 1,
+    "details": [
+      {
+        "areas": [
+          {
+            "name": "神奈川県",
+            "code": "140000"
+          }
+        ],
+        "kinds": [
+          {
+            "name": "レベル３大雨警報",
+            "code": "03",
+            "status": "発表",
+            "lastKinds": [
+              {
+                "name": "レベル２大雨注意報",
+                "code": "10"
+              }
+            ]
+          }
+        ],
+        "changeStatus": "警報・注意報種別に変化有",
+        "fullStatus": "全域"
+      }
+    ]
+  }
+}
