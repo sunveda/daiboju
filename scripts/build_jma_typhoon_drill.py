@@ -1,0 +1,153 @@
+"""Extract JMA's published VPTA50 probability sample for the offline drill console."""
+import argparse
+import hashlib
+import json
+import re
+import sys
+import zipfile
+from datetime import datetime, timedelta
+from pathlib import Path
+from xml.etree import ElementTree as ET
+
+from inspect_jma import HEAD, WEATHER as W, inspect_document
+
+MEMBER = "76_01_01_200630_VPTA50.xml"
+DIGEST = "28a3d4aebea47cf494f54b870facb808c87e62425cbb1dea0b39a293d498aa6e"
+TITLE = "台風の暴風域に入る確率"
+PROB = f"{W}Kind/{W}Property/{W}FiftyKtWindProbabilityPart/{W}FiftyKtWindProbability"
+
+
+def child(parent, path):
+    nodes = parent.findall(path)
+    if len(nodes) != 1:
+        raise ValueError(f"Expected one XML element {path}")
+    return nodes[0]
+
+
+def field(parent, name, namespace=W):
+    text = child(parent, namespace + name).text
+    if not text:
+        raise ValueError(f"Missing {name} value")
+    return text
+
+
+def instant(value):
+    parsed = datetime.fromisoformat(value)
+    if parsed.tzinfo is None:
+        raise ValueError(f"Expected a timezone offset on {value}")
+    return parsed
+
+
+def percent(node):
+    if node.get("unit") != "%" or not (node.text or "").isdigit() or not 0 <= int(node.text) <= 100:
+        raise ValueError("Expected an integer storm-zone probability in percent")
+    return int(node.text)
+
+
+def area_records(group):
+    records = {}
+    for item in group.findall(W + "Item"):
+        area = child(item, W + "Area")
+        code = field(area, "Code")
+        if not re.fullmatch(r"[0-9]{6}", code):
+            raise ValueError(f"Unexpected forecast area code {code}")
+        if code in records:
+            raise ValueError(f"Duplicate forecast area {code}")
+        place = {"code": code, "name": field(area, "Name"),
+                 "district": field(area, "Prefecture"), "districtCode": field(area, "PrefectureCode")}
+        records[code] = place, item.findall(PROB)
+    return records
+
+
+def build_sample(archive):
+    with zipfile.ZipFile(archive) as source:
+        raw = source.read(MEMBER)
+    if hashlib.sha256(raw).hexdigest() != DIGEST:
+        raise ValueError(f"Unexpected source bytes for {MEMBER}")
+    return decode_report(raw, MEMBER)
+
+
+def decode_report(raw, filename):
+    """Decode a complete, named-storm issuance. Correction/cancellation needs separate semantics."""
+    root = ET.fromstring(raw)
+    report = inspect_document(root)
+    kind = (report.get("title"), report.get("infoKind"), report.get("infoKindVersion"), report.get("infoType"))
+    if kind != (TITLE, TITLE, "1.4_0", "発表"):
+        raise ValueError("Expected a VPTA50 1.4_0 issuance")
+    head = child(root, HEAD + "Head")
+    start = field(head, "TargetDateTime", HEAD)
+    issued = field(head, "ReportDateTime", HEAD)
+    instant(issued)
+    forecast_start = instant(start)
+    if head.findtext(HEAD + "TargetDuration") != "PT120H":
+        raise ValueError("Expected a 120-hour forecast")
+
+    group = child(root, f"{W}Body/{W}MeteorologicalInfos[@type='台風情報']")
+    storm = child(group, f"{W}MeteorologicalInfo[@type='台風呼称']/"
+                         f"{W}Item/{W}Kind/{W}Property/{W}TyphoonNamePart")
+    series = child(group, W + "TimeSeriesInfo")
+    definitions = child(series, W + "TimeDefines").findall(W + "TimeDefine")
+    periods = [(instant(field(time, "DateTime")), time) for time in definitions]
+    periods.sort(key=lambda period: period[0])
+    refs = [time.get("timeId") for _, time in periods]
+    if not all(refs) or len(set(refs)) != 40 or len(refs) != 40:
+        raise ValueError("Expected 40 distinct three-hour windows")
+    for i, (begins, time) in enumerate(periods):
+        expected = forecast_start + timedelta(hours=3 * i)
+        if time.findtext(W + "Duration") != "PT3H" or begins != expected:
+            raise ValueError("Unexpected three-hour forecast window")
+
+    areas = {}
+    for code, (place, values) in area_records(series).items():
+        by_ref = {v.get("refID"): percent(v) for v in values}
+        if len(values) != len(refs) or set(by_ref) != set(refs):
+            raise ValueError(f"Missing or duplicate forecast period for {code}")
+        areas[code] = {**place, "cumulative": [], "threeHourly": [by_ref[r] for r in refs]}
+
+    if not areas:
+        raise ValueError("Missing regional forecast values")
+
+    for days in range(1, 6):
+        cumulative = child(group, f"{W}MeteorologicalInfo[@type='{TITLE}（{days}日積算）']")
+        if instant(field(cumulative, "DateTime")) != forecast_start or cumulative.findtext(W + "Duration") != f"PT{24 * days}H":
+            raise ValueError("Unexpected cumulative forecast period")
+        records = area_records(cumulative)
+        if records.keys() != areas.keys():
+            raise ValueError("Inconsistent cumulative area coverage")
+        for code, (place, values) in records.items():
+            if any(areas[code][key] != val for key, val in place.items()) or len(values) != 1:
+                raise ValueError(f"Unexpected cumulative forecast for {code}")
+            areas[code]["cumulative"].append(percent(values[0]))
+    return {
+        "sourceFile": filename, "sourceSha256": hashlib.sha256(raw).hexdigest(),
+        "status": report["status"], "infoKindVersion": report["infoKindVersion"],
+        "issuedAt": issued, "forecastStart": start,
+        "eventId": field(head, "EventID", HEAD), "serial": field(head, "Serial", HEAD),
+        "storm": field(storm, "Name"), "areas": list(areas.values()),
+    }
+
+
+def render(sample):
+    # One regional record per line keeps changes to individual areas reviewable.
+    metadata = {key: value for key, value in sample.items() if key != "areas"}
+    rows = [json.dumps(area, ensure_ascii=False, separators=(",", ":")) for area in sample["areas"]]
+    return json.dumps(metadata, ensure_ascii=False, indent=2)[:-2] + ',\n  "areas": [\n    ' + ',\n    '.join(rows) + '\n  ]\n}\n'
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("source", type=Path, help="JMA sample ZIP or archived XML report")
+    parser.add_argument("--area", help="Return only this six-digit JMA forecast area")
+    args = parser.parse_args()
+    try:
+        if zipfile.is_zipfile(args.source):
+            sample = build_sample(args.source)
+        else:
+            sample = decode_report(args.source.read_bytes(), args.source.name)
+        if args.area is not None:
+            sample["areas"] = [area for area in sample["areas"] if area["code"] == args.area]
+            if not sample["areas"]:
+                raise ValueError(f"Forecast area {args.area} is absent")
+        sys.stdout.write(render(sample))
+    except (OSError, KeyError, ValueError, ET.ParseError, zipfile.BadZipFile) as exc:
+        sys.exit(str(exc))

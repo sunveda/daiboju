@@ -411,3 +411,16 @@ Rebuild the bundled timeline from the [official landslide exercise ZIP](https://
 ```sh
 python3 scripts/build_jma_landslide_drill.py 20260323_sample_timeline_landslide.zip | diff - api/_lib/jma-landslide-sample.json
 ```
+
+### Replay a regional typhoon wind forecast
+
+In the drill console, select a six-digit JMA forecast area and choose **Preview JMA’s typhoon wind probabilities**. The archived DAMREY sample covers 375 areas. For 種子島地方 (Tanegashima, `460031`), it reports 0% within 24 hours and 93% within 48 hours. Expand **Three-hour forecast periods (JST)** to see all 40 individual windows. The forecast timeline begins at the sample’s observation time, 30 September 2020 at 15:00 JST. The publication time is recorded separately.
+
+VPTA50 supplies the probability that a region or part of it enters the typhoon’s storm zone. Each cumulative period starts at the observation time. Each three-hour value applies to its own window. The console displays the source percentages and issues zero alerts. Replaying an actionable typhoon warning through both delivery stages still requires a source with the applicable severity and area. [JMA distribution specification 11903](https://www.data.jma.go.jp/suishin/shiyou/pdf/no11903)
+
+The ZIP fixture contains the unchanged `76_01_01_200630_VPTA50.xml` member from JMA’s sample archive. The builder checks its SHA-256 and joins time-series values by their XML reference IDs. To verify the entire projection or inspect an archived named-storm issuance with the same 120-hour format, run the relevant command below. The archive collector’s weather feed lists this product under `台風の暴風域に入る確率`. [JMA technical materials](https://xml.kishou.go.jp/tec_material.html) · [JMA feed catalogue](https://xml.kishou.go.jp/xmllist.pdf)
+
+```sh
+python3 scripts/build_jma_typhoon_drill.py test/fixtures/jma/typhoon-vpta50.zip | diff - api/_lib/jma-typhoon-sample.json
+python3 scripts/build_jma_typhoon_drill.py --area 460031 archived-vpta50.xml
+```
