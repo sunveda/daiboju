@@ -293,6 +293,19 @@ Save a copy of the official [随時 Atom feed](https://www.data.jma.go.jp/develo
 
 On 2026-11-29 the feed contained H27, R06 and other warning formats at the same time. A [Niigata H27 bulletin](https://www.data.jma.go.jp/developer/xml/data/20261129014820_0_VPWW54_150000.xml) reported information-kind version `1.2_2` and separate warning groups for prefectural, subdivision and municipal areas. The listener still needs a supported-format and geographic matching policy, update/cancellation handling and deduplication before live delivery. JMA publishes volcanic bulletins in the earthquake/volcano feed. [JMA feed guide](https://xml.kishou.go.jp/xmlpull.html)
 
+### Collect all four JMA hazard products
+
+From the repository root, run the collector against one local SQLite archive.
+
+```sh
+mkdir -p .jma-replay
+python3 scripts/archive_jma.py capture-hazards .jma-replay/bulletins.sqlite --watch --backfill --limit 2
+```
+
+The weather feed supplies R06 heavy-rain and landslide bulletins and typhoon wind-probability forecasts. The earthquake/volcano feed supplies volcanic warnings and forecasts. The collector polls each feed in turn. Each has its own one-minute minimum interval, hourly backfill schedule and download allowance. With the command above, one cycle can save two weather reports and two volcanic reports. A slow request can delay the next feed. [JMA feed catalogue](https://xml.kishou.go.jp/xmllist.pdf)
+
+Remove `--watch` for one cycle. Each JSON line names the feed and lists its saved URLs, pending count and errors. A one-cycle run exits with an error if either feed reports a failure. Restarting with the same archive resumes queued downloads. Use `list` and `read` below to inspect a saved report. Live alert delivery remains a separate item in §12.
+
 ### Capture a report for replay
 
 Run the collector once with an exact Atom title and a private local archive path. The capture reports how many selected links remain pending. It defaults to one report per invocation. A later invocation can continue that queue even after the feed rotates. The collector uses the official weather or earthquake/volcano feed, sends the stored `Last-Modified` validator when available, and reuses reports by their full official XML URL. A changed title selection has its own feed validator. JMA describes the update cadence and download limits in its [feed guide](https://xml.kishou.go.jp/xmlpull.html).

@@ -18,6 +18,14 @@ from inspect_jma import ATOM, inspect_document, municipal_history
 BASE = "https://www.data.jma.go.jp/developer/xml"
 FEEDS = {"weather": f"{BASE}/feed/extra.xml", "volcano": f"{BASE}/feed/eqvol.xml"}
 LONG_FEEDS = {"weather": f"{BASE}/feed/extra_l.xml", "volcano": f"{BASE}/feed/eqvol_l.xml"}
+HAZARD_TITLES = {
+    "weather": (
+        "気象警報・注意報（Ｒ０６）（大雨）",
+        "気象警報・注意報（Ｒ０６）（土砂）",
+        "台風の暴風域に入る確率",
+    ),
+    "volcano": ("噴火警報・予報",),
+}
 BACKFILL_SECONDS = 3600
 REPORT_URL = re.compile(re.escape(BASE) + r"/data/[A-Za-z0-9_-]+\.xml")
 POLL_SECONDS = 60
@@ -176,34 +184,44 @@ def capture(db, feed, title, limit=1, request=fetch, *, backfill=False):
 
 
 def run_capture(db, feed, title, limit, watch, *, backfill=False):
-    next_backfill = None
+    return run_captures(db, {feed: title}, limit, watch, backfill=backfill)
+
+
+def run_captures(db, selections, limit, watch, *, backfill=False):
+    multiple_feeds = len(selections) > 1
+    next_poll, next_backfill = {}, {}
     while True:
-        started = time.monotonic()
-        try:
-            include_history = backfill and (next_backfill is None or started >= next_backfill)
-            result = capture(db, feed, title, limit, backfill=include_history)
-            if include_history:
-                next_backfill = started + BACKFILL_SECONDS
-        except sqlite3.OperationalError as exc:
-            # sqlite_errorcode is available from Python 3.11. Older runtimes
-            # report SQLITE_BUSY on these separate connections with this text.
-            code = getattr(exc, "sqlite_errorcode", None)
-            if code is None:
-                busy = str(exc) == "database is locked"
-            else:
-                busy = (code & 0xff) == sqlite3.SQLITE_BUSY
-            if not (watch and busy):
-                raise
-            # Earlier transactions in this poll may already have committed.
-            result = {"saved": None, "pending": None, "errors": [{"message": str(exc)}]}
-        print(json.dumps(result, ensure_ascii=False), flush=True)
+        failed = False
+        for feed, titles in selections.items():
+            if feed in next_poll:
+                delay = next_poll[feed] - time.monotonic()
+                if delay > 0:
+                    time.sleep(delay)
+            started = time.monotonic()
+            next_poll[feed] = started + POLL_SECONDS
+            include_history = backfill and (feed not in next_backfill or started >= next_backfill[feed])
+            try:
+                result = capture(db, feed, titles, limit, backfill=include_history)
+                if include_history:
+                    next_backfill[feed] = started + BACKFILL_SECONDS
+            except sqlite3.OperationalError as exc:
+                # Older Python versions only expose the SQLite error text.
+                code = getattr(exc, "sqlite_errorcode", None)
+                if code is None:
+                    busy = str(exc) == "database is locked"
+                else:
+                    busy = (code & 0xff) == sqlite3.SQLITE_BUSY
+                if not busy or not (watch or multiple_feeds):
+                    raise
+                # Earlier transactions in this poll may already have committed.
+                result = {"saved": None, "pending": None, "errors": [{"message": str(exc)}]}
+            if multiple_feeds:
+                result = {"feed": feed, **result}
+            print(json.dumps(result, ensure_ascii=False), flush=True)
+            if result["errors"]:
+                failed = True
         if not watch:
-            return int(bool(result["errors"]))
-        # A slow download can occupy a whole interval. Never overlap captures
-        # or issue extra requests to make up for missed polls.
-        remaining = POLL_SECONDS - (time.monotonic() - started)
-        if remaining > 0:
-            time.sleep(remaining)
+            return int(failed)
 
 
 def archived_municipal_history(db, title, area_code):
@@ -227,23 +245,19 @@ def archived_municipal_history(db, title, area_code):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     commands = parser.add_subparsers(dest="command", required=True)
-    poll = commands.add_parser(
-        "capture", help="refresh a feed and archive selected reports"
+    capture_options = argparse.ArgumentParser(add_help=False)
+    capture_options.add_argument("database")
+    capture_options.add_argument("--watch", action="store_true", help="repeat each feed at most once per minute")
+    capture_options.add_argument(
+        "--backfill", action="store_true", help="also check each long-term feed (hourly in watch mode)"
     )
-    poll.add_argument(
-        "--watch", action="store_true",
-        help="repeat at most once per minute until interrupted",
-    )
-    poll.add_argument(
-        "--backfill", action="store_true",
-        help="also discover retained reports from the long-term feed (hourly in watch mode)",
-    )
-    poll.add_argument("database")
+    capture_options.add_argument("--limit", type=int, default=1, choices=range(1, 21),
+                                 metavar="1..20", help="maximum report downloads per feed per poll (default 1)")
+    poll = commands.add_parser("capture", parents=[capture_options], help="refresh a feed and archive selected reports")
     poll.add_argument("feed", choices=FEEDS)
     poll.add_argument("title", nargs="+", help="one or more exact Atom entry titles from inspect_jma.py")
-    poll.add_argument(
-        "--limit", type=int, default=1, choices=range(1, 21), metavar="1..20"
-    )
+    commands.add_parser("capture-hazards", parents=[capture_options],
+                        help="collect heavy rain, landslide, typhoon and volcanic reports into one archive")
     read = commands.add_parser(
         "read", help="write previously saved report bytes to stdout"
     )
@@ -286,6 +300,8 @@ def main():
         sys.stdout.buffer.write(row[0])
         return 0
     with closing(open_archive(args.database)) as db:
+        if args.command == "capture-hazards":
+            return run_captures(db, HAZARD_TITLES, args.limit, args.watch, backfill=args.backfill)
         return run_capture(db, args.feed, args.title, args.limit, args.watch, backfill=args.backfill)
 
 
