@@ -63,24 +63,28 @@ def open_archive(path):
     return db
 
 
-def remember_feed(db, feed, title, url, request):
+def remember_feed(db, feed, titles, url, request):
     # Keep the existing high-frequency validator keys when reopening older archives.
     validator_key = feed if url == FEEDS[feed] else url
     # Serialize refreshes so an older feed cannot overwrite a newer validator.
     errors = []
     with db:
         db.execute("BEGIN IMMEDIATE")
-        prior = db.execute(
-            "SELECT modified FROM feeds WHERE feed=? AND title=?", (validator_key, title)
-        ).fetchone()
-        body, modified = request(url, prior[0] if prior else None)
+        prior = dict(db.execute("SELECT title, modified FROM feeds WHERE feed=?", (validator_key,)))
+        # A newly selected title must see the feed even if another title saw this version.
+        validators = {prior.get(title) for title in titles}
+        validator = validators.pop() if len(validators) == 1 else None
+        body, modified = request(url, validator)
         if body is None:
+            if not validator:
+                raise ValueError("Received no Atom feed for a new or changed selection")
             return errors
         root = ET.fromstring(body)
         if root.tag != ATOM + "feed":
             raise ValueError("Expected a JMA Atom feed")
         for entry in root.findall(ATOM + "entry"):
-            if entry.findtext(ATOM + "title") != title:
+            title = entry.findtext(ATOM + "title")
+            if title not in titles:
                 continue
             links = [
                 node.get("href", "")
@@ -99,28 +103,35 @@ def remember_feed(db, feed, title, url, request):
                 "INSERT OR IGNORE INTO entries(feed,title,url) VALUES(?,?,?)",
                 (feed, title, links[0]),
             )
-        db.execute(
-            "INSERT OR REPLACE INTO feeds VALUES(?,?,?)", (validator_key, title, modified)
+        db.executemany(
+            "INSERT OR REPLACE INTO feeds VALUES(?,?,?)",
+            ((validator_key, title, modified) for title in titles),
         )
     return errors
 
 
 def capture(db, feed, title, limit=1, request=fetch, *, backfill=False):
+    titles = frozenset([title] if isinstance(title, str) else title)
+    if not titles or not all(isinstance(item, str) and item.strip() for item in titles):
+        raise ValueError("Provide at least one nonempty Atom entry title")
     errors, saved = [], []
     feed_urls = [FEEDS[feed]]
     if backfill:
         feed_urls.append(LONG_FEEDS[feed])
     for url in feed_urls:
         try:
-            errors.extend(remember_feed(db, feed, title, url, request))
+            errors.extend(remember_feed(db, feed, titles, url, request))
         except (OSError, HTTPException, ValueError, ET.ParseError) as exc:
             errors.append({"url": url, "message": str(exc)})
 
-    pending = """FROM entries e WHERE feed=? AND title=? AND NOT EXISTS
+    placeholders = ",".join("?" for _ in titles)
+    selection = f"feed=? AND title IN ({placeholders})"
+    pending = f"""FROM entries e WHERE {selection} AND NOT EXISTS
                  (SELECT 1 FROM reports r WHERE r.url=e.url)"""
-    params = (feed, title)
+    params = (feed, *titles)
     urls = db.execute(
-        "SELECT url " + pending + " ORDER BY attempted, rowid LIMIT ?", (*params, limit)
+        "SELECT e.url " + pending + " GROUP BY e.url ORDER BY MAX(attempted), MIN(e.rowid) LIMIT ?",
+        (*params, limit),
     ).fetchall()
     for (url,) in urls:
         with db:
@@ -137,13 +148,13 @@ def capture(db, feed, title, limit=1, request=fetch, *, backfill=False):
             except (OSError, HTTPException, ValueError, ET.ParseError) as exc:
                 errors.append({"url": url, "message": str(exc)})
                 db.execute(
-                    "UPDATE entries SET attempted=? WHERE feed=? AND title=? AND url=?",
-                    (time.time(), feed, title, url),
+                    f"UPDATE entries SET attempted=? WHERE {selection} AND url=?",
+                    (time.time(), *params, url),
                 )
                 continue
             db.execute("INSERT INTO reports VALUES(?,?)", (url, body))
             saved.append(url)
-    remaining = db.execute("SELECT count(*) " + pending, params).fetchone()[0]
+    remaining = db.execute("SELECT count(DISTINCT e.url) " + pending, params).fetchone()[0]
     return {"saved": saved, "pending": remaining, "errors": errors}
 
 
@@ -212,7 +223,7 @@ def main():
     )
     poll.add_argument("database")
     poll.add_argument("feed", choices=FEEDS)
-    poll.add_argument("title", help="exact Atom entry title from inspect_jma.py")
+    poll.add_argument("title", nargs="+", help="one or more exact Atom entry titles from inspect_jma.py")
     poll.add_argument(
         "--limit", type=int, default=1, choices=range(1, 21), metavar="1..20"
     )
