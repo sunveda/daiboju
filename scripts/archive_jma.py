@@ -347,6 +347,11 @@ def main():
             parser.exit(1, "Report not found in archive\n")
         sys.stdout.buffer.write(row[0])
         return 0
+    if args.command == "watch-municipal":
+        if args.database in ("", ":memory:"):
+            parser.error("The municipal console needs a named SQLite archive file")
+        # Use the same literal filesystem path as the separate read-only projection.
+        args.database = Path(args.database).resolve()
     with closing(open_archive(args.database)) as db:
         if args.command == "watch-municipal":
             # The console can begin reading the initialized archive before the network responds.

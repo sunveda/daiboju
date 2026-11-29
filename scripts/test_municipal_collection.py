@@ -125,6 +125,16 @@ with patch.object(archive_jma, 'capture', return_value={'saved': [], 'pending': 
             self.assertEqual([{"ready": True}, {"saved": [], "pending": 0, "errors": []}],
                              [json.loads(line) for line in result.stdout.splitlines()])
 
+    def test_private_sqlite_databases_do_not_start_a_collector(self):
+        for database in ("", ":memory:"):
+            with self.subTest(database=database):
+                result = subprocess.run(["node", "scripts/dev.mjs", "--collect-and-follow", database,
+                                         "landslide", "4720900"], cwd=ROOT, capture_output=True, text=True, timeout=5)
+                self.assertNotEqual(result.returncode, 0)
+                self.assertNotIn("Daiboju dev server", result.stdout)
+                self.assertNotIn("[JMA]", result.stdout)
+                self.assertIn("needs a named SQLite archive file", result.stderr)
+
     def test_unwritable_archive_does_not_start_a_console(self):
         with tempfile.TemporaryDirectory() as folder:
             # Opening a directory as an SQLite file fails even for privileged test users.
