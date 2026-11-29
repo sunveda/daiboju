@@ -1,0 +1,15 @@
+{
+  "issuedAt": "2026-11-27T02:00:00+09:00",
+  "sourceSha256": "be1184d43d6ceecf33c8a52accb93c9a8cbbbf6289afd6e47101faad2dbaa31e",
+  "warnings": [
+    {
+      "municipality": {
+        "name": "名護市",
+        "code": "4720900"
+      },
+      "warning": "レベル３大雨警報",
+      "code": "03",
+      "level": 3
+    }
+  ]
+}
