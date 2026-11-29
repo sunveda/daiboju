@@ -4,6 +4,7 @@ import { randomUUID } from 'node:crypto';
 import hakoneSample from './jma-hakone-sample.json' with { type: 'json' };
 import landslideTimelines from './jma-landslide-sample.json' with { type: 'json' };
 import rainTimelines from './jma-rain-timelines.json' with { type: 'json' };
+import nagoHistory from './jma-nago-rain-history.json' with { type: 'json' };
 import nagoRain from './jma-nago-rain.json' with { type: 'json' };
 import rainSample from './jma-rain-sample.json' with { type: 'json' };
 import { replayRainSample } from './jma-rain-drill.js';
@@ -59,8 +60,20 @@ export function archivedRainScenarios(report) {
   }));
 }
 
+export function archivedRainHistory({ municipality, bulletins }, local = false) {
+  return {
+    label: `Replay ${local ? 'locally loaded' : 'archived JMA'} rain history · ${municipality.name} (${municipality.code})`,
+    defaultArea: municipality.code,
+    bulletins: bulletins.map(b => ({ ...b, municipality })),
+    build: b => b.status === '発表'
+      ? municipalStages(b, 'rain', rainLabel, 'Archived JMA municipal heavy-rain warning')
+      : [],
+  };
+}
+
 export const SCENARIOS = {
   ...archivedRainScenarios(nagoRain),
+  'jma-nago-rain-history': archivedRainHistory(nagoHistory),
   'jma-yokohama-landslide': municipalExercise('Preview JMA’s Kanagawa landslide exercise',
     'landslide', { en: 'landslide', ja: '土砂災害' }, landslideTimelines),
   'jma-kanagawa-municipal-rain': municipalExercise('Preview JMA’s Kanagawa municipal heavy-rain exercise',

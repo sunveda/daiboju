@@ -22,16 +22,22 @@ process.env.ALLOWED_ORIGINS ||= `https://sunveda.tech,http://localhost:${process
 
 // Load local archives only from the operator's command line, before serving requests.
 if (process.argv.length > 2) {
-  const [option, reportFile] = process.argv.slice(2);
-  if (option !== '--rain-report' || !reportFile || process.argv.length !== 4)
-    throw new Error('Usage: npm run dev -- --rain-report PATH_TO_ARCHIVED_XML');
-  const input = execFileSync('python3', [
-    join(root, 'scripts/build_jma_rain_drill.py'), '--archived-warnings', '--', reportFile,
-  ], { encoding: 'utf8' });
-  const { SCENARIOS, archivedRainScenarios } = await import('../api/_lib/drills.js');
-  const added = archivedRainScenarios(JSON.parse(input));
-  Object.assign(SCENARIOS, added);
-  console.log(`Archived report: ${Object.keys(added).length} newly issued municipal warning(s) available for replay.`);
+  const [option, ...args] = process.argv.slice(2);
+  const { SCENARIOS, archivedRainScenarios, archivedRainHistory } = await import('../api/_lib/drills.js');
+  const converter = join(root, 'scripts/build_jma_rain_drill.py');
+  const load = params => JSON.parse(execFileSync('python3', [converter, ...params], {encoding:'utf8'}));
+  if (option === '--rain-report' && args.length === 1) {
+    const added = archivedRainScenarios(load(['--archived-warnings', '--', ...args]));
+    Object.assign(SCENARIOS, added);
+    console.log(`Archived report: ${Object.keys(added).length} newly issued municipal warning(s) available for replay.`);
+  } else if (option === '--rain-history' && /^\d{7}$/.test(args[0]) && args.length >= 2) {
+    const [code, ...files] = args;
+    const history = load(['--archived-timeline', code, '--', ...files]);
+    SCENARIOS['jma-local-rain-history'] = archivedRainHistory(history, true);
+    console.log(`Archived rain history: ${history.bulletins.length} bulletin(s) for ${code}.`);
+  } else {
+    throw new Error('Usage: npm run dev -- --rain-report FILE or --rain-history AREA_CODE FILE [FILE ...]');
+  }
 }
 
 const { createServer } = await import('../server.mjs');

@@ -604,3 +604,29 @@ test('an archived Okinawa rain warning previews the new issuance for Nago only',
   assert.equal(result.event.facts.bulletin.warning, 'レベル３大雨警報');
   assert.equal(result.event.facts.bulletin.issuedAt, '2026-11-27T02:00:00+09:00');
 });
+
+test('Nago archived history previews new warnings and reports each subsequent status without re-alerting', async () => {
+  const scenario = 'jma-nago-rain-history';
+  const catalog = await drill.GET().json();
+  const bulletins = catalog.bulletins[scenario];
+  assert.equal(bulletins.length, 13);
+  const play = (selection) => drill.POST(post('/api/drill', { secret: 'drill-secret', scenario, ...selection }));
+  assert.equal((await play({})).status, 400);
+  assert.equal((await play({ bulletinId: 'unknown' })).status, 400);
+  for (const [i, bulletin] of bulletins.entries()) {
+    const res = await play({ bulletinId: bulletin.id });
+    assert.equal(res.status, 200);
+    const result = await res.json();
+    assert.deepEqual(result.bulletin, bulletin);
+    assert.equal(bulletin.municipality.code, '4720900');
+    assert.deepEqual(result.deliveries, []);
+    if (i === 0 || i === 4) {
+      assert.deepEqual(result.events.map(e => e.stage), [1, 2]);
+      assert.ok(result.previews.length > 0);
+    } else {
+      assert.deepEqual(result.events, []);
+      assert.deepEqual(result.previews, []);
+    }
+  }
+  assert.deepEqual([bulletins[11].previousLevel, bulletins[11].level, bulletins[12].level], [4, 2, null]);
+});

@@ -108,7 +108,7 @@ for (const [key, label] of Object.entries(scenarios)) {
     group.setAttribute('aria-labelledby', b.id);
     const select = Object.assign(document.createElement('select'), { id: key + '-bulletin' });
     const groups = municipalTimelines[key];
-    const label = Object.assign(document.createElement('label'), { htmlFor: select.id, textContent: 'Exercise bulletin · 17 February 2026 (JST)' });
+    const label = Object.assign(document.createElement('label'), { htmlFor: select.id, textContent: bulletins[key][0].sourceSha256 ? 'Archived municipal bulletin · issue time' : 'Exercise bulletin · 17 February 2026 (JST)' });
     const area = Object.assign(document.createElement('select'), { id: key + '-municipality' });
     if (groups) {
       const areaLabel = Object.assign(document.createElement('label'), { htmlFor: area.id, textContent: 'Municipal forecast area' });
@@ -123,17 +123,18 @@ for (const [key, label] of Object.entries(scenarios)) {
       const rows = groups ? groups.find(g => g.areas.some(a => a.code === area.value)).bulletins : bulletins[key];
       select.replaceChildren();
       for (const entry of rows) {
-        const state = entry.level === null ? 'Advisory cancelled' : 'Level ' + entry.level;
+        const state = entry.status === '解除' ? 'Cancelled' : entry.level === null ? 'No warning or advisory' : 'Level ' + entry.level;
         const change = entry.status === '継続' ? ' (continuing)' :
           entry.previousLevel === null ? '' : ' (from level ' + entry.previousLevel + ')';
-        select.add(new Option(entry.issuedAt.slice(11, 16) + ' · ' + state + change, entry.id));
+        const time = entry.sourceSha256 ? entry.issuedAt : entry.issuedAt.slice(11, 16);
+        select.add(new Option(time + ' · ' + state + change, entry.id));
       }
       if (rows.some(row => row.id === previous)) select.value = previous;
     }
     fillBulletins();
     function selectionChanged() {
       clearResults();
-      $('status').textContent = 'Select Preview to run the chosen exercise bulletin.';
+      $('status').textContent = 'Select a bulletin and run its replay.';
     }
     select.onchange = selectionChanged;
     area.onchange = () => { fillBulletins(); selectionChanged(); };
@@ -190,9 +191,11 @@ async function run(scenario, button, selection = {}) {
     $('status').textContent = `Done in ${(r.ms / 1000).toFixed(1)} s · ${sent} sent · ${sim} simulated · ${r.events.length} event stages`;
     if (r.bulletin) {
       const b = r.bulletin;
-      const outcome = b.level === null ? 'The exercise advisory was cancelled.' :
+      const outcome = b.status === '解除' ? 'The bulletin records a cancellation.' :
+        b.status === '発表警報・注意報はなし' ? 'No warning or advisory was reported.' :
+        b.sourceSha256 && b.status !== '発表' ? 'Status update only.' :
         r.events.length ? '' : 'This level is below the alert threshold.';
-      $('bulletin-detail').textContent = `[DRILL] ${b.issuedAt} · ${b.municipality.name} (${b.municipality.code}) · ${b.warning} · ${b.status}. ${outcome}`;
+      $('bulletin-detail').textContent = `[DRILL] ${b.issuedAt} · ${b.municipality.name} (${b.municipality.code}) · ${b.warning ? b.warning + ' · ' : ''}${b.status}. ${outcome}`;
       $('bulletin-detail').hidden = false;
     }
     for (const p of r.previews.filter((x) => x.stage === 1)) {

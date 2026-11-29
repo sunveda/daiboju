@@ -1,0 +1,138 @@
+{
+  "municipality": {
+    "name": "名護市",
+    "code": "4720900"
+  },
+  "bulletins": [
+    {
+      "id": "be1184d43d6ceecf33c8a52accb93c9a8cbbbf6289afd6e47101faad2dbaa31e",
+      "sourceSha256": "be1184d43d6ceecf33c8a52accb93c9a8cbbbf6289afd6e47101faad2dbaa31e",
+      "issuedAt": "2026-11-27T02:00:00+09:00",
+      "warning": "レベル３大雨警報",
+      "code": "03",
+      "status": "発表",
+      "level": 3,
+      "previousLevel": 2
+    },
+    {
+      "id": "38ffc12c1560729a8a70aa279f3cfa07241734a7b6075de0a054765d73b458e6",
+      "sourceSha256": "38ffc12c1560729a8a70aa279f3cfa07241734a7b6075de0a054765d73b458e6",
+      "issuedAt": "2026-11-27T02:11:00+09:00",
+      "warning": "レベル３大雨警報",
+      "code": "03",
+      "status": "継続",
+      "level": 3,
+      "previousLevel": 3
+    },
+    {
+      "id": "0bc3bba655abdc2055fb5a7caf9340e3292387df354ea38e4b8355478f6bed6d",
+      "sourceSha256": "0bc3bba655abdc2055fb5a7caf9340e3292387df354ea38e4b8355478f6bed6d",
+      "issuedAt": "2026-11-27T02:20:00+09:00",
+      "warning": "レベル３大雨警報",
+      "code": "03",
+      "status": "継続",
+      "level": 3,
+      "previousLevel": 3
+    },
+    {
+      "id": "ed9616893a3a7ff0de141f1224d01512c4a13e95ad3e66591148c3e4639c71b1",
+      "sourceSha256": "ed9616893a3a7ff0de141f1224d01512c4a13e95ad3e66591148c3e4639c71b1",
+      "issuedAt": "2026-11-27T02:40:00+09:00",
+      "warning": "レベル３大雨警報",
+      "code": "03",
+      "status": "継続",
+      "level": 3,
+      "previousLevel": 3
+    },
+    {
+      "id": "646376e3a1a0beba8d8b23187b89c3a59f3ffd2593dc5152bc0b35b8d101e693",
+      "sourceSha256": "646376e3a1a0beba8d8b23187b89c3a59f3ffd2593dc5152bc0b35b8d101e693",
+      "issuedAt": "2026-11-27T02:54:00+09:00",
+      "warning": "レベル４大雨危険警報",
+      "code": "43",
+      "status": "発表",
+      "level": 4,
+      "previousLevel": 3
+    },
+    {
+      "id": "c6b8c4a10ee6ea38cb40b750dd0a184e597242484fce5f616b412de37ef77700",
+      "sourceSha256": "c6b8c4a10ee6ea38cb40b750dd0a184e597242484fce5f616b412de37ef77700",
+      "issuedAt": "2026-11-27T02:59:00+09:00",
+      "warning": "レベル４大雨危険警報",
+      "code": "43",
+      "status": "継続",
+      "level": 4,
+      "previousLevel": 4
+    },
+    {
+      "id": "943e32c81fd3d9cf7b791c1a5bf279ab9d17080f700b3f5f97f2233881d08115",
+      "sourceSha256": "943e32c81fd3d9cf7b791c1a5bf279ab9d17080f700b3f5f97f2233881d08115",
+      "issuedAt": "2026-11-27T03:32:00+09:00",
+      "warning": "レベル４大雨危険警報",
+      "code": "43",
+      "status": "継続",
+      "level": 4,
+      "previousLevel": 4
+    },
+    {
+      "id": "45248648e1b298d888b3d76ee00697d3f899321ef5b66bb5a25c35959c37bef8",
+      "sourceSha256": "45248648e1b298d888b3d76ee00697d3f899321ef5b66bb5a25c35959c37bef8",
+      "issuedAt": "2026-11-27T04:24:00+09:00",
+      "warning": "レベル４大雨危険警報",
+      "code": "43",
+      "status": "継続",
+      "level": 4,
+      "previousLevel": 4
+    },
+    {
+      "id": "0e35fc66dc963ee65e00d73c14e0d574c7d758a2e9effc46f6950ae74bc45aa1",
+      "sourceSha256": "0e35fc66dc963ee65e00d73c14e0d574c7d758a2e9effc46f6950ae74bc45aa1",
+      "issuedAt": "2026-11-27T05:51:00+09:00",
+      "warning": "レベル４大雨危険警報",
+      "code": "43",
+      "status": "継続",
+      "level": 4,
+      "previousLevel": 4
+    },
+    {
+      "id": "81036aeefdb1c42c0974ceaf040e066cff0cb9b2636af5437d76675d2a593d90",
+      "sourceSha256": "81036aeefdb1c42c0974ceaf040e066cff0cb9b2636af5437d76675d2a593d90",
+      "issuedAt": "2026-11-27T06:14:00+09:00",
+      "warning": "レベル４大雨危険警報",
+      "code": "43",
+      "status": "継続",
+      "level": 4,
+      "previousLevel": 4
+    },
+    {
+      "id": "7bc9133835eec430a46a87aa3be7d27573e04079fcdea372f304c2aecd270a5b",
+      "sourceSha256": "7bc9133835eec430a46a87aa3be7d27573e04079fcdea372f304c2aecd270a5b",
+      "issuedAt": "2026-11-27T06:40:00+09:00",
+      "warning": "レベル４大雨危険警報",
+      "code": "43",
+      "status": "継続",
+      "level": 4,
+      "previousLevel": 4
+    },
+    {
+      "id": "da1e01b268b1c5bfcc068898021b6f7b5d512d956e31935eb1902ad7d312ee58",
+      "sourceSha256": "da1e01b268b1c5bfcc068898021b6f7b5d512d956e31935eb1902ad7d312ee58",
+      "issuedAt": "2026-11-27T10:19:00+09:00",
+      "warning": "レベル２大雨注意報",
+      "code": "10",
+      "status": "危険警報から注意報",
+      "level": 2,
+      "previousLevel": 4
+    },
+    {
+      "id": "fb2b22f25f437b1e1cb1407016ec1b127f0ffcf08e0480820571a294a4d4d030",
+      "sourceSha256": "fb2b22f25f437b1e1cb1407016ec1b127f0ffcf08e0480820571a294a4d4d030",
+      "issuedAt": "2026-11-27T13:47:00+09:00",
+      "warning": "レベル２大雨注意報",
+      "code": "10",
+      "status": "解除",
+      "level": null,
+      "previousLevel": 2
+    }
+  ]
+}
