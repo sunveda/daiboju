@@ -41,6 +41,21 @@ class ArchivedRainTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "Unrecognized"):
             archived_warnings(ET.tostring(root))
 
+    def test_missing_or_unknown_status_cannot_silently_hide_an_issuance(self):
+        root = ET.fromstring(XML)
+        group = next(g for g in root.iter(WEATHER + "Warning") if g.get("type") == MUNICIPAL_GROUP)
+        kind = next(k for k in group.iter(WEATHER + "Kind") if k.findtext(WEATHER + "Status") == "発表")
+        status = kind.find(WEATHER + "Status")
+        status.text = "unknown"
+        with self.assertRaisesRegex(ValueError, "warning status"):
+            archived_warnings(ET.tostring(root))
+        kind.remove(status)
+        with self.assertRaisesRegex(ValueError, "warning status"):
+            archived_warnings(ET.tostring(root))
+        del group[:]
+        with self.assertRaisesRegex(ValueError, "nonempty municipal"):
+            archived_warnings(ET.tostring(root))
+
     def test_rejects_unsupported_report_metadata_and_ambiguous_geography(self):
         for old, new in [("1.5_0", "9.9"), ("<InfoType>発表", "<InfoType>訂正"),
                          ("<Status>通常", "<Status>訓練"), ("4720900", "4720100")]:
