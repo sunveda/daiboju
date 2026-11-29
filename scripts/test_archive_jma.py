@@ -12,7 +12,10 @@ from threading import Barrier
 from unittest.mock import patch
 from xml.etree import ElementTree as ET
 
-from archive_jma import ATOM, BASE, FEEDS, LONG_FEEDS, capture, open_archive, run_capture
+from archive_jma import (
+    ATOM, BASE, FEEDS, HAZARD_TITLES, LONG_FEEDS, capture, main,
+    open_archive, run_capture, run_captures,
+)
 
 TITLE = "気象警報・注意報（Ｈ２７）"
 LANDSLIDE = "気象警報・注意報（Ｒ０６）（土砂）"
@@ -49,6 +52,110 @@ class ArchiveTests(unittest.TestCase):
             return self.feed, "fixture-mtime"
         self.downloads.append(url)
         return REPORT, None
+
+    def test_capture_hazards_cli_selects_four_products_and_resumes_each_feed(self):
+        rain = "気象警報・注意報（Ｒ０６）（大雨）"
+        typhoon = "台風の暴風域に入る確率"
+        volcano = "噴火警報・予報"
+        r3, r4 = BASE + "/data/C.xml", BASE + "/data/D.xml"
+        feeds = {
+            FEEDS["weather"]: atom([(rain, R1), (LANDSLIDE, R2), (volcano, r4)]),
+            LONG_FEEDS["weather"]: atom([(rain, R1), (typhoon, r3)]),
+            FEEDS["volcano"]: atom([(volcano, r4), (rain, R1)]),
+            LONG_FEEDS["volcano"]: atom([(volcano, r4)]),
+        }
+        requests = []
+
+        def request(url, validator=None):
+            requests.append((url, validator))
+            if url in feeds:
+                return (None if validator else feeds[url]), url
+            return REPORT, None
+
+        output = io.StringIO()
+        with (
+            patch("sys.argv", ["archive_jma.py", "capture-hazards", str(self.path), "--limit", "2", "--backfill"]),
+            patch("archive_jma.capture", side_effect=lambda *a, **kw: capture(*a, **kw, request=request)),
+            redirect_stdout(output),
+        ):
+            self.assertEqual(main(), 0)
+            self.assertEqual(main(), 0)
+        weather, volcanic, resumed_weather, resumed_volcanic = map(json.loads, output.getvalue().splitlines())
+        self.assertEqual((weather["feed"], weather["saved"], weather["pending"]), ("weather", [R1, R2], 1))
+        self.assertEqual((volcanic["feed"], volcanic["saved"], volcanic["pending"]), ("volcano", [r4], 0))
+        self.assertEqual((resumed_weather["saved"], resumed_volcanic["saved"]), ([r3], []))
+        for url in feeds:
+            self.assertEqual([v for u, v in requests if u == url], [None, url])
+        self.assertCountEqual([u for u, _ in requests if u not in feeds], [R1, R2, r3, r4])
+        entries = self.db.execute("SELECT feed,title,url FROM entries").fetchall()
+        self.assertCountEqual(entries, [("weather", rain, R1), ("weather", LANDSLIDE, R2),
+                                       ("weather", typhoon, r3), ("volcano", volcano, r4)])
+
+    def test_combined_capture_finishes_volcanic_work_after_weather_outage(self):
+        def request(url, modified=None):
+            if url == FEEDS["weather"]:
+                raise OSError("weather feed unavailable")
+            if url == FEEDS["volcano"]:
+                return atom([("噴火警報・予報", R1)]), "v"
+            return REPORT, None
+
+        output = io.StringIO()
+        with (
+            patch("archive_jma.capture", side_effect=lambda *a, **kw: capture(*a, **kw, request=request)),
+            redirect_stdout(output),
+        ):
+            self.assertEqual(run_captures(self.db, HAZARD_TITLES, 1, watch=False), 1)
+        weather, volcanic = map(json.loads, output.getvalue().splitlines())
+        self.assertEqual(weather["errors"][0]["url"], FEEDS["weather"])
+        self.assertEqual(volcanic["saved"], [R1])
+
+    def test_combined_once_tries_volcanic_feed_after_busy_weather_archive(self):
+        output = io.StringIO()
+        with (
+            patch("archive_jma.capture", side_effect=[
+                sqlite3.OperationalError("database is locked"),
+                {"saved": [], "pending": 0, "errors": []},
+            ]),
+            redirect_stdout(output),
+        ):
+            self.assertEqual(run_captures(self.db, HAZARD_TITLES, 1, watch=False), 1)
+        weather, volcanic = map(json.loads, output.getvalue().splitlines())
+        self.assertIsNone(weather["saved"])
+        self.assertIsNone(weather["pending"])
+        self.assertEqual(volcanic, {"feed": "volcano", "saved": [], "pending": 0, "errors": []})
+
+    def test_combined_watch_spaces_each_feed_independently_after_slow_download(self):
+        now = 0
+        calls = []
+
+        def wait(seconds):
+            nonlocal now
+            now += seconds
+
+        def poll(db, feed, titles, limit, *, backfill):
+            if len(calls) == 10:
+                raise KeyboardInterrupt
+            calls.append((feed, now, backfill))
+            if len(calls) == 1:
+                wait(75)
+            if len(calls) == 6:
+                wait(3455)
+            return {"saved": [], "pending": 0, "errors": []}
+
+        with (
+            patch("archive_jma.capture", side_effect=poll),
+            patch("archive_jma.time.monotonic", side_effect=lambda: now),
+            patch("archive_jma.time.sleep", side_effect=wait),
+            redirect_stdout(io.StringIO()),
+            self.assertRaises(KeyboardInterrupt),
+        ):
+            run_captures(self.db, HAZARD_TITLES, 1, watch=True, backfill=True)
+        self.assertEqual(calls[::2], [("weather", 0, True), ("weather", 75, False),
+                                     ("weather", 135, False), ("weather", 3650, True),
+                                     ("weather", 3710, False)])
+        self.assertEqual(calls[1::2], [("volcano", 75, True), ("volcano", 135, False),
+                                      ("volcano", 195, False), ("volcano", 3650, False),
+                                      ("volcano", 3710, True)])
 
     def test_repeat_poll_drains_queue_without_refetching_saved_reports(self):
         first = capture(self.db, "weather", TITLE, request=self.request)
