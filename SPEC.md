@@ -62,6 +62,8 @@ Foreign residents, tourists, students and workers in Japan who cannot read Japan
 
 On **Cloud Run** (the primary deployment) the listener runs inside the same always-on service as the API (`server.mjs`, `LISTENER=1`, min/max instances 1, CPU always allocated) and calls the ingest code directly. On Vercel, functions can't hold a WebSocket, so `worker/listener.mjs` runs separately and POSTs to `/api/ingest`.
 
+The P2P listener seeds its recent IDs from the first valid history response. If history is unavailable at startup, the WebSocket still receives live reports and the listener retries history every ten seconds, including while connected. When history contains the most recently observed live ID, the listener forwards newer entries in chronological order. When the ID is outside the returned window, the listener compares provider receipt times and forwards only strictly later records. With no live report to establish that boundary, it seeds its IDs from the snapshot and resumes normal fallback polling on disconnect. A gap before the first usable baseline can therefore remain unknown. The configured history window contains up to 20 reports. Both deployment modes use this procedure. [P2P JSON and WebSocket API](https://www.p2pquake.net/develop/json_api_v2/)
+
 ---
 
 ## 3. Repository layout
