@@ -276,7 +276,7 @@ In priority order. Each item lists where to work and how to know it's done.
 2. **Verify the external assumptions** in §7 and §9 (thinking level spelling, GSI CORS and property names). Verified 2026-11-12 on Cloud Run: the P2P WebSocket `wss://api.p2pquake.net/v2/ws` connects.
 3. **Web push on real phones**, including iOS (requires "Add to Home Screen"). Show a short how-to on iOS.
 4. **Cancellation and updates.** When P2P sends `cancelled: true` (EEW or tsunami), send a short "cancelled / 解除" message to the same prefectures. When a tsunami warning is downgraded, send the new action.
-5. **Translate the sign-up page** (`index.html`) into the 7 template languages; the `/go` page is already done.
+5. **Sign-up localization.** The sign-up page, drill notice, installation guide, errors, confirmation and deletion link support the seven template languages. Browser preferences set the initial language and the selector can change it. Native-speaker review of these translations is pending.
 6. **Native-speaker review** of every stage-1 text and the `/go` UI strings, then add Nepali, Indonesian, Thai, Tagalog and Burmese (common resident languages). A language is offered only when it has both first-alert templates and `/go` labels (see `LANGUAGES` in `templates.js`).
 7. **Complete the tsunami region map** in `areas.js` against JMA's 66 forecast regions.
 8. **Ward-level areas** (市区町村). P2P `points[].addr` gives municipality names; add an optional ward on sign-up and filter by it, so Tokyo users aren't alerted for Okutama.

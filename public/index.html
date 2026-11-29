@@ -24,52 +24,52 @@ if (new URLSearchParams(location.search).has('drill')) {
 <main>
   <a class="brand" href="./"><img class="brand-mark" src="icon.svg" alt="" width="36" height="36">Daiboju</a>
 
-  <h1>Know what to do. In your language.</h1>
+  <h1 data-text="headline">Know what to do. In your language.</h1>
   <p class="muted" lang="ja">災害のとき、何をすればいいか。</p>
 
-  <div class="hazards" role="list" aria-label="Disasters covered">
-    <figure role="listitem"><div class="tile"><svg class="i"><use href="icons.svg#quake"/></svg></div><figcaption>Earthquake</figcaption></figure>
-    <figure role="listitem"><div class="tile"><svg class="i"><use href="icons.svg#tsunami"/></svg></div><figcaption>Tsunami</figcaption></figure>
-    <figure role="listitem"><div class="tile caution"><svg class="i"><use href="icons.svg#typhoon"/></svg></div><figcaption>Typhoon</figcaption></figure>
-    <figure role="listitem"><div class="tile caution"><svg class="i"><use href="icons.svg#rain"/></svg></div><figcaption>Flood</figcaption></figure>
+  <div class="hazards" role="list" data-aria="hazards" aria-label="Disasters covered">
+    <figure role="listitem"><div class="tile"><svg class="i"><use href="icons.svg#quake"/></svg></div><figcaption data-text="quake">Earthquake</figcaption></figure>
+    <figure role="listitem"><div class="tile"><svg class="i"><use href="icons.svg#tsunami"/></svg></div><figcaption data-text="tsunami">Tsunami</figcaption></figure>
+    <figure role="listitem"><div class="tile caution"><svg class="i"><use href="icons.svg#typhoon"/></svg></div><figcaption data-text="typhoon">Typhoon</figcaption></figure>
+    <figure role="listitem"><div class="tile caution"><svg class="i"><use href="icons.svg#rain"/></svg></div><figcaption data-text="flood">Flood</figcaption></figure>
   </div>
 
-  <ol class="flow" aria-label="How it works">
-    <li><div class="tile"><svg class="i"><use href="icons.svg#bell"/></svg></div><strong>Alert</strong><span>in seconds</span></li>
-    <li><div class="tile ink"><svg class="i"><use href="icons.svg#steps"/></svg></div><strong>What to do</strong><span>in your language</span></li>
-    <li><div class="tile safe"><svg class="i"><use href="icons.svg#exit"/></svg></div><strong>Safe place</strong><span>walking route</span></li>
+  <ol class="flow" data-aria="how" aria-label="How it works">
+    <li><div class="tile"><svg class="i"><use href="icons.svg#bell"/></svg></div><strong data-text="alert">Alert</strong><span data-text="fast">in seconds</span></li>
+    <li><div class="tile ink"><svg class="i"><use href="icons.svg#steps"/></svg></div><strong data-text="action">What to do</strong><span data-text="spoken">in your language</span></li>
+    <li><div class="tile safe"><svg class="i"><use href="icons.svg#exit"/></svg></div><strong data-text="safe">Safe place</strong><span data-text="walk">walking route</span></li>
   </ol>
 
-  <a class="btn ghost" href="tour.html" style="margin:0 0 22px"><svg class="i" aria-hidden="true"><use href="icons.svg#bell"/></svg>See how it works</a>
+  <a class="btn ghost" href="tour.html" style="margin:0 0 22px"><svg class="i" aria-hidden="true"><use href="icons.svg#bell"/></svg><span data-text="tour">See how it works</span></a>
 
   <form class="card" id="form" novalidate>
-    <h2>Get alerts</h2>
-    <p id="testMode" class="small" role="note" hidden style="margin:8px 0 0;padding:10px 12px;border-radius:10px;background:var(--card);border:2px solid var(--danger)"><strong>Test mode.</strong> Alerts are simulated and not delivered yet, and sign-ups may be cleared when the service restarts. Do not rely on Daiboju for warnings.</p>
+    <h2 data-text="title">Get alerts</h2>
+    <p data-text="test" id="testMode" class="small" role="note" hidden style="margin:8px 0 0;padding:10px 12px;border-radius:10px;background:var(--card);border:2px solid var(--danger)"><strong>Test mode.</strong> Alerts are simulated and not delivered yet, and sign-ups may be cleared when the service restarts. Do not rely on Daiboju for warnings.</p>
 
     <div class="field">
       <span class="num" aria-hidden="true">1</span>
-      <label for="lang"><svg class="i"><use href="icons.svg#globe"/></svg>Language</label>
+      <label for="lang"><svg class="i"><use href="icons.svg#globe"/></svg><span data-text="language">Language</span></label>
       <select id="lang" required></select>
     </div>
 
     <div class="field">
       <span class="num" aria-hidden="true">2</span>
-      <label for="pref"><svg class="i"><use href="icons.svg#pin"/></svg>Your area</label>
+      <label for="pref"><svg class="i"><use href="icons.svg#pin"/></svg><span data-text="area">Your area</span></label>
       <select id="pref" required></select>
     </div>
 
     <fieldset class="field" style="border:0;padding:0;margin-inline:0">
       <span class="num" aria-hidden="true">3</span>
-      <legend class="label" style="float:left;padding:0">How to reach you</legend>
+      <legend data-text="delivery" class="label" style="float:left;padding:0">How to reach you</legend>
       <div class="channels" id="channels"></div>
     </fieldset>
 
     <details id="iosPushHelp" class="small" hidden>
-      <summary>Set up browser alerts on iPhone or iPad</summary>
+      <summary data-text="iosTitle">Set up browser alerts on iPhone or iPad</summary>
       <ol>
-        <li>On iOS or iPadOS 16.4 or later, open this page in Safari.</li>
-        <li>Open Share and choose <strong>Add to Home Screen</strong>. If shown, enable <strong>Open as Web App</strong>, then tap Add.</li>
-        <li>Open Daiboju from its Home Screen icon, choose Browser and tap <strong>Turn on alerts</strong>. Allow notifications when asked.</li>
+        <li data-text="iosFirst">On iOS or iPadOS 16.4 or later, open this page in Safari.</li>
+        <li data-text="iosSecond">Open Share and choose <strong>Add to Home Screen</strong>. If shown, enable <strong>Open as Web App</strong>, then tap Add.</li>
+        <li data-text="iosThird">Open Daiboju from its Home Screen icon, choose Browser and tap <strong>Turn on alerts</strong>. Allow notifications when asked.</li>
       </ol>
     </details>
 
@@ -78,157 +78,211 @@ if (new URLSearchParams(location.search).has('drill')) {
       <input id="contact" autocomplete="off">
     </div>
 
-    <label id="drillBox" class="check" hidden><input type="checkbox" id="drill"> Also send me drill messages</label>
+    <label id="drillBox" class="check" hidden><input type="checkbox" id="drill"> <span data-text="drill">Also send me drill messages</span></label>
 
-    <button class="btn signal" id="submit" type="submit"><svg class="i"><use href="icons.svg#bell"/></svg>Turn on alerts</button>
+    <button class="btn signal" id="submit" type="submit"><svg class="i"><use href="icons.svg#bell"/></svg><span data-text="submit">Turn on alerts</span></button>
     <div id="result" role="status" aria-live="polite" style="margin-top:14px"></div>
   </form>
 
   <section class="card" aria-labelledby="privacy-h">
-    <h2 id="privacy-h" style="margin-bottom:14px">Private by design</h2>
+    <h2 data-text="privacy" id="privacy-h" style="margin-bottom:14px">Private by design</h2>
     <ul class="promises">
-      <li><div class="tile sm ink"><svg class="i"><use href="icons.svg#noaccount"/></svg></div><p><strong>No account</strong><span>Only your language, area and where to send alerts.</span></p></li>
-      <li><div class="tile sm ink"><svg class="i"><use href="icons.svg#lock"/></svg></div><p><strong>Encrypted</strong><span>Your email or number is stored encrypted. Delete it any time.</span></p></li>
-      <li><div class="tile sm safe"><svg class="i"><use href="icons.svg#phonepin"/></svg></div><p><strong>Location stays on your phone</strong><span>Shelters are found on your phone with public GSI map data.</span></p></li>
+      <li><div class="tile sm ink"><svg class="i"><use href="icons.svg#noaccount"/></svg></div><p><strong data-text="account">No account</strong><span data-text="accountWhy">Only your language, area and where to send alerts.</span></p></li>
+      <li><div class="tile sm ink"><svg class="i"><use href="icons.svg#lock"/></svg></div><p><strong data-text="encrypted">Encrypted</strong><span data-text="encryptedWhy">Your email or number is stored encrypted. Delete it any time.</span></p></li>
+      <li><div class="tile sm safe"><svg class="i"><use href="icons.svg#phonepin"/></svg></div><p><strong data-text="location">Location stays on your phone</strong><span data-text="locationWhy">Shelters are found on your phone with public GSI map data.</span></p></li>
     </ul>
   </section>
 
   <footer>
-    <p>Official data from the Japan Meteorological Agency. Always follow your city, police and fire services.</p>
-    <p>By SunVeda with Gemini 4 Argon and Google Maps. Someone collapsed? <a href="https://sunveda.tech/app/aedoko/">Find an AED</a></p>
+    <p data-text="official">Official data from the Japan Meteorological Agency. Always follow your city, police and fire services.</p>
+    <p><span data-text="credits">By SunVeda with Gemini 4 Argon and Google Maps. Someone collapsed?</span> <a data-text="aed" href="https://sunveda.tech/app/aedoko/">Find an AED</a></p>
   </footer>
 </main>
 
 <script type="module">
+import { signupText, signupLanguage } from './signup-text.js';
 const $ = (id) => document.getElementById(id);
 const API = window.DAIBOJU_API || '';
 const params = new URLSearchParams(location.search);
-// Launch gate: until the privacy policy covers Daiboju, only drill opt-ins (?drill=1) are possible.
-// The page sets DAIBOJU_SIGNUP_OPEN = false; the service enforces it too (SIGNUP_OPEN).
-const closedNotice = () => {
-  $('form').innerHTML = '<h2>Sign-up opens soon</h2><p class="muted" style="margin-top:6px">Check back soon.</p>';
-  throw new Error('Daiboju sign-up is not open yet');
-};
-if (window.DAIBOJU_SIGNUP_OPEN === false && !params.has('drill')) closedNotice();
-const cfg = await fetch(API + '/api/config', { signal: AbortSignal.timeout(8000) }).then((r) => (r.ok ? r.json() : null)).catch(() => null);
-if (!cfg) {
-  $('form').innerHTML = '<h2>Sign-up opens soon</h2><p class="muted" style="margin-top:6px">The alert service is not reachable right now. Try again shortly.</p>';
-  throw new Error('Daiboju API unreachable');
+const preferences = navigator.languages?.length ? navigator.languages : [navigator.language || 'en'];
+let language = signupLanguage(preferences);
+let words;
+function translatePage() {
+  words = signupText[language];
+  document.documentElement.lang = language === 'zh' ? 'zh-Hans' : language;
+  document.title = 'Daiboju · ' + words.pageTitle;
+  for (const el of document.querySelectorAll('[data-text]')) el.textContent = words[el.dataset.text];
+  for (const el of document.querySelectorAll('[data-aria]')) el.setAttribute('aria-label', words[el.dataset.aria]);
+  document.querySelector('main > p[lang="ja"]').hidden = language === 'ja';
 }
-// The service's own gate wins when it reports one; a service too old to report it has no gate.
-const drillOnly = window.DAIBOJU_SIGNUP_OPEN === false || cfg.signupOpen === false;
-if (drillOnly && !params.has('drill')) closedNotice();
-// Be honest while nothing is really sent. Fail closed: the notice stays unless the service
-// explicitly reports that it delivers for real (dryRun === false).
-$('testMode').hidden = cfg.dryRun === false;
-
-const CH = {
-  webpush: { label: 'Browser', icon: 'browser', field: null },
-  line: { label: 'LINE', icon: 'chat', field: null },
-  email: { label: 'Email', icon: 'mail', field: { type: 'email', label: 'Email address', ph: 'Email address' } },
-  sms: { label: 'SMS', icon: 'sms', field: { type: 'tel', label: 'Mobile number', ph: 'Mobile number, e.g. 090 1234 5678' } },
-  whatsapp: { label: 'WhatsApp', icon: 'phone', field: { type: 'tel', label: 'WhatsApp number', ph: 'WhatsApp number, e.g. +81 90 1234 5678' } },
-};
-
-// Language: preselect from the browser.
-const guess = (navigator.language || 'en').slice(0, 2);
-for (const [code, name] of Object.entries(cfg.languages)) {
-  $('lang').add(new Option(name, code, false, code === (cfg.languages[guess] ? guess : 'en')));
-}
-$('pref').add(new Option('Choose your prefecture', ''));
-for (const p of cfg.prefectures) $('pref').add(new Option(`${p.en} · ${p.ja}`, p.code, false, p.code === '13' && params.has('drill')));
-
-// Channels: hide the ones the server has not configured, unless running in dry-run mode.
-const appleMobile = /iPad|iPhone|iPod/.test(navigator.userAgent) ||
-  (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
-const homeScreen = navigator.standalone === true || matchMedia('(display-mode: standalone)').matches;
-const needsHomeScreen = appleMobile && !homeScreen;
-const pushOk = !needsHomeScreen && 'serviceWorker' in navigator && 'PushManager' in window &&
-  typeof window.Notification?.requestPermission === 'function';
-const showInstallHelp = needsHomeScreen && Boolean(cfg.vapidPublicKey) && (cfg.channels.webpush || cfg.dryRun);
-$('iosPushHelp').hidden = !showInstallHelp;
-let first = true;
-for (const [key, c] of Object.entries(CH)) {
-  // Browser push cannot even be simulated without the server's VAPID key (the browser needs it to
-  // subscribe), and LINE sign-up is a dead end without the account's add-friend link.
-  const needs = { webpush: pushOk && Boolean(cfg.vapidPublicKey), line: Boolean(cfg.lineAddUrl) };
-  const available = (cfg.channels[key] || cfg.dryRun) && (needs[key] ?? true);
-  const id = `ch-${key}`;
-  const unavailable = key === 'webpush' && showInstallHelp ? 'Add to Home Screen' : 'Soon';
-  $('channels').insertAdjacentHTML('beforeend',
-    `<input type="radio" name="ch" id="${id}" value="${key}" ${available ? '' : 'disabled'} ${available && first ? 'checked' : ''}>
-     <label for="${id}"><svg class="i" aria-hidden="true"><use href="icons.svg#${c.icon}"/></svg>${c.label}${available ? '' : `<small>${unavailable}</small>`}</label>`);
-  if (available) first = false;
-}
-const channel = () => document.querySelector('input[name=ch]:checked')?.value;
-function syncContact() {
-  const f = CH[channel()]?.field;
-  $('contactBox').hidden = !f;
-  if (f) Object.assign($('contact'), { type: f.type, placeholder: f.ph, autocomplete: f.type === 'email' ? 'email' : 'tel' }), ($('contactLabel').textContent = f.label);
-}
-$('channels').addEventListener('change', syncContact);
-syncContact();
-if (params.has('drill')) { $('drillBox').hidden = false; $('drill').checked = true; $('drill').disabled = drillOnly; }
-
-const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
-const httpsUrl = (u) => { try { const x = new URL(u); return x.protocol === 'https:' ? x.href : null; } catch { return null; } };
-const show = (html, err = false) => ($('result').innerHTML = `<div class="notice ${err ? 'err' : ''}">${html}</div>`);
-
-function urlB64ToUint8(b64) {
-  const s = atob((b64 + '='.repeat((4 - (b64.length % 4)) % 4)).replace(/-/g, '+').replace(/_/g, '/'));
-  return Uint8Array.from(s, (c) => c.charCodeAt(0));
-}
-
-$('form').addEventListener('submit', async (e) => {
-  e.preventDefault();
-  const ch = channel();
-  const body = { channel: ch, lang: $('lang').value, pref: $('pref').value, drill: $('drill').checked };
-  if (!body.pref) return show('Please choose your prefecture. · 地域を選択してください。', true);
-  if (!ch) return show('No delivery method is available yet.', true);
-  $('submit').disabled = true;
-  try {
-    if (ch === 'webpush') {
-      // iOS requires the permission request to start during the submit gesture.
-      if ((await Notification.requestPermission()) !== 'granted') throw new Error('Notification permission is required for browser alerts.');
-      await navigator.serviceWorker.register('sw.js');
-      // A first-time registration may not be active yet; subscribing then fails.
-      const reg = await navigator.serviceWorker.ready;
-      if (!cfg.vapidPublicKey) throw new Error('Push is not configured on the server yet.');
-      const sub = await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: urlB64ToUint8(cfg.vapidPublicKey) });
-      body.contact = sub.toJSON();
-    } else if (CH[ch].field) {
-      if (ch === 'email') {
-        body.contact = $('contact').value.trim();
-      } else {
-        body.contact = $('contact').value.replace(/[\s\-()]/g, '');
-        if (body.contact.startsWith('0')) body.contact = '+81' + body.contact.slice(1);
-      }
-    }
-    const res = await fetch(API + '/api/subscribe', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body), signal: AbortSignal.timeout(15000) })
-      .catch((e) => { throw new Error(e.name === 'TimeoutError' ? 'The alert service did not answer. Please try again in a moment.' : 'Could not reach the alert service. Please try again.'); });
-    const data = await res.json();
-    if (!res.ok) throw new Error(data.error || 'Something went wrong');
-    if (ch === 'webpush') {
-      try {
-        const cache = await caches.open('daiboju');
-        // Only what is needed to re-subscribe; no record id or delete token is stored in the browser.
-        await cache.put('push-registration', new Response(JSON.stringify({ api: new URL(API || '.', location.href).href.replace(/\/$/, ''), lang: body.lang, pref: body.pref, drill: body.drill })));
-      } catch { /* renewal is best-effort */ }
-    }
-    if (ch === 'line') {
-      show(`<strong>One more step.</strong> Send this code to Daiboju on LINE within 15 minutes:
-        <div class="code">${esc(data.code)}</div>
-        ${httpsUrl(data.lineAddUrl) ? `<a class="btn safe" href="${esc(httpsUrl(data.lineAddUrl))}" target="_blank" rel="noopener">Open LINE · LINEを開く</a>` : '<span class="small muted">(LINE account link not configured yet)</span>'}`);
-    } else {
-      show(`<strong>You're set.</strong> Alerts for ${esc($('pref').selectedOptions[0].text)}, in ${esc($('lang').selectedOptions[0].text)}.
-        <br><a class="small" href="${esc(API)}/api/unsubscribe?id=${encodeURIComponent(data.id)}&t=${encodeURIComponent(data.unsubToken)}">Delete my data</a>`);
-    }
-  } catch (err) {
-    show(esc(err.message), true);
-  } finally {
-    $('submit').disabled = false;
+translatePage();
+function closedNotice(unavailable = false) {
+  const field = $('lang').closest('.field');
+  const select = $('lang');
+  field.querySelector('.num').remove();
+  for (const code of Object.keys(signupText)) {
+    const tag = code === 'zh' ? 'zh-Hans' : code;
+    const name = new Intl.DisplayNames([tag], { type: 'language' }).of(tag);
+    select.add(new Option(name, code, false, language === code));
   }
-});
+  const title = document.createElement('h2');
+  title.dataset.text = unavailable ? 'title' : 'closed';
+  const message = document.createElement('p');
+  message.className = 'muted';
+  message.dataset.text = unavailable ? 'offline' : 'later';
+  $('form').replaceChildren(title, message, field);
+  select.addEventListener('change', () => { language = select.value; translatePage(); });
+  translatePage();
+}
+async function initializeSignup() {
+  if (window.DAIBOJU_SIGNUP_OPEN === false && !params.has('drill')) return closedNotice();
+  const cfg = await fetch(API + '/api/config', { signal: AbortSignal.timeout(8000) }).then((r) => (r.ok ? r.json() : null)).catch(() => null);
+  if (!cfg) return closedNotice(true);
+  // The service's own gate wins when it reports one; a service too old to report it has no gate.
+  const drillOnly = window.DAIBOJU_SIGNUP_OPEN === false || cfg.signupOpen === false;
+  if (drillOnly && !params.has('drill')) return closedNotice();
+  // Be honest while nothing is really sent. Fail closed: the notice stays unless the service
+  // explicitly reports that it delivers for real (dryRun === false).
+  $('testMode').hidden = cfg.dryRun === false;
+
+  const CH = {
+    webpush: { text: 'browser', icon: 'browser' },
+    line: { label: 'LINE', icon: 'chat' },
+    email: { text: 'email', icon: 'mail', field: 'emailField' },
+    sms: { label: 'SMS', icon: 'sms', field: 'phoneField' },
+    whatsapp: { label: 'WhatsApp', icon: 'phone', field: 'whatsField' },
+  };
+  language = signupLanguage(preferences, cfg.languages);
+  for (const [code, name] of Object.entries(cfg.languages)) {
+    if (Object.hasOwn(signupText, code)) $('lang').add(new Option(name, code, false, code === language));
+  }
+  $('pref').add(new Option('', ''));
+  for (const p of cfg.prefectures) $('pref').add(new Option(`${p.en} · ${p.ja}`, p.code, false, p.code === '13' && params.has('drill')));
+
+  // Channels: hide the ones the server has not configured, unless running in dry-run mode.
+  const appleMobile = /iPad|iPhone|iPod/.test(navigator.userAgent) ||
+    (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+  const homeScreen = navigator.standalone === true || matchMedia('(display-mode: standalone)').matches;
+  const needsHomeScreen = appleMobile && !homeScreen;
+  const pushOk = !needsHomeScreen && 'serviceWorker' in navigator && 'PushManager' in window &&
+    typeof window.Notification?.requestPermission === 'function';
+  const showInstallHelp = needsHomeScreen && Boolean(cfg.vapidPublicKey) && (cfg.channels.webpush || cfg.dryRun);
+  $('iosPushHelp').hidden = !showInstallHelp;
+  let first = true;
+  for (const [key, c] of Object.entries(CH)) {
+    // Browser push cannot even be simulated without the server's VAPID key (the browser needs it to
+    // subscribe), and LINE sign-up is a dead end without the account's add-friend link.
+    const needs = { webpush: pushOk && Boolean(cfg.vapidPublicKey), line: Boolean(cfg.lineAddUrl) };
+    const available = (cfg.channels[key] || cfg.dryRun) && (needs[key] ?? true);
+    const id = `ch-${key}`;
+    const unavailable = key === 'webpush' && showInstallHelp ? 'install' : 'soon';
+    $('channels').insertAdjacentHTML('beforeend',
+      `<input type="radio" name="ch" id="${id}" value="${key}" ${available ? '' : 'disabled'} ${available && first ? 'checked' : ''}>
+       <label for="${id}"><svg class="i" aria-hidden="true"><use href="icons.svg#${c.icon}"/></svg>${c.text ? `<span data-text="${c.text}"></span>` : c.label}${available ? '' : `<small data-text="${unavailable}"></small>`}</label>`);
+    if (available) first = false;
+  }
+  const channel = () => document.querySelector('input[name=ch]:checked')?.value;
+  function syncContact() {
+    const ch = channel();
+    const field = CH[ch]?.field;
+    $('contactBox').hidden = !field;
+    if (!field) return;
+    const example = ch === 'sms' ? '090 1234 5678' : ch === 'whatsapp' ? '+81 90 1234 5678' : '';
+    $('contact').type = ch === 'email' ? 'email' : 'tel';
+    $('contact').autocomplete = $('contact').type;
+    $('contact').placeholder = [words[field], example].filter(Boolean).join(' · ');
+    $('contactLabel').textContent = words[field];
+  }
+  let renderResult;
+  function syncLanguage() {
+    language = $('lang').value || language;
+    translatePage();
+    $('pref').options[0].text = words.choose;
+    syncContact();
+    renderResult?.();
+  }
+  $('lang').addEventListener('change', syncLanguage);
+  $('channels').addEventListener('change', syncContact);
+  syncLanguage();
+  if (params.has('drill')) { $('drillBox').hidden = false; $('drill').checked = true; $('drill').disabled = drillOnly; }
+
+  const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
+  const httpsUrl = (u) => { try { const x = new URL(u); return x.protocol === 'https:' ? x.href : null; } catch { return null; } };
+  function show(content, error = false) {
+    renderResult = () => { $('result').innerHTML = `<div class="notice ${error ? 'err' : ''}">${content()}</div>`; };
+    renderResult();
+  }
+
+  function urlB64ToUint8(b64) {
+    const s = atob((b64 + '='.repeat((4 - (b64.length % 4)) % 4)).replace(/-/g, '+').replace(/_/g, '/'));
+    return Uint8Array.from(s, (c) => c.charCodeAt(0));
+  }
+
+  $('form').addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const ch = channel();
+    const body = { channel: ch, lang: $('lang').value, pref: $('pref').value, drill: $('drill').checked };
+    if (!body.pref) return show(() => words.choose, true);
+    if (!ch) return show(() => words.noChannel, true);
+    const area = $('pref').selectedOptions[0].text;
+    const alertLanguage = $('lang').selectedOptions[0].text;
+    let failure = 'retry';
+    $('submit').disabled = true;
+    try {
+      if (ch === 'webpush') {
+        // iOS requires the permission request to start during the submit gesture.
+        if ((await Notification.requestPermission()) !== 'granted') { failure = 'denied'; throw new Error(); }
+        await navigator.serviceWorker.register('sw.js');
+        // A first-time registration may not be active yet; subscribing then fails.
+        const reg = await navigator.serviceWorker.ready;
+        if (!cfg.vapidPublicKey) throw new Error('Push is not configured on the server yet.');
+        const sub = await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: urlB64ToUint8(cfg.vapidPublicKey) });
+        body.contact = sub.toJSON();
+      } else if (CH[ch].field) {
+        if (ch === 'email') {
+          body.contact = $('contact').value.trim();
+        } else {
+          body.contact = $('contact').value.replace(/[\s\-()]/g, '');
+          if (body.contact.startsWith('0')) body.contact = '+81' + body.contact.slice(1);
+        }
+      }
+      let res;
+      try {
+        res = await fetch(API + '/api/subscribe', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body), signal: AbortSignal.timeout(15000) });
+      } catch {
+        failure = 'offline';
+        throw new Error();
+      }
+      const data = await res.json();
+      if (!res.ok) {
+        if (res.status === 429) failure = 'limited';
+        else if (res.status === 403) failure = 'closed';
+        else if (data.error === 'Invalid contact for this channel') failure = 'invalid';
+        throw new Error();
+      }
+      if (ch === 'webpush') {
+        try {
+          const cache = await caches.open('daiboju');
+          // Only what is needed to re-subscribe; no record id or delete token is stored in the browser.
+          await cache.put('push-registration', new Response(JSON.stringify({ api: new URL(API || '.', location.href).href.replace(/\/$/, ''), lang: body.lang, pref: body.pref, drill: body.drill })));
+        } catch { /* renewal is best-effort */ }
+      }
+      if (ch === 'line') {
+        const link = httpsUrl(data.lineAddUrl);
+        show(() => `${esc(words.lineStep)}<div class="code">${esc(data.code)}</div>
+          ${link ? `<a class="btn safe" href="${esc(link)}" target="_blank" rel="noopener">${esc(words.lineOpen)}</a>` : esc(words.lineMissing)}`);
+      } else {
+        show(() => `<strong>${esc(words.success)}</strong><br>${esc(words.region)} · ${esc(area)}<br>${esc(words.alertsLanguage)} · ${esc(alertLanguage)}
+          <br><a class="small" href="${esc(API)}/api/unsubscribe?id=${encodeURIComponent(data.id)}&t=${encodeURIComponent(data.unsubToken)}">${esc(words.remove)}</a>`);
+      }
+    } catch {
+      show(() => words[failure], true);
+    } finally {
+      $('submit').disabled = false;
+    }
+  });
+}
+await initializeSignup();
 </script>
 </body>
 </html>
