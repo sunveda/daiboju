@@ -359,3 +359,22 @@ python3 scripts/build_jma_rain_drill.py /tmp/VPWW55_JPTF_170925.xml | diff - api
 ```
 
 The generator verifies the original XML's SHA-256 before projecting its fields. The drill decoder accepts the documented whole-prefecture issuance. Partial-area warnings, different versions, updates and cancellations still require their own geographic and lifecycle mappings before a live weather adapter can use them. The normalized live ingest path drops exercise events.
+
+### Replay municipal warning history
+
+To inspect one municipal forecast area across saved reports, pass its seven-digit JMA area code and the XML files to the inspector. This example uses northern Yokohama (横浜市北部, `1410011`) in the [JMA landslide exercise sequence](https://www.jma.go.jp/jma/kishou/know/bosai/keiho-update2026/tech-info/zip/20260323_sample_timeline_landslide.zip).
+
+```sh
+unzip 20260323_sample_timeline_landslide.zip 'dosha_yokohama/VPWW56_*.xml'
+python3 scripts/inspect_jma.py --municipal-history 1410011 dosha_yokohama/VPWW56_*.xml
+```
+
+The seven reports show northern Yokohama progressing from level 2 to level 5, then back through levels 4 and 2 to an explicit cancellation at 09:38 JST. The output preserves each report’s original time, source, publication type, and municipal warning kinds, including the reported status and previous kind. It sorts by the instant of publication and uses the source name to order simultaneous reports for display. A municipal code matches only within the municipal warning group.
+
+The same lookup works on weather reports saved by the collector. The archive output includes the number of known reports still pending download for the selected title.
+
+```sh
+python3 scripts/archive_jma.py municipal-history "$archive" '気象警報・注意報（Ｒ０６）（土砂）' 1410011
+```
+
+Each supplied or archived report gets an entry. `listed` means it explicitly names the selected area. `area-unlisted` means it contains municipal warnings for other areas or an empty municipal group. `municipal-group-absent` means that group is missing. Both absence states leave the area's warning status unknown. The output describes the available reports and does not send alerts.
