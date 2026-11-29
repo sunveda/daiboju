@@ -306,7 +306,16 @@ report=$(python3 scripts/archive_jma.py list "$archive" weather "$title" | head 
 python3 scripts/archive_jma.py read "$archive" "$report" | python3 scripts/inspect_jma.py
 ```
 
-To follow new bulletins while the collector is running, use the same archive and title.
+To track multiple bulletin types in the same feed, pass each exact title as a separate argument. This example follows R06 heavy-rain and landslide reports together.
+
+```sh
+python3 scripts/archive_jma.py capture "$archive" weather \
+  '気象警報・注意報（Ｒ０６）（大雨）' '気象警報・注意報（Ｒ０６）（土砂）' --watch --backfill --limit 5
+```
+
+Each poll requests the fast feed once and checks the long-term feed when backfill is due. The download limit and pending count cover unique report URLs across the selection. A report listed under two selected titles is downloaded once and can be found with either title using `list`. Adding a new title or combining titles last seen at different feed revisions triggers an unconditional refresh of that feed. Single-title commands and existing archives continue to work.
+
+To follow one bulletin type, use the same archive and title.
 
 ```sh
 python3 scripts/archive_jma.py capture "$archive" weather "$title" --watch --limit 5

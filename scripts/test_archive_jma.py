@@ -15,6 +15,7 @@ from xml.etree import ElementTree as ET
 from archive_jma import ATOM, BASE, FEEDS, LONG_FEEDS, capture, open_archive, run_capture
 
 TITLE = "気象警報・注意報（Ｈ２７）"
+LANDSLIDE = "気象警報・注意報（Ｒ０６）（土砂）"
 R1 = BASE + "/data/20260101_A.xml"
 R2 = BASE + "/data/20260102_B.xml"
 REPORT = b"""<?xml version="1.0" encoding="UTF-8"?>\r\n<Report xmlns="http://xml.kishou.go.jp/jmaxml1/">
@@ -99,6 +100,86 @@ class ArchiveTests(unittest.TestCase):
             self.assertEqual(capture(reopened, "weather", TITLE, request=request, backfill=True)["saved"], [])
             self.assertEqual(calls, [(FEEDS["weather"], "fixture-mtime"), (LONG_FEEDS["weather"], "history")])
             self.assertEqual(self.downloads, [R1, R2])
+
+    def test_multiple_titles_share_one_refresh_limit_and_report_queue(self):
+        third = BASE + "/data/landslide.xml"
+        self.feed = atom([(TITLE, R1), (LANDSLIDE, R1), (LANDSLIDE, third),
+                          ("ignored", BASE + "/data/ignored.xml"), (TITLE, R2)])
+        titles = [TITLE, LANDSLIDE, TITLE]
+        first = capture(self.db, "weather", titles, limit=1, request=self.request)
+        self.assertEqual(first, {"saved": [R1], "pending": 2, "errors": []})
+        self.assertEqual(self.validators, [None])
+        self.feed = None
+        with closing(open_archive(self.path)) as reopened:
+            second = capture(reopened, "weather", list(reversed(titles)), limit=2, request=self.request)
+        self.assertEqual(second, {"saved": [third, R2], "pending": 0, "errors": []})
+        self.assertEqual(self.validators, [None, "fixture-mtime"])
+        self.assertEqual(self.downloads, [R1, third, R2])
+        for title, expected in ((TITLE, [R1, R2]), (LANDSLIDE, [R1, third])):
+            urls = subprocess.check_output([sys.executable, Path(__file__).with_name("archive_jma.py"),
+                                            "list", self.path, "weather", title], text=True).splitlines()
+            self.assertEqual(urls, expected)
+
+    def test_changing_selection_refreshes_unseen_or_stale_titles_in_each_feed(self):
+        calls = []
+        def request(url, modified=None):
+            if url in (FEEDS["weather"], LONG_FEEDS["weather"]):
+                calls.append((url, modified))
+                version = versions[url]
+                if modified == version:
+                    return None, modified
+                return atom([(TITLE, R1), (LANDSLIDE, R2)]), version
+            return self.request(url, modified)
+
+        fast, slow = FEEDS["weather"], LONG_FEEDS["weather"]
+        versions = {fast: "fast-v1", slow: "slow-v1"}
+        capture(self.db, "weather", TITLE, request=request, backfill=True)
+        calls.clear()
+        both = [TITLE, LANDSLIDE]
+        self.assertEqual(capture(self.db, "weather", both, request=request, backfill=True)["saved"], [R2])
+        self.assertEqual(calls, [(fast, None), (slow, None)])
+        versions[fast] = "fast-v2"
+        calls.clear()
+        capture(self.db, "weather", LANDSLIDE, request=request)
+        self.assertEqual(calls, [(fast, "fast-v1")])
+        calls.clear()
+        capture(self.db, "weather", both, request=request, backfill=True)
+        self.assertEqual(calls, [(fast, None), (slow, "slow-v1")])
+        calls.clear()
+        capture(self.db, "weather", both, request=request, backfill=True)
+        self.assertEqual(calls, [(fast, "fast-v2"), (slow, "slow-v1")])
+        self.assertEqual(self.downloads, [R1, R2])
+
+    def test_failed_shared_url_is_tried_once_and_retries_after_other_work(self):
+        self.feed = atom([(TITLE, R1), (LANDSLIDE, R1), (LANDSLIDE, R2)])
+        def broken(url, modified=None):
+            if url == R1:
+                self.downloads.append(url)
+                raise OSError("interrupted")
+            return self.request(url, modified)
+        both = [TITLE, LANDSLIDE]
+        result = capture(self.db, "weather", both, limit=2, request=broken)
+        self.assertEqual(result, {"saved": [R2], "pending": 1,
+                                  "errors": [{"url": R1, "message": "interrupted"}]})
+        self.feed = atom([])
+        self.assertEqual(capture(self.db, "weather", LANDSLIDE, request=self.request)["saved"], [R1])
+        self.assertEqual(self.downloads, [R1, R2, R1])
+        self.assertEqual(capture(self.db, "weather", both, request=self.request)["pending"], 0)
+
+    def test_overlapping_collectors_save_one_copy_and_keep_both_title_indexes(self):
+        self.feed = atom([(TITLE, R1), (LANDSLIDE, R1)])
+        ready = Barrier(2)
+        def collect(titles):
+            with closing(open_archive(self.path)) as db:
+                ready.wait(timeout=5)
+                return capture(db, "weather", titles, request=self.request)
+        with ThreadPoolExecutor(2) as pool:
+            jobs = [pool.submit(collect, selection) for selection in (TITLE, [LANDSLIDE, TITLE])]
+            self.assertEqual([url for job in jobs for url in job.result()["saved"]], [R1])
+        self.assertEqual(self.downloads, [R1])
+        self.assertEqual(
+            set(self.db.execute("SELECT title, url FROM entries")), {(TITLE, R1), (LANDSLIDE, R1)}
+        )
 
     def test_volcano_backfill_recovers_while_fast_feed_is_offline(self):
         def request(url, modified=None):
