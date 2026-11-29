@@ -272,7 +272,7 @@ The same files are served at **https://sunveda.tech/app/daiboju/** (GitHub Pages
 
 In priority order. Each item lists where to work and how to know it's done.
 
-1. **JMA adapter for typhoon, heavy rain, landslide and volcano bulletins.** Poll the [随時 feed](https://www.data.jma.go.jp/developer/xml/feed/extra.xml) for weather warnings and the [地震火山 feed](https://www.data.jma.go.jp/developer/xml/feed/eqvol.xml) for volcanic warnings. Track new entries across polls and fetch each new report once. Select the supported report version and verify the area, warning level and issue/update/cancellation semantics against its JMA documentation before converting it to an internal event (§5). Acceptance requires replaying an official bulletin through both stages in the drill console. See the source inspection below.
+1. **JMA adapter for typhoon, heavy rain, landslide and volcano bulletins.** Poll the [随時 feed](https://www.data.jma.go.jp/developer/xml/feed/extra.xml) for weather warnings and the [地震火山 feed](https://www.data.jma.go.jp/developer/xml/feed/eqvol.xml) for volcanic warnings. Track new entries across polls and fetch each new report once. Select the supported report version and verify the area, warning level and issue/update/cancellation semantics against its JMA documentation before converting it to an internal event (§5). The [archived municipal rain replay](#replay-an-archived-municipal-heavy-rain-warning) exercises both stages with an issued warning. Automatic live delivery still needs update and cancellation handling.
 2. **Verify the external assumptions** in §7 and §9 (thinking level spelling still open, GSI CORS and property names checked in §9). Verified 2026-11-12 on Cloud Run: the P2P WebSocket `wss://api.p2pquake.net/v2/ws` connects.
 3. **Web push on real phones**, including iOS (requires "Add to Home Screen"). Show a short how-to on iOS.
 4. **Cancellation and updates.** When P2P sends `cancelled: true` (EEW or tsunami), send a short "cancelled / 解除" message to the same prefectures. When a tsunami warning is downgraded, send the new action.
@@ -334,6 +334,14 @@ python3 scripts/archive_jma.py capture "$archive" weather "$title" --backfill --
 Both feeds share the download queue and the per-poll report limit. A regular capture can finish downloading older entries after the backfill run exits. Each feed keeps its own validator, and overlapping report URLs are saved once. Backfill writes to the local replay archive.
 
 On 2026-11-29 this procedure saved an [R06 heavy-rain report](https://www.data.jma.go.jp/developer/xml/data/20261129010554_0_VPWW55_260000.xml) with information-kind version `1.5_0`. The four groups contained 1, 2, 7 and 26 items. The saved bytes had SHA-256 `244d2caca088ff95a9e155befa4a1109ce6104021cc23efa69d24a52ffc5bf74`. These are properties of that specific report. The collector runs locally, independently of the listener. The Kanagawa exercises below cover one version of the heavy-rain format. Broader version-specific mapping and live routing remain open.
+
+### Replay an archived municipal heavy-rain warning
+
+The drill console includes the [Okinawa Meteorological Observatory’s 27 November 2026 heavy-rain bulletin](https://www.data.jma.go.jp/developer/xml/data/20261126170037_0_VPWW55_471000.xml). At 02:00 JST it issued a new level 3 warning for Nago City (名護市, 4720900). The button labelled **Replay archived JMA rain warning** exercises both alert stages and the guidance link for that municipality. The existing municipal preview policy excludes prefecture subscribers from delivery.
+
+To inspect another saved R06 VPWW55 report, run `npm run dev -- --rain-report /path/to/report.xml` and open `/demo`. To use the collector’s SQLite archive, first run `python3 scripts/archive_jma.py read DATABASE REPORT_URL > /tmp/rain-report.xml`. Python 3 is needed for importing an additional XML file. The bundled Nago replay uses Node alone.
+
+The converter accepts normal R06 heavy-rain publications with information-kind version `1.5_0`, the exact municipal group and an explicit newly issued (`発表`) level 3, 4 or 5 warning. Continuing warnings, cancellations, advisories and municipalities with no warning generate zero new replays. Each replay keeps the original issue time, municipality code and SHA-256 of the source XML. Automatic live delivery and handling of updates remain open in §12.
 
 ## 13. Sources
 

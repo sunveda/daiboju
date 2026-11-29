@@ -4,6 +4,7 @@ import { randomUUID } from 'node:crypto';
 import hakoneSample from './jma-hakone-sample.json' with { type: 'json' };
 import landslideTimelines from './jma-landslide-sample.json' with { type: 'json' };
 import rainTimelines from './jma-rain-timelines.json' with { type: 'json' };
+import nagoRain from './jma-nago-rain.json' with { type: 'json' };
 import rainSample from './jma-rain-sample.json' with { type: 'json' };
 import { replayRainSample } from './jma-rain-drill.js';
 import { fromP2P, isAlertable } from './hazards.js';
@@ -19,6 +20,19 @@ function quakeMsgs(points, hypocenter, maxScale, domesticTsunami = 'None') {
   ];
 }
 
+function municipalStages(bulletin, hazard, hazardLabel, kind) {
+  if (bulletin.level === null) return [];
+  const { municipality, level, issuedAt, id } = bulletin;
+  const areaName = municipality.code === '1410011' ? 'Northern Yokohama' : municipality.name;
+  const area = { prefCode: municipality.code.slice(0, 2), municipality, level,
+    scopeLabel: { en: `${areaName} · ${hazardLabel.en} level ${level}`, ja: `${municipality.name}・${hazardLabel.ja}レベル${level}` } };
+  if (!isAlertable(hazard, area)) return [];
+  return [1, 2].map(stage => ({
+    id: `jma-${hazard}-${id}`, source: 'drill', hazard, issuedAt, stage,
+    areas: [area], facts: { kind, bulletin },
+  }));
+}
+
 function municipalExercise(label, hazard, hazardLabel, timelines) {
   return {
     label,
@@ -27,26 +41,30 @@ function municipalExercise(label, hazard, hazardLabel, timelines) {
     bulletins: timelines.flatMap(({ areas, bulletins }) =>
       areas.flatMap(municipality => bulletins.map(b => ({ ...b, municipality })))),
 
-    build: (bulletin) => {
-      if (bulletin.level === null) return [];
-      const { municipality, level, issuedAt, id } = bulletin;
-      const areaName = municipality.code === '1410011' ? 'Northern Yokohama' : municipality.name;
-      const area = { prefCode: municipality.code.slice(0, 2), municipality, level,
-        scopeLabel: { en: `${areaName} · ${hazardLabel.en} level ${level}`, ja: `${municipality.name}・${hazardLabel.ja}レベル${level}` } };
-      if (!isAlertable(hazard, area)) return [];
-      return [1, 2].map(stage => ({
-        id: `jma-${hazard}-${id}`, source: 'drill', hazard, issuedAt, stage,
-        areas: [area], facts: { kind: 'JMA published exercise sample', bulletin },
-      }));
-    },
+    build: bulletin => municipalStages(bulletin, hazard, hazardLabel, 'JMA published exercise sample'),
   };
 }
 
+const rainLabel = { en: 'heavy rain', ja: '大雨' };
+
+export function archivedRainScenarios(report) {
+  return Object.fromEntries(report.warnings.map(warning => {
+    const { municipality, level } = warning;
+    const id = report.sourceSha256 + '-' + municipality.code;
+    const bulletin = { ...warning, issuedAt: report.issuedAt, id, sourceSha256: report.sourceSha256 };
+    return ['jma-archived-rain-' + id, {
+      label: `Replay archived JMA rain warning · ${municipality.name} (${municipality.code}) · level ${level} · ${report.issuedAt}`,
+      build: () => municipalStages(bulletin, 'rain', rainLabel, 'Archived JMA municipal heavy-rain warning'),
+    }];
+  }));
+}
+
 export const SCENARIOS = {
+  ...archivedRainScenarios(nagoRain),
   'jma-yokohama-landslide': municipalExercise('Preview JMA’s Kanagawa landslide exercise',
     'landslide', { en: 'landslide', ja: '土砂災害' }, landslideTimelines),
   'jma-kanagawa-municipal-rain': municipalExercise('Preview JMA’s Kanagawa municipal heavy-rain exercise',
-    'rain', { en: 'heavy rain', ja: '大雨' }, rainTimelines),
+    'rain', rainLabel, rainTimelines),
   'jma-hakone-volcano': {
     label: 'Preview JMA’s Hakone Town level 5 volcano exercise',
     build: () => [1, 2].map((stage) => ({ ...hakoneSample, stage })),

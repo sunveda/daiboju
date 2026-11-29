@@ -577,3 +577,30 @@ test('municipal heavy-rain previews follow each area through escalation, downgra
   assert.equal((await run('VPWW56_JPTF_170928.xml', '1410011')).status, 400);
   assert.equal((await run(escalated, '14')).status, 400);
 });
+
+test('an archived Okinawa rain warning previews the new issuance for Nago only', async () => {
+  const menu = await drill.GET().json();
+  const items = Object.entries(menu.scenarios).filter(([key]) => key.startsWith('jma-archived-rain-'));
+  assert.equal(items.length, 1);
+  const [[scenario, label]] = items;
+  assert.match(label, /名護市.*4720900.*2026-11-27/);
+  for (const optIn of [false, true]) {
+    const response = await subscribe.POST(post('/api/subscribe', {
+      channel: 'email', contact: `nago-${optIn}@example.com`, lang: 'ja', pref: '47', drill: optIn,
+    }));
+    assert.equal(response.status, 200);
+  }
+  const report = await (await drill.POST(post('/api/drill', { secret: 'drill-secret', scenario }))).json();
+  assert.deepEqual(report.events.map(e => e.stage), [1, 2]);
+  assert.deepEqual(report.deliveries, []);
+  assert.ok(report.previews.length);
+  for (const p of report.previews) {
+    assert.match(p.stage === 1 ? p.text : p.guidance.title, /名護市/);
+  }
+  const steps = report.previews.find(p => p.stage === 2 && p.lang === 'en');
+  const link = new URL(steps.link);
+  assert.equal(link.searchParams.get('p'), '47');
+  const result = await (await guidance.GET(new Request('https://daiboju.test/api/guidance' + link.search))).json();
+  assert.equal(result.event.facts.bulletin.warning, 'レベル３大雨警報');
+  assert.equal(result.event.facts.bulletin.issuedAt, '2026-11-27T02:00:00+09:00');
+});
