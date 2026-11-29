@@ -12,6 +12,7 @@
 <style>
   main { max-width: 72rem; }
   .scen { display: grid; grid-template-columns: repeat(auto-fit, minmax(210px, 1fr)); gap: 10px; }
+  .scen[hidden] { display: none; }
   .bulletin-choice { grid-column: 1 / -1; }
   .bulletin-choice select { margin-bottom: 8px; }
   .scen .btn { margin: 0; text-align: left; justify-content: flex-start; }
@@ -39,6 +40,18 @@
       <a class="btn ghost" href="./?drill=1" target="_blank" style="margin:0">Sign up a demo phone →</a>
     </div>
     <p class="small muted" style="margin:10px 0 16px">Drills run through the real pipeline but only reach people who signed up with "drill" ticked, and every message is labelled DRILL.</p>
+    <div id="follow-archive" class="scen" hidden>
+      <div class="bulletin-choice">
+        <h2 id="follow-heading">Municipal archive</h2>
+        <p id="follow-status" class="small muted" role="status"></p>
+        <div id="follow-choices" hidden>
+          <label for="follow-bulletin">Saved municipal bulletin</label>
+          <select id="follow-bulletin"></select>
+          <button id="follow-replay" class="btn">Replay selected bulletin</button>
+        </div>
+        <button id="follow-refresh" class="btn ghost">Refresh saved bulletins</button>
+      </div>
+    </div>
     <div class="scen" id="scen"></div>
   </section>
 
@@ -74,10 +87,66 @@ const jstClock = new Intl.DateTimeFormat('en-GB', { timeZone: 'Asia/Tokyo', year
 const esc = (s) => String(s ?? '').replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]);
 
 const safeLink = (u) => { try { const x = new URL(u, location.href); return ['https:', 'http:'].includes(x.protocol) ? x.href : '#'; } catch { return '#'; } };
-const { scenarios, bulletins = {}, municipalTimelines = {}, forecastAreas = {}, windHistory } = await fetch(API + '/api/drill', { signal: AbortSignal.timeout(10000) }).then((r) => (r.ok ? r.json() : Promise.reject(new Error(`HTTP ${r.status}`)))).catch((err) => {
+const { scenarios, bulletins = {}, municipalTimelines = {}, forecastAreas = {}, windHistory, municipalFollow } = await fetch(API + '/api/drill', { signal: AbortSignal.timeout(10000) }).then((r) => (r.ok ? r.json() : Promise.reject(new Error(`HTTP ${r.status}`)))).catch((err) => {
   $('status').textContent = `The Daiboju API is not reachable (${err.message}). Drills need a deployed API.`;
   return { scenarios: {} };
 });
+let activeFollowedReplay = null;
+if (municipalFollow) {
+  const select = $('follow-bulletin');
+  const summary = $('follow-status');
+  let loading = false;
+  let displayedIds = '';
+  $('follow-archive').hidden = false;
+  $('follow-heading').textContent = `Following saved ${municipalFollow.hazard} bulletins · ${municipalFollow.areaCode}`;
+  summary.textContent = 'Reading the local archive…';
+  function invalidateReplay() {
+    if (activeFollowedReplay) {
+      clearResults();
+      $('status').textContent = 'The previously selected bulletin is no longer available to replay.';
+    }
+  }
+  async function refresh() {
+    if (loading) return;
+    loading = true;
+    try {
+      const response = await fetch(API + '/api/drill?follow=municipal', { signal: AbortSignal.timeout(50000) });
+      if (!response.ok) throw new Error(`HTTP ${response.status}`);
+      const data = await response.json();
+      const rows = data.bulletins;
+      const ids = rows.map(row => row.id).join(',');
+      if (ids !== displayedIds) {
+        const previous = select.value;
+        select.replaceChildren(new Option('Choose a saved bulletin', ''));
+        for (const row of rows) {
+          const level = row.level === null ? '' : ' · Level ' + row.level;
+          select.add(new Option(formatJst(row.issuedAt) + ' JST · ' + row.status + level, row.id));
+        }
+        select.value = rows.some(row => row.id === previous) ? previous : '';
+      }
+      if (activeFollowedReplay && !rows.some(row => row.id === activeFollowedReplay.id)) invalidateReplay();
+      displayedIds = ids;
+      $('follow-choices').hidden = !rows.length;
+      summary.textContent = `${data.municipality ?? data.areaCode} · ${data.start} to ${data.end} JST · ${rows.length} saved for this area · ${data.pendingDownloads} pending for this product · checked ${formatJst(Date.now())} JST`;
+    } catch {
+      invalidateReplay();
+      displayedIds = '';
+      select.replaceChildren();
+      $('follow-choices').hidden = true;
+      summary.textContent = 'The archive could not be read. Check the collector and dev server log. Refresh to try again.';
+    } finally {
+      loading = false;
+    }
+  }
+  $('follow-refresh').onclick = refresh;
+  select.onchange = () => { clearResults(); $('status').textContent = ''; };
+  $('follow-replay').onclick = () => {
+    if (!select.value) { select.focus(); return; }
+    run('jma-follow-municipality', $('follow-replay'), { bulletinId: select.value });
+  };
+  refresh();
+  setInterval(refresh, 60000);
+}
 for (const [key, label] of Object.entries(scenarios)) {
   const b = Object.assign(document.createElement('button'), { className: 'btn' + (key === 'p2p-latest' ? ' ghost' : ' signal'), type: 'button', textContent: label });
   if (key === 'jma-local-typhoon-history' && windHistory) {
@@ -174,6 +243,7 @@ for (const [key, label] of Object.entries(scenarios)) {
 }
 
 function clearResults() {
+  activeFollowedReplay = null;
   $('forecast-origin').hidden = true;
   $('forecast').hidden = true;
   $('forecast-periods').open = false;
@@ -216,10 +286,13 @@ function showForecast(forecast) {
 async function run(scenario, button, selection = {}) {
   document.querySelectorAll('.scen button, .scen select').forEach((b) => (b.disabled = true));
   clearResults();
+  const followedReplay = scenario === 'jma-follow-municipality' ? { id: selection.bulletinId } : null;
+  activeFollowedReplay = followedReplay;
   $('status').textContent = `Running “${button.textContent}”…`;
   try {
     const res = await fetch(API + '/api/drill', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ secret: $('secret').value, scenario, ...selection }), signal: AbortSignal.timeout(90000) });
     const r = await res.json();
+    if (followedReplay && activeFollowedReplay !== followedReplay) return;
     if (!res.ok) throw new Error(r.error);
     if (r.forecastNotice) {
       const f = r.forecastNotice;
@@ -255,6 +328,7 @@ async function run(scenario, button, selection = {}) {
         <br><a class="small" href="${esc(safeLink(p.link))}" target="_blank" rel="noopener">Open the link they receive →</a></div>`);
     }
   } catch (err) {
+    if (followedReplay && activeFollowedReplay !== followedReplay) return;
     $('status').textContent = `Error: ${err.message}`;
   } finally {
     document.querySelectorAll('.scen button, .scen select').forEach((b) => (b.disabled = false));

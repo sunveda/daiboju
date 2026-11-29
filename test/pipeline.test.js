@@ -712,3 +712,52 @@ test('a local archive selector binds the bulletin and its drill stages to the se
   assert.equal((await run('0000000')).status, 400);
   assert.equal((await run(first.code, 'unknown')).status, 400);
 });
+
+test('followed municipal archive refreshes one shared snapshot and only replays a selected saved issue', async (t) => {
+  const local = await import('../api/drill.js?municipal-follow-test');
+  const path = '/api/drill?follow=municipal';
+  assert.equal(local.GET(get(path)).status, 404);
+  const { default: ready } = await import('../api/_lib/jma-nago-rain-history.json', { with: { type: 'json' } });
+  const row = ready.bulletins[0];
+  const cancelled = ready.bulletins.find(b => b.status === '解除');
+  let history = { municipality: null, bulletins: [], pendingDownloads: 1, unlistedReports: 0 };
+  let now = Date.now();
+  t.mock.method(Date, 'now', () => now);
+  let reads = 0;
+  local.configureMunicipalFollow('rain', '4720900', async () => {
+    reads++;
+    if (!history) throw Error('fixture read failure');
+    return { start: '2026-11-27', end: '2026-11-28', history };
+  });
+  const snapshot = () => local.GET(get(path));
+  const replay = (id, secret = 'drill-secret') => local.POST(post('/api/drill', {
+    secret, scenario: 'jma-follow-municipality', bulletinId: id,
+  }));
+  const both = await Promise.all([snapshot(), snapshot()]);
+  for (const response of both) assert.equal((await response.json()).pendingDownloads, 1);
+  assert.equal(reads, 1);
+  assert.equal((await replay(row.id)).status, 400);
+  history = { ...ready, bulletins: [row, cancelled], pendingDownloads: 0, unlistedReports: 0 };
+  now += 60000;
+  assert.equal((await replay(row.id, 'wrong')).status, 401);
+  assert.equal(reads, 1);
+  const fresh = await (await snapshot()).json();
+  assert.deepEqual(fresh.bulletins.map(b => b.id), [row.id, cancelled.id]);
+  const issued = await (await replay(row.id)).json();
+  assert.deepEqual(issued.events.map(e => e.stage), [1, 2]);
+  assert.equal(issued.bulletin.id, row.id);
+  assert.deepEqual(issued.deliveries, []);
+  const lifted = await (await replay(cancelled.id)).json();
+  assert.deepEqual(lifted.events, []);
+  assert.deepEqual(lifted.deliveries, []);
+  assert.equal(lifted.bulletin.status, '解除');
+  assert.ok(!Object.hasOwn((await local.GET().json()).scenarios, 'jma-follow-municipality'));
+  now += 60000;
+  history = null;
+  assert.equal((await replay(row.id)).status, 503);
+  assert.equal((await snapshot()).status, 503);
+  now += 60000;
+  history = { ...ready, bulletins: [cancelled], pendingDownloads: 0, unlistedReports: 0 };
+  assert.equal((await replay(row.id)).status, 400);
+  assert.equal((await replay(cancelled.id)).status, 200);
+});

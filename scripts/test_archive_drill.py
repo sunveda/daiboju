@@ -84,6 +84,8 @@ class ArchiveDrillTests(unittest.TestCase):
             result = drill_history(db, "rain", CODE, DAY, DAY)
             self.assertEqual((result["pendingDownloads"], result["unlistedReports"]), (1, 1))
             self.assertEqual([r["issuedAt"] for r in result["bulletins"]], ["2026-11-26T15:00:00Z"])
+            empty = drill_history(db, "rain", "0123456", DAY, DAY, allow_empty=True)
+            self.assertEqual(empty, {"municipality": None, "bulletins": [], "unlistedReports": 3, "pendingDownloads": 1})
             with self.assertRaisesRegex(ValueError, "No saved rain report.*1 pending"):
                 drill_history(db, "rain", "0123456", DAY, DAY)
             with self.assertRaisesRegex(ValueError, "End date precedes"):

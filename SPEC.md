@@ -272,7 +272,7 @@ The same files are served at **https://sunveda.tech/app/daiboju/** (GitHub Pages
 
 In priority order. Each item lists where to work and how to know it's done.
 
-1. **JMA adapter for typhoon, heavy rain, landslide and volcano bulletins.** Poll the [随時 feed](https://www.data.jma.go.jp/developer/xml/feed/extra.xml) for weather warnings and the [地震火山 feed](https://www.data.jma.go.jp/developer/xml/feed/eqvol.xml) for volcanic warnings. Track new entries across polls and fetch each new report once. Select the supported report version and verify the area, warning level and issue/update/cancellation semantics against its JMA documentation before converting it to an internal event (§5). The [archived municipal rain replay](#replay-an-archived-municipal-heavy-rain-warning) exercises both stages with an issued warning. The [archived rain history](#replay-an-archived-municipal-rain-warning-through-cancellation) follows an escalation, downgrade and cancellation. Automatic live delivery still needs update and cancellation handling.
+1. **JMA adapter for typhoon, heavy rain, landslide and volcano bulletins.** Poll the [随時 feed](https://www.data.jma.go.jp/developer/xml/feed/extra.xml) for weather warnings and the [地震火山 feed](https://www.data.jma.go.jp/developer/xml/feed/eqvol.xml) for volcanic warnings. Track new entries across polls and fetch each new report once. Select the supported report version and verify the area, warning level and issue/update/cancellation semantics against its JMA documentation before converting it to an internal event (§5). The [archived municipal rain replay](#replay-an-archived-municipal-heavy-rain-warning) exercises both stages with an issued warning. The [archived rain history](#replay-an-archived-municipal-rain-warning-through-cancellation) follows an escalation, downgrade and cancellation. The [municipal archive monitor](#follow-a-municipality-while-the-collector-runs) picks up newly saved bulletins during a drill. Automatic live delivery still needs update and cancellation handling.
 2. **Verify the external assumptions** in §7 and §9 (thinking level spelling still open, GSI CORS and property names checked in §9). Verified 2026-11-12 on Cloud Run: the P2P WebSocket `wss://api.p2pquake.net/v2/ws` connects.
 3. **Web push on real phones**, including iOS (requires "Add to Home Screen"). Show a short how-to on iOS.
 4. **Cancellation and updates.** When P2P sends `cancelled: true` (EEW or tsunami), send a short "cancelled / 解除" message to the same prefectures. When a tsunami warning is downgraded, send the new action.
@@ -499,3 +499,17 @@ python3 scripts/archive_jma.py weather-flashes "$archive" 2026-11-27
 The 27 November 2026 Okinawa reports show why the headline tag matters. At 03:48 JST, JMA reported a rainband forecast for northern Okinawa Main Island (471020). At 04:08 it reported rainband formation in that area. Both appear under the same feed title. The archive displays each report in issue order and preserves the event time from its body. [Forecast XML](https://www.data.jma.go.jp/developer/xml/data/20261126184841_0_VPBS50_471000.xml) · [Formation XML](https://www.data.jma.go.jp/developer/xml/data/20261126190843_0_VPBS50_471000.xml)
 
 For record rain, the Bihoro sample includes an estimated one-hour total near the municipality (about 100 mm) and a station measurement (93 mm). Each retains its source, time, unit and qualifier. Older VPOA50 bulletins carry the amounts in Japanese headline text. The command also displays snowfall measurements and keeps the original headline for products without a recognized observation field. This is a read-only view of archived bulletins. Live weather alert delivery remains open in §12.1. [JMA sample archive](https://xml.kishou.go.jp/jmaxml_20261118_Samples.zip)
+
+### Follow a municipality while the collector runs
+
+Start the collector and local dev server in separate terminals, using the same archive path. This example follows heavy-rain bulletins for Nago City.
+
+```sh
+mkdir -p .jma-replay
+python3 scripts/archive_jma.py capture --watch .jma-replay/bulletins.sqlite weather '気象警報・注意報（Ｒ０６）（大雨）'
+npm run dev -- --follow-archive .jma-replay/bulletins.sqlite rain 4720900
+```
+
+Open `/demo`. The console rereads yesterday’s and today’s JST bulletins every minute while the page is open. **Refresh saved bulletins** checks again on demand. The count of pending downloads covers the entire selected product. Reports that omit the selected municipality add no bulletin. To follow landslides, select `landslide` and collect `気象警報・注意報（Ｒ０６）（土砂）`.
+
+To replay a fixed period as reports arrive, append `2026-11-27 2026-11-28` to the dev command. Choose an issue time and select **Replay selected bulletin** to rehearse it. A refresh preserves the selected bulletin while its source digest is available. Issuances use the existing two-stage municipal preview. Cancellations display their original status with zero deliveries. Archive conflicts and read errors suspend the preview until the archive can be read again.

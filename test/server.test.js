@@ -1,5 +1,7 @@
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
+import { fileURLToPath } from 'node:url';
 
 process.env.CHANNELS_DRY_RUN = '1';
 process.env.ALLOWED_ORIGINS = 'https://sunveda.tech';
@@ -37,4 +39,14 @@ test('CORS only for sunveda.tech on browser endpoints', async () => {
   assert.equal(pre.status, 204);
   const ingest = await fetch(`${base}/api/ingest`, { method: 'POST', headers: { Origin: 'https://sunveda.tech' }, body: '{}' });
   assert.equal(ingest.headers.get('access-control-allow-origin'), null, 'server-to-server endpoints get no CORS');
+});
+
+test('municipal archive startup rejects invalid JST dates before opening a database', () => {
+  const script = fileURLToPath(new URL('../scripts/dev.mjs', import.meta.url));
+  for (const dates of [['2026-13-01'], ['2026-02-30'], ['0000-01-01'], ['2026-11-27', '']]) {
+    const result = spawnSync(process.execPath, [script, '--follow-archive', 'unused.sqlite', 'rain', '4720900', ...dates],
+      { encoding: 'utf8', timeout: 5000 });
+    assert.equal(result.status, 1);
+    assert.match(result.stderr, /Error: Expected a date in YYYY-MM-DD form/);
+  }
 });

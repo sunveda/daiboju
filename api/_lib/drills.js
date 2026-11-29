@@ -166,8 +166,7 @@ async function latestReal() {
   ].map((e) => ({ ...e, areas: e.areas.map((a) => ({ ...a, scale: Math.max(a.scale, 40) })) }));
 }
 
-export async function buildDrill(name, bulletin) {
-  const scenario = Object.hasOwn(SCENARIOS, name) ? SCENARIOS[name] : null;
+export async function buildDrill(name, bulletin, scenario = Object.hasOwn(SCENARIOS, name) ? SCENARIOS[name] : null) {
   if (scenario?.bulletins && !scenario.bulletins.includes(bulletin)) return null;
   const events = name === 'p2p-latest' ? await latestReal() : scenario?.build(bulletin);
   if (!events) return null;
