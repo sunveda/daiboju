@@ -330,3 +330,102 @@ test('JMA sample maps only the verified newly issued, whole-prefecture level 3 s
   assert.equal(accepted.events[0].drill, false);
 
 });
+
+test('Hakone municipal exercise previews both stages and never delivers to a prefecture', async () => {
+  const scenario = 'jma-hakone-volcano';
+  assert.match((await drill.GET().json()).scenarios[scenario], /Preview.*Hakone Town.*level 5/);
+  for (const [pref, optIn, contact] of [
+    ['14', true, 'kanagawa-drill@example.com'], ['14', false, 'kanagawa@example.com'],
+    ['13', true, 'tokyo-drill@example.com'],
+  ]) {
+    const signup = await subscribe.POST(post('/api/subscribe', { channel: 'email', contact, lang: 'ko', pref, drill: optIn }));
+    assert.equal(signup.ok, true);
+  }
+  assert.equal((await drill.POST(post('/api/drill', { secret: 'incorrect', scenario }))).status, 401);
+  const result = await (await drill.POST(post('/api/drill', { secret: 'drill-secret', scenario }))).json();
+  assert.deepEqual(result.deliveries, []);
+  assert.deepEqual(result.events.map((e) => [e.hazard, e.stage, e.drill, e.areas]), [
+    ['volcano', 1, true, 1], ['volcano', 2, true, 1],
+  ]);
+  assert.equal(result.events[0].id, result.events[1].id);
+  assert.deepEqual(result.previews.map(p => [p.stage, p.lang]), [[1, 'en'], [1, 'ja'], [2, 'en'], [2, 'ja']]);
+  const [en, ja, nextEn, nextJa] = result.previews;
+  assert.match(en.text, /^\[DRILL\].*Hakone Town/);
+  assert.match(ja.text, /^【訓練】.*箱根町/);
+  assert.match(nextEn.guidance.title, /^\[DRILL\].*Hakone Town/);
+  assert.match(nextEn.guidance.sms, /^\[DRILL\].*Hakone Town/);
+  assert.match(nextJa.guidance.title, /^【訓練】.*箱根町/);
+  assert.match(nextJa.guidance.sms, /^【訓練】.*箱根町/);
+  assert.equal(nextEn.action, 'evacuate_now');
+  assert.equal(nextEn.by, 'template');
+  assert.match(nextEn.guidance.steps[0], /at-risk residential area/);
+  const { buildArgonInput } = await import('../api/_lib/argon.js');
+  const { buildDrill } = await import('../api/_lib/drills.js');
+  const [event] = await buildDrill(scenario);
+  const input = buildArgonInput({ event, area: event.areas[0], pref: matchPref('Kanagawa'), action: nextEn.action, lang: 'en' });
+  assert.equal(input.AREA.municipality.code, '1438200');
+  assert.match(input.AREA.affectedArea.en, /At-risk residential areas/);
+  assert.equal(input.DRILL, true);
+  const params = new URL(nextEn.link).searchParams;
+  const getGuidance = () => guidance.GET(get('/api/guidance?' + params));
+  const saved = await (await getGuidance()).json();
+  assert.equal(saved.event.drill, true);
+  assert.equal(saved.shelterLayer, 'skhb08');
+  assert.deepEqual(saved.guidance, nextEn.guidance);
+  assert.deepEqual(saved.area.municipality, { code: '1438200', name: '神奈川県箱根町' });
+  assert.equal(saved.event.facts.volcano.areaCode, '315');
+  await _memoryStore.del(`guide:${saved.event.id}:14:en`);
+  const rebuilt = (await (await getGuidance()).json()).guidance;
+  assert.deepEqual([rebuilt.title, rebuilt.sms, rebuilt.steps],
+    [nextEn.guidance.title, nextEn.guidance.sms, nextEn.guidance.steps]);
+  params.set('p', '13');
+  assert.equal((await getGuidance()).status, 404);
+  params.set('p', '14');
+  await _memoryStore.del(`evt:${saved.event.id}`);
+  assert.equal((await getGuidance()).status, 404);
+});
+
+test('municipal exercise data cannot reach subscribers via normalized live ingest', async () => {
+  const { buildDrill } = await import('../api/_lib/drills.js');
+  const { ingest: accept } = await import('../api/_lib/ingest.js');
+  const events = await buildDrill('jma-hakone-volcano');
+  const result = await accept({ events: [
+    ...events,
+    ...events.map(e => ({ ...e, source: 'example-adapter', drill: false })),
+  ] }, { baseUrl: 'https://daiboju.test' });
+  assert.deepEqual(result.events, []);
+  assert.equal(result.sent + result.simulated, 0);
+});
+
+test('a municipal entry does not suppress an independent prefectural alert', async () => {
+  const { ingest: accept } = await import('../api/_lib/ingest.js');
+  for (const pref of ['13', '14']) {
+    const sub = await subscribe.POST(post('/api/subscribe', {
+      channel: 'email', contact: `test-${pref}@example.com`, lang: 'en', pref, drill: false,
+    }));
+    assert.equal(sub.ok, true);
+  }
+  const result = await accept({ events: [1, 2].map(stage => ({
+    id: 'synthetic-mixed', source: 'test-adapter', hazard: 'rain', stage, facts: {},
+    areas: [{ prefCode: '14', municipality: { code: '1438200' }, level: 4 },
+            { prefCode: '13', level: 3 }],
+  })) }, { baseUrl: 'https://daiboju.test' });
+  assert.deepEqual(result.events.map(e => e.areas), [1, 1]);
+  assert.equal(result.simulated, 2);
+  const saved = JSON.parse(await _memoryStore.get('evt:synthetic-mixed'));
+  assert.deepEqual(saved.areas, [{ prefCode: '13', level: 3 }]);
+  assert.equal(await _memoryStore.get('guide:synthetic-mixed:14:en'), null);
+});
+
+test('two console runs at the same instant each receive both Hakone previews', async (t) => {
+  t.mock.method(Date, 'now', () => 1780000000000);
+  const run = async () => (await drill.POST(post('/api/drill', {
+    secret: 'drill-secret', scenario: 'jma-hakone-volcano',
+  }))).json();
+  const results = await Promise.all([run(), run()]);
+  assert.notEqual(results[0].events[0].id, results[1].events[0].id);
+  for (const result of results) {
+    assert.equal(result.events[0].id, result.events[1].id);
+    assert.deepEqual(result.previews.map(p => p.stage), [1, 1, 2, 2]);
+  }
+});

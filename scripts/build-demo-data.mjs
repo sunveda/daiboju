@@ -51,7 +51,7 @@ export function buildDemoData() {
       action,
       shelterLayer: shelterLayerFor(sc.hazard, action),
       stage1: Object.fromEntries(langs.map((l) => [l, stage1Text(sc.hazard, l)])),
-      guidance: Object.fromEntries(langs.map((l) => [l, fallbackGuidance(action, l)])),
+      guidance: Object.fromEntries(langs.map((l) => [l, fallbackGuidance(action, l, sc.hazard)])),
     };
   }
   return { languages: LANGUAGES, drillLabel: Object.fromEntries(langs.map((l) => [l, ui('drill', l)])), scenarios };

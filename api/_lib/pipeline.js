@@ -7,7 +7,7 @@ import { store } from './store.js';
 import { prefByCode } from './areas.js';
 import { decideAction, isAlertable, scaleLabel } from './hazards.js';
 import { argonGuidance } from './argon.js';
-import { stage1Text, ui } from './templates.js';
+import { drillText, municipalDrillGuidance, stage1Text, ui } from './templates.js';
 import { send } from './channels.js';
 import { contactOf, deleteSubscriber, subscribersIn, unsubToken } from './subscribers.js';
 
@@ -23,6 +23,12 @@ export async function handleEvents(events, { baseUrl = '', publicUrl = process.e
   return report;
 }
 
+// Subscriptions record a prefecture only. A town-specific bulletin has no matching audience yet.
+function recipients(event, area) {
+  if (Object.hasOwn(area, 'municipality')) return [];
+  return subscribersIn(area.prefCode, { drill: event.drill });
+}
+
 async function stage1(event, baseUrl, report) {
   const s = store();
   let areas = 0;
@@ -34,10 +40,10 @@ async function stage1(event, baseUrl, report) {
     const fresh = await s.set(key, event.id, { ex: 600, nx: true });
     if (!fresh) continue;
     areas++;
-    const subs = await subscribersIn(area.prefCode, { drill: event.drill });
+    const subs = await recipients(event, area);
     await deliver(subs, (lang) => ({
       title: `${event.drill ? ui('drill', lang) : ''}Daiboju`,
-      text: `${event.drill ? ui('drill', lang) : ''}${stage1Text(event.hazard, lang)}`,
+      text: drillText(stage1Text(event.hazard, lang), event, area, lang),
     }), { event, area, stage: 1, baseUrl, report });
   }
   return { areas };
@@ -53,15 +59,16 @@ async function stage2(event, baseUrl, publicUrl, report) {
     areas++;
     const pref = prefByCode(area.prefCode);
     const action = decideAction(event.hazard, area);
-    const subs = await subscribersIn(area.prefCode, { drill: event.drill });
+    const subs = await recipients(event, area);
     const langs = [...new Set(subs.map((x) => x.lang))];
     if (event.drill && !langs.length) langs.push('en', 'ja'); // so the stage demo always has something to show
 
     // One Argon call per language, in parallel.
     const guidance = Object.fromEntries(await Promise.all(langs.map(async (lang) => {
       const g = await argonGuidance({ event, area, pref, action, lang });
-      await s.set(`guide:${event.id}:${area.prefCode}:${lang}`, JSON.stringify(g), { ex: 3 * DAY });
-      return [lang, g];
+      const scoped = municipalDrillGuidance(g, event, area, lang);
+      await s.set(`guide:${event.id}:${area.prefCode}:${lang}`, JSON.stringify(scoped), { ex: 3 * DAY });
+      return [lang, scoped];
     })));
 
     const link = (lang) => `${publicUrl}/go?e=${encodeURIComponent(event.id)}&p=${area.prefCode}&l=${lang}&h=${event.hazard}`;

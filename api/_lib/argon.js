@@ -32,7 +32,10 @@ export function buildArgonInput({ event, area, pref, action, lang }) {
     LANGUAGE: `${LANGUAGES[lang] || lang} (${lang})`,
     HAZARD: event.hazard,
     ACTION: action,
-    AREA: { prefecture: pref.en, prefectureJa: pref.ja },
+    AREA: {
+      prefecture: pref.en, prefectureJa: pref.ja,
+      ...(area.municipality && { municipality: area.municipality, affectedArea: area.scopeLabel }),
+    },
     OFFICIAL_DATA: { ...event.facts, area },
     DRILL: Boolean(event.drill),
   };
@@ -49,7 +52,7 @@ export function validGuidance(g) {
 }
 
 export async function argonGuidance(ctx) {
-  const fallback = () => ({ ...fallbackGuidance(ctx.action, ctx.lang), action: ctx.action });
+  const fallback = () => ({ ...fallbackGuidance(ctx.action, ctx.lang, ctx.event.hazard), action: ctx.action });
   const apiKey = process.env.GEMINI_API_KEY;
   if (!apiKey) return fallback();
 
