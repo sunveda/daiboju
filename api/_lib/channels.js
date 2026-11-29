@@ -51,8 +51,7 @@ export async function send(ch, contact, msg) {
       case 'email': return await email(contact, msg);
       case 'line': return await line(contact, msg);
       case 'sms': {
-        const body = plain(msg);
-        if (body.length > 1600) return { status: 'error', error: 'sms_body_too_long' };
+        const body = plain(msg).slice(0, 1500);
         const from = process.env.TWILIO_SMS_FROM;
         const error = await reserveSms(body, from, contact, msg.drill === true);
         if (error) return { status: 'error', error };

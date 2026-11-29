@@ -62,7 +62,7 @@ test('concurrent recipients reserve whole messages separately by event mode and 
   });
 });
 
-test('zero, invalid, oversized, and toll-free over-budget messages skip the provider', async (t) => {
+test('zero, invalid, and toll-free over-budget messages skip the provider', async (t) => {
   const network = t.mock.method(globalThis, 'fetch', () => { throw Error('unexpected request'); });
   for (const value of ['-1', '1.1', ' ', 'NaN', '9007199254740992']) {
     process.env.SMS_LIVE_DAILY_SEGMENTS = value;
@@ -72,7 +72,6 @@ test('zero, invalid, oversized, and toll-free over-budget messages skip the prov
   assert.equal((await send('sms', recipient, message)).error, 'sms_daily_segment_limit');
   process.env.SMS_LIVE_DAILY_SEGMENTS = '2';
   assert.equal((await send('sms', '+14155550123', {...message, text:'a'.repeat(305)})).error, 'sms_daily_segment_limit');
-  assert.equal((await send('sms', recipient, {...message, text:'a'.repeat(1600), unsubUrl:'https://example.test/stop'})).error, 'sms_body_too_long');
   process.env.CHANNELS_DRY_RUN = '1';
   assert.equal((await send('sms', recipient, message)).status, 'simulated');
   assert.equal(network.mock.callCount(), 0);
@@ -103,4 +102,26 @@ test('counter failures block paid requests and provider failures keep their rese
   assert.equal((await send('sms', recipient, message)).error, 'twilio 400 (code 21211)');
   assert.equal((await send('sms', recipient, message)).error, 'sms_daily_segment_limit');
   assert.equal(paidCalls, 1);
+});
+
+test('an unusually long guidance URL still delivers the original alert within the existing SMS limit', async (t) => {
+  const msg = { ...message, url: 'https://example.test/go?e=' + 'a'.repeat(1600) };
+  let reserved;
+  const sent = [];
+  t.mock.method(globalThis, 'fetch', async (url, init) => {
+    if (url === counter) {
+      reserved = Number(JSON.parse(init.body)[4]);
+      return Response.json({result: 1});
+    }
+    assert.equal(url, provider);
+    sent.push(init.body.get('Body'));
+    return Response.json({});
+  });
+  const expected = [msg.text, msg.url].join('\n').slice(0, 1500);
+  assert.equal((await send('sms', recipient, msg)).status, 'sent');
+  assert.equal(reserved, undefined);
+  process.env.SMS_LIVE_DAILY_SEGMENTS = '10';
+  assert.equal((await send('sms', recipient, msg)).status, 'sent');
+  assert.equal(reserved, 10);
+  assert.deepEqual(sent, [expected, expected]);
 });
