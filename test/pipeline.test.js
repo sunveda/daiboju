@@ -535,6 +535,33 @@ test('the protected typhoon forecast uses the selected area and never dispatches
   assert.deepEqual(daito.events, []);
 });
 
+test('a locally loaded typhoon archive previews only the selected saved report', async () => {
+  // Isolate the dev server's startup configuration from the bundled catalog tests.
+  const local = await import('../api/drill.js?archive-history-test');
+  const scenario = 'jma-local-typhoon-history';
+  const run = (args) => local.POST(post('/api/drill', { secret: 'drill-secret', scenario, ...args }));
+  const area = { code: '460031', cumulative: [0, 93, 99, 99, 99] };
+  const rows = [{ source: 'saved.xml', area, serial: '13' },
+    { source: 'cancel.xml', infoType: '取消', notice: 'Report metadata only.' }];
+  local.configureWindArchive({ areaCode: area.code, pendingDownloads: 1, reports: rows }, '2020-09-30');
+  const { windHistory } = await local.GET().json();
+  assert.equal(windHistory.areaCode, area.code);
+  assert.equal(windHistory.pendingDownloads, 1);
+  assert.equal(windHistory.reports.length, 2);
+  assert.equal(Object.hasOwn(windHistory.reports[0], 'area'), false);
+  assert.equal((await run({ secret: 'wrong', bulletinId: 'saved.xml' })).status, 401);
+  for (const args of [{}, { bulletinId: 'other.xml' }, { bulletinId: 'saved.xml', areaCode: '472000' }]) {
+    assert.equal((await run(args)).status, 400);
+  }
+  const issuance = await (await run({ bulletinId: 'saved.xml' })).json();
+  assert.deepEqual(issuance.forecast.area, area);
+  assert.deepEqual(issuance.deliveries, []);
+  const cancellation = await (await run({ bulletinId: 'cancel.xml' })).json();
+  assert.equal(cancellation.forecastNotice.infoType, '取消');
+  assert.equal(Object.hasOwn(cancellation, 'forecast'), false);
+  assert.deepEqual(cancellation.events, []);
+});
+
 test('municipal heavy-rain previews follow each area through escalation, downgrade and cancellation', async () => {
   const scenario = 'jma-kanagawa-municipal-rain';
   const catalog = await drill.GET().json();

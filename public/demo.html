@@ -45,6 +45,7 @@
   <p id="status" class="muted" role="status" aria-live="polite"></p>
 
   <p id="bulletin-detail" hidden></p>
+  <p id="forecast-origin" hidden><a id="forecast-link" target="_blank" rel="noopener">Open archived JMA source XML</a></p>
 
   <section class="card forecast" id="forecast" hidden>
     <h2>Typhoon wind forecast</h2>
@@ -68,16 +69,41 @@
 <script type="module">
 const $ = (id) => document.getElementById(id);
 const API = window.DAIBOJU_API || '';
+const jstClock = new Intl.DateTimeFormat('en-GB', { timeZone: 'Asia/Tokyo', year: 'numeric',
+  month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' });
 const esc = (s) => String(s ?? '').replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]);
 
 const safeLink = (u) => { try { const x = new URL(u, location.href); return ['https:', 'http:'].includes(x.protocol) ? x.href : '#'; } catch { return '#'; } };
-const { scenarios, bulletins = {}, municipalTimelines = {}, forecastAreas = {} } = await fetch(API + '/api/drill', { signal: AbortSignal.timeout(10000) }).then((r) => (r.ok ? r.json() : Promise.reject(new Error(`HTTP ${r.status}`)))).catch((err) => {
+const { scenarios, bulletins = {}, municipalTimelines = {}, forecastAreas = {}, windHistory } = await fetch(API + '/api/drill', { signal: AbortSignal.timeout(10000) }).then((r) => (r.ok ? r.json() : Promise.reject(new Error(`HTTP ${r.status}`)))).catch((err) => {
   $('status').textContent = `The Daiboju API is not reachable (${err.message}). Drills need a deployed API.`;
   return { scenarios: {} };
 });
 for (const [key, label] of Object.entries(scenarios)) {
   const b = Object.assign(document.createElement('button'), { className: 'btn' + (key === 'p2p-latest' ? ' ghost' : ' signal'), type: 'button', textContent: label });
-  if (forecastAreas[key]) {
+  if (key === 'jma-local-typhoon-history' && windHistory) {
+    const group = Object.assign(document.createElement('div'), { className: 'bulletin-choice' });
+    const select = Object.assign(document.createElement('select'), { id: key + '-report' });
+    const label = document.createElement(windHistory.reports.length ? 'label' : 'p');
+    if (windHistory.reports.length) label.htmlFor = select.id;
+    label.textContent = `Typhoon wind bulletins · forecast area ${windHistory.areaCode} · ${windHistory.range} JST`;
+    const counts = Object.assign(document.createElement('p'), { className: 'small muted',
+      textContent: `${windHistory.reports.length} saved report${windHistory.reports.length === 1 ? '' : 's'} in this period · ${windHistory.pendingDownloads} pending download${windHistory.pendingDownloads === 1 ? '' : 's'} across this product.` });
+    group.append(label, counts);
+    if (windHistory.reports.length) {
+      select.add(new Option('Choose an archived bulletin', ''));
+      for (const r of windHistory.reports) {
+        select.add(new Option([formatJst(r.issuedAt) + ' JST', r.storm, r.eventId, r.serial && ('#' + r.serial),
+          r.status, r.infoType].filter(Boolean).join(' · '), r.source));
+      }
+      select.onchange = () => { clearResults(); $('status').textContent = ''; };
+      b.onclick = () => {
+        if (!select.value) { select.focus(); $('status').textContent = 'Choose a bulletin first.'; return; }
+        run(key, b, {bulletinId: select.value});
+      };
+      group.append(select, b);
+    }
+    $('scen').append(group);
+  } else if (forecastAreas[key]) {
     const group = Object.assign(document.createElement('div'), { className: 'bulletin-choice' });
     const select = Object.assign(document.createElement('select'), { id: key + '-area' });
     const areaLabel = Object.assign(document.createElement('label'), { htmlFor: select.id, textContent: 'JMA forecast area' });
@@ -148,6 +174,7 @@ for (const [key, label] of Object.entries(scenarios)) {
 }
 
 function clearResults() {
+  $('forecast-origin').hidden = true;
   $('forecast').hidden = true;
   $('forecast-periods').open = false;
   $('alert-lanes').hidden = false;
@@ -156,12 +183,20 @@ function clearResults() {
   $('s2').replaceChildren();
 }
 
+function formatJst(value) {
+  return jstClock.format(new Date(value));
+}
+
+function showForecastSource(source) {
+  if (!source) return;
+  $('forecast-link').href = safeLink(source);
+  $('forecast-origin').hidden = false;
+}
+
 function showForecast(forecast) {
   const {area, forecastStart, storm, intervalHours} = forecast;
   const start = Date.parse(forecastStart);
-  const clock = new Intl.DateTimeFormat('en-GB', { timeZone: 'Asia/Tokyo', year: 'numeric',
-    month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' });
-  const at = hours => clock.format(start + hours * 3600000);
+  const at = hours => formatJst(start + hours * 3600000);
   const row = (label, probability) => {
     const tr = document.createElement('tr');
     tr.append(Object.assign(document.createElement('th'), {scope:'row', textContent:label}),
@@ -169,12 +204,13 @@ function showForecast(forecast) {
     return tr;
   };
   $('forecast-summary').textContent = `[DRILL] ${storm} · ${area.district} / ${area.name} (${area.code}). The published chance of all or part of this area entering the storm zone within 24 hours was ${area.cumulative[0]}%.`;
-  $('forecast-source').textContent = `Forecast start: ${at(0)} JST · Bulletin issued: ${clock.format(Date.parse(forecast.issuedAt))} JST · JMA ${forecast.eventId}, bulletin ${forecast.serial}`;
+  $('forecast-source').textContent = `Forecast start: ${at(0)} JST · Bulletin issued: ${formatJst(forecast.issuedAt)} JST · JMA ${forecast.eventId}, bulletin ${forecast.serial}`;
+  showForecastSource(forecast.source);
   $('forecast-cumulative').replaceChildren(...area.cumulative.map((p, i) => row(forecast.cumulativeHours[i] + ' hours', p)));
   $('forecast-intervals').replaceChildren(...area.threeHourly.map((p, i) => row(at(i * intervalHours) + ' – ' + at((i + 1) * intervalHours), p)));
   $('alert-lanes').hidden = true;
   $('forecast').hidden = false;
-  $('status').textContent = 'Archived forecast preview · 0 alerts sent';
+  $('status').textContent = forecast.source ? 'Historical issuance · later bulletins may revise these values · 0 alerts sent' : 'Archived forecast preview · 0 alerts sent';
 }
 
 async function run(scenario, button, selection = {}) {
@@ -185,6 +221,15 @@ async function run(scenario, button, selection = {}) {
     const res = await fetch(API + '/api/drill', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ secret: $('secret').value, scenario, ...selection }), signal: AbortSignal.timeout(90000) });
     const r = await res.json();
     if (!res.ok) throw new Error(r.error);
+    if (r.forecastNotice) {
+      const f = r.forecastNotice;
+      $('alert-lanes').hidden = true;
+      $('bulletin-detail').textContent = [formatJst(f.issuedAt) + ' JST', f.status, f.infoType, f.notice].filter(Boolean).join(' · ');
+      $('bulletin-detail').hidden = false;
+      showForecastSource(f.source);
+      $('status').textContent = 'Archived bulletin metadata · 0 alerts sent';
+      return;
+    }
     if (r.forecast) { showForecast(r.forecast); return; }
     const sent = r.deliveries.filter((d) => d.status === 'sent').length;
     const sim = r.deliveries.filter((d) => d.status === 'simulated').length;

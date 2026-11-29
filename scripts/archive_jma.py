@@ -15,6 +15,7 @@ from urllib.error import HTTPError
 from urllib.request import HTTPRedirectHandler, Request, build_opener
 
 from build_jma_rain_drill import PRODUCTS, project_histories, project_timeline
+from build_jma_typhoon_drill import TITLE as WIND_TITLE, forecast_history
 from jma_exercise_timelines import group_timelines
 from jma_weather_flashes import PRODUCTS as FLASH_PRODUCTS, weather_flash_history
 from inspect_jma import ATOM, inspect_document, municipal_history
@@ -268,6 +269,11 @@ def main():
     history.add_argument("database")
     history.add_argument("title", help="exact Atom entry title")
     history.add_argument("area_code", help="seven-digit municipal area code")
+    wind = commands.add_parser("typhoon-history", help="inspect typhoon wind forecasts for one area by JST issue date")
+    wind.add_argument("database")
+    wind.add_argument("area", help="six-digit forecast area code")
+    wind.add_argument("start", type=date.fromisoformat)
+    wind.add_argument("end", type=date.fromisoformat, nargs="?")
     flashes = commands.add_parser("weather-flashes", help="show prefectural weather flashes and legacy record-rain reports")
     flashes.add_argument("database")
     flashes.add_argument("start", type=date.fromisoformat, help="first JST issue date (YYYY-MM-DD)")
@@ -284,12 +290,17 @@ def main():
         drill.add_argument("start", type=date.fromisoformat, help="first JST date (YYYY-MM-DD)")
         drill.add_argument("end", type=date.fromisoformat, nargs="?", help="last JST date (inclusive, defaults to first)")
     args = parser.parse_args()
-    if args.command in ("read", "list", "municipal-history", "drill-history", "drill-areas", "weather-flashes"):
+    if args.command in ("read", "list", "municipal-history", "drill-history", "drill-areas", "weather-flashes", "typhoon-history"):
         with closing(
             sqlite3.connect(
                 Path(args.database).resolve().as_uri() + "?mode=ro", uri=True
             )
         ) as db:
+            if args.command == "typhoon-history":
+                docs, pending = weather_snapshot(db, WIND_TITLE)
+                reports = forecast_history(docs, args.area, args.start, args.end or args.start)
+                print(json.dumps({"areaCode": args.area, "reports": reports, "pendingDownloads": pending}, ensure_ascii=False))
+                return 0
             if args.command == "weather-flashes":
                 # Snapshot both products together; release the reader before projecting immutable reports.
                 db.execute("BEGIN")

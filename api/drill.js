@@ -9,6 +9,19 @@ import typhoon from './_lib/jma-typhoon-sample.json' with { type: 'json' };
 const windScenario = 'jma-typhoon-wind-probability';
 const { areas: windAreas, ...windBulletin } = typhoon;
 
+const archiveWindScenario = 'jma-local-typhoon-history';
+let archiveWind;
+
+// Installed at startup by the local CLI. Requests can select only a saved report.
+export function configureWindArchive(history, range) {
+  archiveWind = { ...history, range };
+}
+
+function previewForecast(forecast) {
+  return json({ ok: true, forecast: { ...forecast, cumulativeHours: [24, 48, 72, 96, 120], intervalHours: 3 },
+    events: [], previews: [], deliveries: [] });
+}
+
 export function GET() {
   const bulletins = Object.fromEntries(Object.entries(SCENARIOS).filter(([, s]) => s.bulletins)
     .map(([key, s]) => [key, s.bulletins.filter(b => b.municipality.code === s.defaultArea)]));
@@ -18,7 +31,11 @@ export function GET() {
       .map(([key, s]) => [key, s.municipalTimelines])),
     forecastAreas: { [windScenario]: windAreas.map(({code, name, district, districtCode}) =>
       ({ code, name, district, districtCode })) },
+    ...(archiveWind && { windHistory: { areaCode: archiveWind.areaCode, range: archiveWind.range,
+      pendingDownloads: archiveWind.pendingDownloads, reports: archiveWind.reports.map(
+        ({ source, issuedAt, eventId, serial, infoType, status, storm }) => ({ source, issuedAt, eventId, serial, infoType, status, storm })) } }),
     scenarios: {
+      ...(archiveWind && { [archiveWindScenario]: 'Inspect archived typhoon forecasts' }),
       [windScenario]: 'Preview JMA’s typhoon wind probabilities',
       ...Object.fromEntries(Object.entries(SCENARIOS).map(([key, scenario]) => [key, scenario.label])),
       'p2p-latest': 'Replay the latest real earthquake report',
@@ -30,15 +47,17 @@ export async function POST(request) {
   const body = await readJson(request);
   if (!checkSecret(body?.secret, 'DRILL_SECRET')) return json({ error: 'Wrong drill secret' }, 401);
   if (typeof body.scenario !== 'string') return json({ error: 'Unknown scenario' }, 400);
+  if (body.scenario === archiveWindScenario && archiveWind) {
+    const report = archiveWind.reports.find(r => r.source === body.bulletinId);
+    if (!report || Object.hasOwn(body, 'areaCode')) return json({ error: 'Choose a bulletin from the loaded typhoon archive' }, 400);
+    if (report.notice) return json({ ok: true, forecastNotice: report, events: [], previews: [], deliveries: [] });
+    return previewForecast(report);
+  }
   if (body.scenario === windScenario) {
     const area = windAreas.find(a => a.code === body.areaCode);
     if (!area || Object.hasOwn(body, 'bulletinId')) return json({ error: 'Choose an area from the typhoon forecast' }, 400);
     // VPTA50 contains forecast probabilities. It supplies no warning level for the alert pipeline.
-    return json({
-      ok: true,
-      forecast: { ...windBulletin, area, cumulativeHours: [24, 48, 72, 96, 120], intervalHours: 3 },
-      events: [], previews: [], deliveries: [],
-    });
+    return previewForecast({ ...windBulletin, area });
   }
   const scenario = Object.hasOwn(SCENARIOS, body.scenario) && SCENARIOS[body.scenario];
   if (Object.hasOwn(body, 'areaCode') && !scenario?.municipalTimelines)

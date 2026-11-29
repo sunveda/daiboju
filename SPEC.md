@@ -462,6 +462,19 @@ python3 scripts/build_jma_typhoon_drill.py test/fixtures/jma/typhoon-vpta50.zip 
 python3 scripts/build_jma_typhoon_drill.py --area 460031 archived-vpta50.xml
 ```
 
+### Inspect archived typhoon wind forecasts by area
+
+Capture the exact product title in the weather archive. Open the local drill console for a six-digit forecast area and an inclusive JST issue-date range. For example, `460031` selects the Tanegashima forecast area. Choose dates covered by your archive.
+
+```sh
+python3 scripts/archive_jma.py capture "$archive" weather '台風の暴風域に入る確率' --backfill --limit 5
+npm run dev -- --typhoon-history "$archive" 460031 2026-11-01 2026-11-07
+```
+
+In `/demo`, select an archived bulletin, enter the local drill secret and choose **Inspect archived typhoon forecasts**. A supported normal issuance shows five cumulative probabilities and forty three-hour periods for the selected area. The source link opens the original report. The selector also includes product-wide corrections, cancellations and unsupported reports with their publication status. Those entries have unknown area coverage until their content is evaluated. Every preview shows a historical bulletin. A later bulletin may have revised it.
+
+The console snapshots the archive at startup. The pending count covers all dates because an outstanding download has no verified issue time. An empty date range shows zero saved reports. For JSON output, run `python3 scripts/archive_jma.py typhoon-history "$archive" 460031 START_DATE END_DATE`. JMA lists this product in the irregular weather feed. [JMA published XML feed catalog](https://xml.kishou.go.jp/open_trial/xmllist.pdf)
+
 ### Replay an archived municipal rain warning through cancellation
 
 In the drill console, choose **Replay archived JMA rain history · 名護市 (4720900)**. The 13 Okinawa Meteorological Observatory reports cover 27 November 2026 from 02:00 to 13:47 JST. Select the 02:00 issuance (level 3), the 02:54 escalation (level 4), the 10:19 downgrade (level 2 advisory), or the 13:47 cancellation. Each entry retains JMA’s exact status, previous level when supplied, issue time and report digest. Only new warnings at levels 3–5 produce stage previews. Continuing reports, downgrades and cancellations display the reported change with zero deliveries. [Initial bulletin](https://www.data.jma.go.jp/developer/xml/data/20261126170037_0_VPWW55_471000.xml) · [Escalation](https://www.data.jma.go.jp/developer/xml/data/20261126175439_0_VPWW55_471000.xml) · [Downgrade](https://www.data.jma.go.jp/developer/xml/data/20261127011929_0_VPWW55_471000.xml) · [Cancellation](https://www.data.jma.go.jp/developer/xml/data/20261127044733_0_VPWW55_471000.xml)
