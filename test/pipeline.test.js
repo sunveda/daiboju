@@ -655,3 +655,33 @@ test('archived Nago landslide history stages only the newly issued level 4 warni
     assert.equal(saved.event.facts.bulletin.warning, 'レベル４土砂災害危険警報');
   }
 });
+
+
+test('a local archive selector binds the bulletin and its drill stages to the selected municipality', async (t) => {
+  const { archivedAreaScenario, SCENARIOS } = await import('../api/_lib/drills.js');
+  const scenario = 'test-local-archive-areas';
+  const [first, second] = [{code: '4720900', name: '名護市'}, {code: '4720100', name: '那覇市'}];
+  const bulletin = {id: 'fixture', sourceSha256: 'fixture', issuedAt: '2026-11-27T12:00:00+09:00',
+    warning: 'レベル３大雨警報', status: '発表', level: 3, previousLevel: null};
+  const cancelled = {...bulletin, status: '解除', level: null};
+  SCENARIOS[scenario] = archivedAreaScenario('Local archive', [
+    {areas:[first], bulletins:[bulletin]}, {areas:[second], bulletins:[cancelled]},
+  ], 'rain');
+  t.after(() => { delete SCENARIOS[scenario]; });
+  const catalog = await drill.GET().json();
+  assert.equal(catalog.municipalTimelines[scenario].length, 2);
+  const run = (areaCode, bulletinId = 'fixture') => drill.POST(post('/api/drill', {
+    secret:'drill-secret', scenario, areaCode, bulletinId,
+  }));
+  const issued = await (await run(first.code)).json();
+  assert.deepEqual(issued.events.map(e => [e.stage, e.drill]), [[1, true], [2, true]]);
+  const link = issued.previews.find(p => p.stage === 2).link;
+  const saved = await (await guidance.GET(get('/api/guidance?' + new URL(link).searchParams))).json();
+  assert.deepEqual(saved.area.municipality, first);
+  const cleared = await (await run(second.code)).json();
+  assert.deepEqual(cleared.bulletin.municipality, second);
+  assert.deepEqual(cleared.events, []);
+  assert.deepEqual(cleared.deliveries, []);
+  assert.equal((await run('0000000')).status, 400);
+  assert.equal((await run(first.code, 'unknown')).status, 400);
+});

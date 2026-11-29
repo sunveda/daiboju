@@ -337,6 +337,14 @@ On 2026-11-29 this procedure saved an [R06 heavy-rain report](https://www.data.j
 
 #### Replay a collector archive in the drill console
 
+To browse all municipalities present in a saved rain or landslide product, start the local console with the following command. The optional second date extends the window through the end of that JST day.
+
+```sh
+npm run dev -- --archive-areas .jma-replay/bulletins.sqlite rain 2026-11-27
+```
+
+Open `/demo`, find **Replay archived rain reports**, choose a municipal forecast area by name or code, then select its bulletin and run the replay. Switching municipalities shows only the reports that explicitly list that area. Two municipalities in the same XML can have different statuses. Only an eligible issuance generates drill previews. A cancellation remains inspectable. The catalog shows the pending download count for the whole product. An unsupported in-range correction or a conflict at the same issue time for one municipality stops the all-area load.
+
 Open a local archive for one municipal forecast area and one or more inclusive JST dates. Use the seven-digit JMA area code. The end date defaults to the start date.
 
 ```sh

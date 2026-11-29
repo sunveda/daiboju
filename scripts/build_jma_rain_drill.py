@@ -145,12 +145,39 @@ def archived_timeline(documents, area_code, hazard="rain"):
     return project_timeline(((None, xml) for xml in documents), area_code, hazard)
 
 
-def project_timeline(documents, area_code, hazard, jst_dates=None):
-    """An archive window may include bulletins for other municipalities."""
+def municipal_bulletin(area_code, kind, hazard, issued, digest, source):
+    status = kind["status"]
+    last = kind["lastKinds"]
+    if len(last) > 1:
+        raise ValueError("Ambiguous previous municipal warning")
+    previous = warning_level(last[0], hazard) if last else None
+    if status == "発表警報・注意報はなし":
+        if kind["code"] or kind["name"] or last:
+            raise ValueError("Unexpected warning kind for a no-warning item")
+        level = None
+    else:
+        if status not in OTHER_STATUSES and status != "発表":
+            raise ValueError(f"Unrecognized municipal warning status for {area_code}")
+        reported_level = warning_level(kind, hazard)
+        if status in DOWNGRADES:
+            before, after = DOWNGRADES[status]
+            if reported_level != after or (previous is not None and previous != before):
+                raise ValueError("Warning kinds conflict with the reported downgrade")
+        level = None if status == "解除" else reported_level
+    row = {"id": digest, "sourceSha256": digest, "issuedAt": issued,
+           "warning": kind["name"], "code": kind["code"], "status": status,
+           "level": level, "previousLevel": previous}
+    if source:
+        row["sourceUrl"] = source
+    return row
+
+
+def project_histories(documents, hazard, jst_dates, area_code=None):
+    """Parse each report once, tracking conflicts and chronology independently for each area."""
+    areas = {}
     rows = {}
-    municipality = None
-    jst = timezone(timedelta(hours=9))
     unlisted = 0
+    jst = timezone(timedelta(hours=9))
     for source, xml in documents:
         report = inspect_document(ET.fromstring(xml), warning_details=True)
         instant = report_instant(report)
@@ -158,48 +185,36 @@ def project_timeline(documents, area_code, hazard, jst_dates=None):
             continue
         issued = report["reportedAt"]
         items = archived_items(report, hazard, area_code if jst_dates else None)
-        if area_code not in items:
+        if area_code is not None and area_code not in items:
             if jst_dates:
                 unlisted += 1
                 continue
             raise ValueError(f"Area {area_code} is absent from report at {issued}")
-        area, kind = items[area_code]
-        if municipality and area != municipality:
-            raise ValueError(f"Inconsistent municipality for {area_code}")
-        municipality = area
-        status = kind["status"]
-        last = kind["lastKinds"]
-        if len(last) > 1:
-            raise ValueError("Ambiguous previous municipal warning")
-        previous = warning_level(last[0], hazard) if last else None
-        if status == "発表警報・注意報はなし":
-            if kind["code"] or kind["name"] or last:
-                raise ValueError("Unexpected warning kind for a no-warning item")
-            level = None
-        else:
-            if status not in OTHER_STATUSES and status != "発表":
-                raise ValueError(f"Unrecognized municipal warning status for {area_code}")
-            reported_level = warning_level(kind, hazard)
-            if status in DOWNGRADES:
-                before, after = DOWNGRADES[status]
-                if reported_level != after or (previous is not None and previous != before):
-                    raise ValueError("Warning kinds conflict with the reported downgrade")
-            level = None if status == "解除" else reported_level
         digest = hashlib.sha256(xml).hexdigest()
-        if instant in rows:
-            if rows[instant]["id"] != digest:
-                raise ValueError(f"Conflicting municipal reports at {issued}")
-            continue
-        rows[instant] = {"id": digest, "sourceSha256": digest, "issuedAt": issued,
-                         "warning": kind["name"], "code": kind["code"], "status": status,
-                         "level": level, "previousLevel": previous}
-        if source:
-            rows[instant]["sourceUrl"] = source
+        for code in ([area_code] if area_code is not None else items):
+            area, kind = items[code]
+            if areas.setdefault(code, area) != area:
+                raise ValueError(f"Inconsistent municipality for {code}")
+            history = rows.setdefault(code, {})
+            if instant in history:
+                if history[instant]["id"] != digest:
+                    raise ValueError(f"Conflicting municipal reports at {issued} for {code}")
+                continue
+            history[instant] = municipal_bulletin(code, kind, hazard, issued, digest, source)
     if not rows:
+        if area_code is None:
+            raise ValueError(f"No saved {hazard} reports in the selected JST dates")
         if jst_dates:
             raise ValueError(f"No saved {hazard} report lists {area_code} in the selected JST dates")
         raise ValueError("Provide one or more archived municipal reports")
-    history = {"municipality": municipality, "bulletins": [rows[t] for t in sorted(rows)]}
+    histories = [{"municipality": areas[code], "bulletins": [rows[code][t] for t in sorted(rows[code])]}
+                 for code in sorted(rows)]
+    return histories, unlisted
+
+
+def project_timeline(documents, area_code, hazard, jst_dates=None):
+    histories, unlisted = project_histories(documents, hazard, jst_dates, area_code)
+    history = histories[0]
     if jst_dates:
         history["unlistedReports"] = unlisted
     return history

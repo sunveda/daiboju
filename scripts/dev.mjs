@@ -23,7 +23,7 @@ process.env.ALLOWED_ORIGINS ||= `https://sunveda.tech,http://localhost:${process
 // Load local archives only from the operator's command line, before serving requests.
 if (process.argv.length > 2) {
   const [option, ...args] = process.argv.slice(2);
-  const { SCENARIOS, archivedRainScenarios, archivedMunicipalHistory } = await import('../api/_lib/drills.js');
+  const { SCENARIOS, archivedRainScenarios, archivedMunicipalHistory, archivedAreaScenario } = await import('../api/_lib/drills.js');
   const load = (script, params) => JSON.parse(execFileSync('python3', [join(root, 'scripts', script), ...params],
     { encoding: 'utf8', maxBuffer: 16 * 1024 * 1024 }));
   const converter = 'build_jma_rain_drill.py';
@@ -38,6 +38,14 @@ if (process.argv.length > 2) {
     const history = load(converter, [timeline, code, '--', ...files]);
     SCENARIOS[`jma-local-${hazard}-history`] = archivedMunicipalHistory(history, hazard, true);
     console.log(`Archived ${hazard} history: ${history.bulletins.length} bulletin(s) for ${code}.`);
+  } else if (option === '--archive-areas' && [3, 4].includes(args.length)) {
+    const [database, hazard, start, end = start] = args;
+    const { municipalTimelines, pendingDownloads } = load('archive_jma.py', ['drill-areas', '--', database, hazard, start, end]);
+    const count = municipalTimelines.reduce((total, group) => total + group.areas.length, 0);
+    const range = start === end ? start : `${start} to ${end}`;
+    const label = `Replay archived ${hazard} reports · ${count} municipal areas · ${range} JST · ${pendingDownloads} pending for this product`;
+    SCENARIOS[`jma-local-${hazard}-areas`] = archivedAreaScenario(label, municipalTimelines, hazard);
+    console.log(label);
   } else if (option === '--archive-history' && [4, 5].includes(args.length)) {
     const [database, hazard, code, start, end = start] = args;
     const history = load('archive_jma.py', ['drill-history', '--', database, hazard, code, start, end]);
@@ -47,7 +55,7 @@ if (process.argv.length > 2) {
     SCENARIOS[`jma-local-${hazard}-history`] = scenario;
     console.log(`${scenario.label}. ${history.bulletins.length} bulletin(s), ${history.unlistedReports} report(s) in range omit this area.`);
   } else {
-    throw new Error('Usage: npm run dev -- --rain-report FILE or (--rain-history | --landslide-history) AREA_CODE FILE [FILE ...] or --archive-history DATABASE (rain | landslide) AREA_CODE START_DATE [END_DATE]');
+    throw new Error('Usage: npm run dev -- --rain-report FILE or (--rain-history | --landslide-history) AREA_CODE FILE [FILE ...] or --archive-history DATABASE (rain | landslide) AREA_CODE START_DATE [END_DATE] or --archive-areas DATABASE (rain | landslide) START_DATE [END_DATE]');
   }
 }
 
