@@ -4,6 +4,7 @@ import { test } from 'node:test';
 import { startP2P } from '../worker/p2p.mjs';
 
 const message = (id, code = 551) => ({ id, code });
+const timed = (id, seconds) => ({ ...message(id), time: '2026/11/29 12:00:' + seconds });
 
 function listener(t, responses) {
   const delivered = [];
@@ -83,17 +84,49 @@ test('recovery waits for one valid history response while live frames keep flowi
   assert.deepEqual(run.delivered, ['live', 'newer']);
 });
 
-test('without a matching live ID the first complete history becomes the baseline', async (t) => {
+test('without a matching live ID only later provider receipt times pass', async (t) => {
+  const historical = timed('historical', '01.2');
+  const live = timed('socket-only', '01.200');
   const run = listener(t, [
     Response.json({}, { status: 503 }),
-    Response.json([message('historical'), message('unrelated', 555)]),
-    Response.json([message('new'), message('historical')]),
+    Response.json([historical, message('unrelated', 555)]),
+    Response.json([timed('new', '02'), historical]),
   ]);
   await nextTurn();
-  run.socket.dispatchEvent(new MessageEvent('message', { data: JSON.stringify(message('socket-only')) }));
+  run.socket.dispatchEvent(new MessageEvent('message', { data: JSON.stringify(live) }));
   await run.poll();
   assert.deepEqual(run.delivered, ['socket-only']);
   assert.equal(run.state.seen.has('unrelated'), false);
   await run.poll();
   assert.deepEqual(run.delivered, ['socket-only', 'new']);
+});
+
+test('late history cannot replay a pre-start report between snapshots', async (t) => {
+  const old = timed('old', '01.20');
+  const stale = timed('late-old', '02.001');
+  const live = timed('live', '10.7');
+  const fresh = timed('fresh', '11.001');
+  const run = listener(t, [
+    Response.json([], { status: 503 }),
+    Response.json([old]),
+    Response.json([fresh, live, stale, old]),
+  ]);
+  await nextTurn();
+  run.socket.dispatchEvent(new MessageEvent('message', { data: JSON.stringify(live) }));
+  await run.poll();
+  await run.poll();
+  assert.deepEqual(run.delivered, ['live', 'fresh']);
+});
+
+test('a successful cold start stays quiet when its newest ID rotates off the page', async (t) => {
+  const before = timed('before', '10.01');
+  const last = timed('baseline', '10.100');
+  const run = listener(t, [
+    Response.json([last, before]),
+    Response.json([timed('newer', '10.101'), timed('tie', '10.1'), timed('older', '09.9')]),
+  ]);
+  await nextTurn();
+  assert.deepEqual(run.delivered, []);
+  await run.poll();
+  assert.deepEqual(run.delivered, ['newer']);
 });
