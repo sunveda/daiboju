@@ -22,6 +22,7 @@
   .msg .meta b { color: var(--ink); }
   .pill { border-radius: 999px; padding: 1px 8px; background: var(--paper); border: 1px solid var(--line); }
   .pill.argon { background: var(--safe-soft); border-color: transparent; }
+  .volcano-table { overflow-x: auto; }
   .forecast table { border-collapse: collapse; width: 100%; }
   .forecast th, .forecast td { padding: .35rem .5rem; border-bottom: 1px solid var(--line); text-align: left; }
   .forecast details { margin-top: 1rem; }
@@ -49,9 +50,11 @@
   <section class="card forecast" id="volcano-bulletin" hidden>
     <h2 id="volcano-place"></h2>
     <p id="volcano-time"></p>
-    <table><caption>Changes reported by JMA</caption>
-      <thead><tr><th scope="col">Scope</th><th scope="col">Previous</th><th scope="col">Published</th><th scope="col">Change</th></tr></thead>
-      <tbody id="volcano-changes"></tbody></table>
+    <div class="volcano-table" role="region" aria-labelledby="volcano-changes-label" tabindex="0">
+      <table><caption id="volcano-changes-label">Changes reported by JMA</caption>
+        <thead><tr><th scope="col">Scope</th><th scope="col">Previous</th><th scope="col">Published</th><th scope="col">Change</th></tr></thead>
+        <tbody id="volcano-changes"></tbody></table>
+    </div>
   </section>
 
   <section class="card forecast" id="forecast" hidden>
