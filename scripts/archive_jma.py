@@ -18,6 +18,7 @@ from inspect_jma import ATOM, inspect_document
 BASE = "https://www.data.jma.go.jp/developer/xml"
 FEEDS = {"weather": f"{BASE}/feed/extra.xml", "volcano": f"{BASE}/feed/eqvol.xml"}
 REPORT_URL = re.compile(re.escape(BASE) + r"/data/[A-Za-z0-9_-]+\.xml")
+POLL_SECONDS = 60
 MAX_BYTES = 8 * 1024 * 1024
 
 
@@ -138,11 +139,29 @@ def capture(db, feed, title, limit=1, request=fetch):
     return {"saved": saved, "pending": remaining, "errors": errors}
 
 
+def run_capture(db, feed, title, limit, watch):
+    while True:
+        started = time.monotonic()
+        result = capture(db, feed, title, limit)
+        print(json.dumps(result, ensure_ascii=False), flush=True)
+        if not watch:
+            return int(bool(result["errors"]))
+        # A slow download can occupy a whole interval. Never overlap captures
+        # or issue extra requests to make up for missed polls.
+        remaining = POLL_SECONDS - (time.monotonic() - started)
+        if remaining > 0:
+            time.sleep(remaining)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     commands = parser.add_subparsers(dest="command", required=True)
     poll = commands.add_parser(
-        "capture", help="refresh a feed and archive selected reports once"
+        "capture", help="refresh a feed and archive selected reports"
+    )
+    poll.add_argument(
+        "--watch", action="store_true",
+        help="repeat at most once per minute until interrupted",
     )
     poll.add_argument("database")
     poll.add_argument("feed", choices=FEEDS)
@@ -184,13 +203,13 @@ def main():
         sys.stdout.buffer.write(row[0])
         return 0
     with closing(open_archive(args.database)) as db:
-        result = capture(db, args.feed, args.title, args.limit)
-    print(json.dumps(result, ensure_ascii=False))
-    return int(bool(result["errors"]))
+        return run_capture(db, args.feed, args.title, args.limit, args.watch)
 
 
 if __name__ == "__main__":
     try:
         sys.exit(main())
+    except KeyboardInterrupt:
+        sys.exit(130)
     except (OSError, sqlite3.Error) as exc:
         sys.exit(str(exc))

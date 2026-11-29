@@ -1,14 +1,17 @@
+import io
+import json
 import subprocess
 import sys
 import tempfile
 import unittest
 from concurrent.futures import ThreadPoolExecutor
-from contextlib import closing
+from contextlib import closing, redirect_stdout
 from pathlib import Path
 from threading import Barrier
+from unittest.mock import patch
 from xml.etree import ElementTree as ET
 
-from archive_jma import ATOM, BASE, FEEDS, capture, open_archive
+from archive_jma import ATOM, BASE, FEEDS, capture, open_archive, run_capture
 
 TITLE = "気象警報・注意報（Ｈ２７）"
 R1 = BASE + "/data/20260101_A.xml"
@@ -69,6 +72,50 @@ class ArchiveTests(unittest.TestCase):
             ).splitlines(),
             [R1, R2],
         )
+
+    def test_watch_recovers_and_processes_rotating_feed_at_minute_intervals(self):
+        now = 0
+        sleeps = []
+        polls = []
+
+        def wait(seconds):
+            nonlocal now
+            sleeps.append(seconds)
+            now += seconds
+
+        def request(url, modified=None):
+            if url == FEEDS["weather"]:
+                if len(polls) == 3:
+                    raise KeyboardInterrupt
+                polls.append((now, modified))
+                if len(polls) == 1:
+                    raise OSError("offline")
+                if len(polls) == 3:
+                    return None, modified
+            return self.request(url, modified)
+
+        def run(*args):
+            nonlocal now
+            result = capture(*args, request=request)
+            # The second capture takes longer than one interval.
+            now += 75 if len(polls) == 2 else 4
+            return result
+
+        output = io.StringIO()
+        with (
+            patch("archive_jma.capture", side_effect=run),
+            patch("archive_jma.time.monotonic", side_effect=lambda: now),
+            patch("archive_jma.time.sleep", side_effect=wait),
+            redirect_stdout(output),
+            self.assertRaises(KeyboardInterrupt),
+        ):
+            run_capture(self.db, "weather", TITLE, 1, watch=True)
+        results = [json.loads(line) for line in output.getvalue().splitlines()]
+        self.assertEqual(polls, [(0, None), (60, None), (135, "fixture-mtime")])
+        self.assertEqual(sleeps, [56, 56])
+        self.assertEqual(results[0]["errors"][0]["message"], "offline")
+        self.assertEqual([result["saved"] for result in results], [[], [R1], [R2]])
+        self.assertEqual(self.downloads, [R1, R2])
 
     def test_two_collectors_share_one_download(self):
         self.feed = atom([(TITLE, R1)])

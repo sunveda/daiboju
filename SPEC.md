@@ -306,6 +306,14 @@ report=$(python3 scripts/archive_jma.py list "$archive" weather "$title" | head 
 python3 scripts/archive_jma.py read "$archive" "$report" | python3 scripts/inspect_jma.py
 ```
 
+To follow new bulletins while the collector is running, use the same archive and title.
+
+```sh
+python3 scripts/archive_jma.py capture "$archive" weather "$title" --watch --limit 5
+```
+
+The first poll starts immediately. Subsequent polls start at least 60 seconds apart. Each prints one JSON line with the saved URLs, pending count and download errors. The limit applies to each poll. Stop with Ctrl-C and restart with the same database to resume the saved queue. Reports that leave the feed while the collector is offline can be missed. JMA updates its high-frequency feed every minute and retains at least ten minutes of entries. [JMA feed guide](https://xml.kishou.go.jp/xmlpull.html)
+
 On 2026-11-29 this procedure saved an [R06 heavy-rain report](https://www.data.jma.go.jp/developer/xml/data/20261129010554_0_VPWW55_260000.xml) with information-kind version `1.5_0`. The four groups contained 1, 2, 7 and 26 items. The saved bytes had SHA-256 `244d2caca088ff95a9e155befa4a1109ce6104021cc23efa69d24a52ffc5bf74`. These are properties of that specific report. The collector runs locally, independently of the listener. The Kanagawa exercise below covers one version and one issuance state. Broader version-specific mapping and live routing remain open.
 
 ## 13. Sources
