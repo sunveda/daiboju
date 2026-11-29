@@ -8,11 +8,13 @@ import sys
 import time
 import xml.etree.ElementTree as ET
 from contextlib import closing
+from datetime import date
 from http.client import HTTPException
 from pathlib import Path
 from urllib.error import HTTPError
 from urllib.request import HTTPRedirectHandler, Request, build_opener
 
+from build_jma_rain_drill import PRODUCTS, project_timeline
 from inspect_jma import ATOM, inspect_document, municipal_history
 
 BASE = "https://www.data.jma.go.jp/developer/xml"
@@ -189,11 +191,11 @@ def run_capture(db, feed, title, limit, watch, *, backfill=False):
             time.sleep(remaining)
 
 
-def archived_municipal_history(db, title, area_code):
+def weather_snapshot(db, title):
     # Report bodies are immutable. Snapshot only their URLs so capture can commit during replay.
     urls = [url for (url,) in db.execute(
         """SELECT r.url FROM entries e LEFT JOIN reports r ON e.url=r.url
-           WHERE e.feed='weather' AND e.title=?""", (title,)
+           WHERE e.feed='weather' AND e.title=? ORDER BY e.url""", (title,)
     )]
 
     def documents():
@@ -202,9 +204,27 @@ def archived_municipal_history(db, title, area_code):
                 body, = db.execute("SELECT body FROM reports WHERE url=?", (url,)).fetchone()
                 yield url, body
 
-    result = municipal_history(documents(), area_code)
-    result["pendingDownloads"] = urls.count(None)
+    return documents(), urls.count(None)
+
+
+def archived_municipal_history(db, title, area_code):
+    documents, pending = weather_snapshot(db, title)
+    result = municipal_history(documents, area_code)
+    result["pendingDownloads"] = pending
     return result
+
+
+def drill_history(db, hazard, area_code, start, end):
+    if not re.fullmatch(r"[0-9]{7}", area_code):
+        raise ValueError("Expected a seven-digit JMA municipal area code")
+    if end < start:
+        raise ValueError("End date precedes start date")
+    documents, pending = weather_snapshot(db, PRODUCTS[hazard][0])
+    try:
+        history = project_timeline(documents, area_code, hazard, (start, end))
+    except (ValueError, ET.ParseError) as exc:
+        raise ValueError(f"{exc} ({pending} pending downloads for this product)") from exc
+    return {**history, "pendingDownloads": pending}
 
 
 def main():
@@ -242,13 +262,23 @@ def main():
     history.add_argument("database")
     history.add_argument("title", help="exact Atom entry title")
     history.add_argument("area_code", help="seven-digit municipal area code")
+    drill = commands.add_parser("drill-history", help="project archived municipal warnings for a local drill")
+    drill.add_argument("database")
+    drill.add_argument("hazard", choices=PRODUCTS)
+    drill.add_argument("area_code")
+    drill.add_argument("start", type=date.fromisoformat, help="first JST date (YYYY-MM-DD)")
+    drill.add_argument("end", type=date.fromisoformat, nargs="?", help="last JST date (inclusive, defaults to first)")
     args = parser.parse_args()
-    if args.command in ("read", "list", "municipal-history"):
+    if args.command in ("read", "list", "municipal-history", "drill-history"):
         with closing(
             sqlite3.connect(
                 Path(args.database).resolve().as_uri() + "?mode=ro", uri=True
             )
         ) as db:
+            if args.command == "drill-history":
+                result = drill_history(db, args.hazard, args.area_code, args.start, args.end or args.start)
+                print(json.dumps(result, ensure_ascii=False))
+                return 0
             if args.command == "municipal-history":
                 result = archived_municipal_history(db, args.title, args.area_code)
                 print(json.dumps(result, ensure_ascii=False, indent=2))

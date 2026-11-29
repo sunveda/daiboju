@@ -335,6 +335,19 @@ Both feeds share the download queue and the per-poll report limit. A regular cap
 
 On 2026-11-29 this procedure saved an [R06 heavy-rain report](https://www.data.jma.go.jp/developer/xml/data/20261129010554_0_VPWW55_260000.xml) with information-kind version `1.5_0`. The four groups contained 1, 2, 7 and 26 items. The saved bytes had SHA-256 `244d2caca088ff95a9e155befa4a1109ce6104021cc23efa69d24a52ffc5bf74`. These are properties of that specific report. The collector runs locally, independently of the listener. The Kanagawa exercises below cover one version of the heavy-rain format. Broader version-specific mapping and live routing remain open.
 
+#### Replay a collector archive in the drill console
+
+Open a local archive for one municipal forecast area and one or more inclusive JST dates. Use the seven-digit JMA area code. The end date defaults to the start date.
+
+```sh
+npm run dev -- --archive-history .jma-replay/bulletins.sqlite rain 4720900 2026-11-27
+npm run dev -- --archive-history .jma-replay/bulletins.sqlite landslide 4720900 2026-11-27 2026-11-28
+```
+
+Run one command, open `/demo`, and select the locally loaded history. The date filter uses the report’s issue time. The console shows the number of pending downloads for the entire product because their issue dates and municipal coverage are unknown until downloaded. The startup log counts saved in-range reports that omit the selected municipality. Only explicit municipal entries appear in the timeline. The drill response includes the source URL and SHA-256 for each selection. An empty selection or conflicting reports at the same instant stops startup with an error.
+
+The local server reads a snapshot of saved report URLs at startup. Restart it to include reports captured later. The collector can continue writing to the same archive during replay.
+
 ### Replay an archived municipal heavy-rain warning
 
 The drill console includes the [Okinawa Meteorological Observatory’s 27 November 2026 heavy-rain bulletin](https://www.data.jma.go.jp/developer/xml/data/20261126170037_0_VPWW55_471000.xml). At 02:00 JST it issued a new level 3 warning for Nago City (名護市, 4720900). The button labelled **Replay archived JMA rain warning** exercises both alert stages and the guidance link for that municipality. The existing municipal preview policy excludes prefecture subscribers from delivery.
