@@ -12,7 +12,7 @@ from threading import Barrier
 from unittest.mock import patch
 from xml.etree import ElementTree as ET
 
-from archive_jma import ATOM, BASE, FEEDS, capture, open_archive, run_capture
+from archive_jma import ATOM, BASE, FEEDS, LONG_FEEDS, capture, open_archive, run_capture
 
 TITLE = "気象警報・注意報（Ｈ２７）"
 R1 = BASE + "/data/20260101_A.xml"
@@ -74,6 +74,76 @@ class ArchiveTests(unittest.TestCase):
             [R1, R2],
         )
 
+    def test_backfill_uses_independent_validators_and_the_same_durable_queue(self):
+        # Populate an archive exactly as the original collector did.
+        self.feed = atom([(TITLE, R1)])
+        capture(self.db, "weather", TITLE, request=self.request)
+        calls = []
+
+        def request(url, modified=None):
+            calls.append((url, modified))
+            if url == FEEDS["weather"]:
+                return None, modified
+            if url == LONG_FEEDS["weather"]:
+                if modified:
+                    return None, modified
+                return atom([(TITLE, R1), (TITLE, R2), ("other", BASE + "/data/C.xml")]), "history"
+            return self.request(url, modified)
+
+        # The existing fast validator must never be sent to the historical endpoint.
+        first = capture(self.db, "weather", TITLE, request=request, backfill=True)
+        self.assertEqual(first, {"saved": [R2], "pending": 0, "errors": []})
+        self.assertEqual(calls, [(FEEDS["weather"], "fixture-mtime"), (LONG_FEEDS["weather"], None), (R2, None)])
+        with closing(open_archive(self.path)) as reopened:
+            calls.clear()
+            self.assertEqual(capture(reopened, "weather", TITLE, request=request, backfill=True)["saved"], [])
+            self.assertEqual(calls, [(FEEDS["weather"], "fixture-mtime"), (LONG_FEEDS["weather"], "history")])
+            self.assertEqual(self.downloads, [R1, R2])
+
+    def test_volcano_backfill_recovers_while_fast_feed_is_offline(self):
+        def request(url, modified=None):
+            if url == FEEDS["volcano"]:
+                raise OSError("offline")
+            if url == LONG_FEEDS["volcano"]:
+                return atom([(TITLE, R1), (TITLE, R2)]), "history"
+            return self.request(url, modified)
+
+        first = capture(self.db, "volcano", TITLE, request=request, backfill=True)
+        self.assertEqual(first["errors"], [{"url": FEEDS["volcano"], "message": "offline"}])
+        self.assertEqual((first["saved"], first["pending"]), ([R1], 1))
+        # A regular capture still drains history discovered on the earlier run.
+        second = capture(self.db, "volcano", TITLE, request=request)
+        self.assertEqual((second["saved"], second["pending"]), ([R2], 0))
+        self.assertEqual(self.downloads, [R1, R2])
+
+    def test_invalid_long_feed_leaves_fast_queue_intact(self):
+        def request(url, modified=None):
+            if url == LONG_FEEDS["weather"]:
+                return b"<broken/>", None
+            return self.request(url, modified)
+
+        result = capture(self.db, "weather", TITLE, limit=2, request=request, backfill=True)
+        self.assertEqual(result["saved"], [R1, R2])
+        self.assertEqual(result["errors"][0]["url"], LONG_FEEDS["weather"])
+
+    def test_watch_backfill_runs_at_start_and_after_an_hour(self):
+        times = [0, 60, 3599, 3600, 10810]
+        history = []
+
+        def poll(*args, backfill):
+            history.append(backfill)
+            return {"saved": [], "pending": 0, "errors": []}
+
+        with (
+            patch("archive_jma.capture", side_effect=poll),
+            patch("archive_jma.time.monotonic", side_effect=[t for t in times for _ in range(2)]),
+            patch("archive_jma.time.sleep", side_effect=[None] * 4 + [KeyboardInterrupt]),
+            redirect_stdout(io.StringIO()),
+            self.assertRaises(KeyboardInterrupt),
+        ):
+            run_capture(self.db, "weather", TITLE, 1, watch=True, backfill=True)
+        self.assertEqual(history, [True, False, False, True, True])
+
     def test_watch_recovers_and_processes_rotating_feed_at_minute_intervals(self):
         now = 0
         sleeps = []
@@ -95,9 +165,9 @@ class ArchiveTests(unittest.TestCase):
                     return None, modified
             return self.request(url, modified)
 
-        def run(*args):
+        def run(*args, **kwargs):
             nonlocal now
-            result = capture(*args, request=request)
+            result = capture(*args, request=request, **kwargs)
             # The second capture takes longer than one interval.
             now += 75 if len(polls) == 2 else 4
             return result
@@ -132,7 +202,7 @@ class ArchiveTests(unittest.TestCase):
 
             with (
                 patch("archive_jma.time.sleep", side_effect=wait),
-                patch("archive_jma.capture", side_effect=lambda *args: capture(*args, request=self.request)),
+                patch("archive_jma.capture", side_effect=lambda *args, **kwargs: capture(*args, request=self.request, **kwargs)),
                 redirect_stdout(output),
                 self.assertRaises(KeyboardInterrupt),
             ):
@@ -143,6 +213,24 @@ class ArchiveTests(unittest.TestCase):
         self.assertIsNone(blocked["saved"])
         self.assertEqual(resumed["saved"], [R1])
         self.assertEqual(resumed["pending"], 1)
+
+    def test_busy_startup_retries_historical_discovery_on_the_next_poll(self):
+        checks = []
+
+        def poll(*args, backfill):
+            checks.append(backfill)
+            if len(checks) == 1:
+                raise sqlite3.OperationalError("database is locked")
+            return {"saved": [], "pending": 0, "errors": []}
+
+        with (
+            patch("archive_jma.capture", side_effect=poll),
+            patch("archive_jma.time.sleep", side_effect=[None, KeyboardInterrupt]),
+            redirect_stdout(io.StringIO()),
+            self.assertRaises(KeyboardInterrupt),
+        ):
+            run_capture(self.db, "weather", TITLE, 1, watch=True, backfill=True)
+        self.assertEqual(checks, [True, True])
 
     def test_watch_surfaces_unrecoverable_storage_errors(self):
         self.db.execute("DROP TABLE feeds")
