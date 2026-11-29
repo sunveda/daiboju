@@ -6,18 +6,23 @@ import { buildDrill, SCENARIOS } from './_lib/drills.js';
 import { handleEvents } from './_lib/pipeline.js';
 
 export function GET() {
-  return json({ scenarios: { ...Object.fromEntries(Object.entries(SCENARIOS).map(([k, v]) => [k, v.label])), 'p2p-latest': 'Replay the latest real earthquake report' } });
+  const bulletins = Object.fromEntries(Object.entries(SCENARIOS).filter(([, s]) => s.bulletins)
+    .map(([key, s]) => [key, s.bulletins]));
+  return json({ bulletins, scenarios: { ...Object.fromEntries(Object.entries(SCENARIOS).map(([k, v]) => [k, v.label])), 'p2p-latest': 'Replay the latest real earthquake report' } });
 }
 
 export async function POST(request) {
   const body = await readJson(request);
   if (!checkSecret(body?.secret, 'DRILL_SECRET')) return json({ error: 'Wrong drill secret' }, 401);
-  const events = await buildDrill(body.scenario).catch((e) => ({ error: e.message }));
+  const choices = Object.hasOwn(SCENARIOS, body.scenario) && SCENARIOS[body.scenario].bulletins;
+  const bulletin = choices ? choices.find(b => b.id === body.bulletinId) : undefined;
+  if (choices && !bulletin) return json({ error: 'Choose a bulletin from this exercise' }, 400);
+  const events = await buildDrill(body.scenario, bulletin).catch((e) => ({ error: e.message }));
   if (!events || events.error) return json({ error: events?.error || 'Unknown scenario' }, 400);
 
   const t0 = Date.now();
   const report = await handleEvents(events, { baseUrl: baseUrl(request) });
-  return json({ ok: true, ms: Date.now() - t0, ...report, deliveries: report.deliveries.map(({ error, ...d }) => d) });
+  return json({ ok: true, ...(bulletin && { bulletin }), ms: Date.now() - t0, ...report, deliveries: report.deliveries.map(({ error, ...d }) => d) });
 }
 
 // CORS preflight for the pages hosted at sunveda.tech/app/daiboju (headers come from vercel.json).

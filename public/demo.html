@@ -12,6 +12,8 @@
 <style>
   main { max-width: 72rem; }
   .scen { display: grid; grid-template-columns: repeat(auto-fit, minmax(210px, 1fr)); gap: 10px; }
+  .bulletin-choice { grid-column: 1 / -1; }
+  .bulletin-choice select { margin-bottom: 8px; }
   .scen .btn { margin: 0; text-align: left; justify-content: flex-start; }
   .lanes { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; }
   @media (max-width: 760px) { .lanes { grid-template-columns: 1fr; } }
@@ -39,6 +41,8 @@
 
   <p id="status" class="muted" role="status" aria-live="polite"></p>
 
+  <p id="bulletin-detail" hidden></p>
+
   <div class="lanes">
     <section class="card lane"><h2>① First alert</h2><p class="small muted lane-sub">Fixed text, within seconds, no AI</p><div id="s1"></div></section>
     <section class="card lane"><h2>② Next steps</h2><p class="small muted lane-sub">Rules decide, Argon explains</p><div id="s2"></div></section>
@@ -51,27 +55,55 @@ const API = window.DAIBOJU_API || '';
 const esc = (s) => String(s ?? '').replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]);
 
 const safeLink = (u) => { try { const x = new URL(u, location.href); return ['https:', 'http:'].includes(x.protocol) ? x.href : '#'; } catch { return '#'; } };
-const { scenarios } = await fetch(API + '/api/drill', { signal: AbortSignal.timeout(10000) }).then((r) => (r.ok ? r.json() : Promise.reject(new Error(`HTTP ${r.status}`)))).catch((err) => {
+const { scenarios, bulletins = {} } = await fetch(API + '/api/drill', { signal: AbortSignal.timeout(10000) }).then((r) => (r.ok ? r.json() : Promise.reject(new Error(`HTTP ${r.status}`)))).catch((err) => {
   $('status').textContent = `The Daiboju API is not reachable (${err.message}). Drills need a deployed API.`;
   return { scenarios: {} };
 });
 for (const [key, label] of Object.entries(scenarios)) {
   const b = Object.assign(document.createElement('button'), { className: 'btn' + (key === 'p2p-latest' ? ' ghost' : ' signal'), type: 'button', textContent: label });
-  b.onclick = () => run(key, b);
-  $('scen').append(b);
+  if (bulletins[key]) {
+    const group = Object.assign(document.createElement('div'), { className: 'bulletin-choice' });
+    const select = Object.assign(document.createElement('select'), { id: key + '-bulletin' });
+    const label = Object.assign(document.createElement('label'), { htmlFor: select.id, textContent: 'Northern Yokohama exercise bulletin · 17 February 2026 (JST)' });
+    for (const entry of bulletins[key]) {
+      const state = entry.level === null ? 'Advisory cancelled' : 'Level ' + entry.level;
+      const from = entry.previousLevel === null ? '' : ' (from level ' + entry.previousLevel + ')';
+      select.add(new Option(entry.issuedAt.slice(11, 16) + ' · ' + state + from, entry.id));
+    }
+    select.onchange = () => {
+      $('s1').replaceChildren();
+      $('s2').replaceChildren();
+      $('bulletin-detail').hidden = true;
+      $('status').textContent = 'Select Preview to run the chosen exercise bulletin.';
+    };
+    b.onclick = () => run(key, b, select.value);
+    group.append(label, select, b);
+    $('scen').append(group);
+  } else {
+    b.onclick = () => run(key, b);
+    $('scen').append(b);
+  }
 }
 
-async function run(scenario, button) {
-  document.querySelectorAll('.scen .btn').forEach((b) => (b.disabled = true));
+async function run(scenario, button, bulletinId) {
+  document.querySelectorAll('.scen button, .scen select').forEach((b) => (b.disabled = true));
+  $('bulletin-detail').hidden = true;
   $('s1').innerHTML = $('s2').innerHTML = '';
   $('status').textContent = `Running “${button.textContent}”…`;
   try {
-    const res = await fetch(API + '/api/drill', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ secret: $('secret').value, scenario }), signal: AbortSignal.timeout(90000) });
+    const res = await fetch(API + '/api/drill', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ secret: $('secret').value, scenario, bulletinId }), signal: AbortSignal.timeout(90000) });
     const r = await res.json();
     if (!res.ok) throw new Error(r.error);
     const sent = r.deliveries.filter((d) => d.status === 'sent').length;
     const sim = r.deliveries.filter((d) => d.status === 'simulated').length;
     $('status').textContent = `Done in ${(r.ms / 1000).toFixed(1)} s · ${sent} sent · ${sim} simulated · ${r.events.length} event stages`;
+    if (r.bulletin) {
+      const b = r.bulletin;
+      const outcome = b.level === null ? 'The exercise advisory was cancelled.' :
+        r.events.length ? '' : 'This level is below the alert threshold.';
+      $('bulletin-detail').textContent = `[DRILL] ${b.issuedAt} · ${b.municipality.name} (${b.municipality.code}) · ${b.warning} · ${b.status}. ${outcome}`;
+      $('bulletin-detail').hidden = false;
+    }
     for (const p of r.previews.filter((x) => x.stage === 1)) {
       $('s1').insertAdjacentHTML('beforeend', `<div class="msg"><div class="meta"><b>${esc(p.pref)}</b><span class="pill">${esc(p.lang)}</span></div>${esc(p.text)}</div>`);
     }
@@ -86,7 +118,7 @@ async function run(scenario, button) {
   } catch (err) {
     $('status').textContent = `Error: ${err.message}`;
   } finally {
-    document.querySelectorAll('.scen .btn').forEach((b) => (b.disabled = false));
+    document.querySelectorAll('.scen button, .scen select').forEach((b) => (b.disabled = false));
   }
 }
 </script>

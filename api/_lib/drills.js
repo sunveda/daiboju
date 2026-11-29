@@ -2,9 +2,10 @@
 // P2P Earthquake Information message shapes, so they exercise exactly the same code path as a real event.
 import { randomUUID } from 'node:crypto';
 import hakoneSample from './jma-hakone-sample.json' with { type: 'json' };
+import landslideBulletins from './jma-landslide-sample.json' with { type: 'json' };
 import rainSample from './jma-rain-sample.json' with { type: 'json' };
 import { replayRainSample } from './jma-rain-drill.js';
-import { fromP2P } from './hazards.js';
+import { fromP2P, isAlertable } from './hazards.js';
 
 const now = () => new Date().toLocaleString('sv-SE', { timeZone: 'Asia/Tokyo' }).replace(/-/g, '/');
 
@@ -18,6 +19,21 @@ function quakeMsgs(points, hypocenter, maxScale, domesticTsunami = 'None') {
 }
 
 export const SCENARIOS = {
+  'jma-yokohama-landslide': {
+    label: 'Preview JMA’s northern Yokohama landslide exercise',
+    bulletins: landslideBulletins,
+    build: (bulletin) => {
+      if (bulletin.level === null) return [];
+      const { municipality, level, issuedAt, id } = bulletin;
+      const area = { prefCode: municipality.code.slice(0, 2), municipality, level,
+        scopeLabel: { en: `Northern Yokohama · landslide level ${level}`, ja: `${municipality.name}・土砂災害レベル${level}` } };
+      if (!isAlertable('landslide', area)) return [];
+      return [1, 2].map(stage => ({
+        id: 'jma-landslide-' + id, source: 'drill', hazard: 'landslide', issuedAt, stage,
+        areas: [area], facts: { kind: 'JMA published exercise sample', bulletin },
+      }));
+    },
+  },
   'jma-hakone-volcano': {
     label: 'Preview JMA’s Hakone Town level 5 volcano exercise',
     build: () => [1, 2].map((stage) => ({ ...hakoneSample, stage })),
@@ -90,8 +106,10 @@ async function latestReal() {
   ].map((e) => ({ ...e, areas: e.areas.map((a) => ({ ...a, scale: Math.max(a.scale, 40) })) }));
 }
 
-export async function buildDrill(name) {
-  const events = name === 'p2p-latest' ? await latestReal() : SCENARIOS[name]?.build();
+export async function buildDrill(name, bulletin) {
+  const scenario = Object.hasOwn(SCENARIOS, name) ? SCENARIOS[name] : null;
+  if (scenario?.bulletins && !scenario.bulletins.includes(bulletin)) return null;
+  const events = name === 'p2p-latest' ? await latestReal() : scenario?.build(bulletin);
   if (!events) return null;
   const runId = randomUUID();
   return events.map((e) => ({ ...e, id: `${e.id}-drill-${runId}`, drill: true }));

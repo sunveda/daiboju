@@ -1,0 +1,93 @@
+[
+  {
+    "id": "VPWW56_JPTF_170922.xml",
+    "issuedAt": "2026-02-17T09:22:00+09:00",
+    "municipality": {
+      "name": "横浜市北部",
+      "code": "1410011"
+    },
+    "warning": "レベル２土砂災害注意報",
+    "code": "29",
+    "status": "発表",
+    "level": 2,
+    "previousLevel": null
+  },
+  {
+    "id": "VPWW56_JPTF_170925.xml",
+    "issuedAt": "2026-02-17T09:25:00+09:00",
+    "municipality": {
+      "name": "横浜市北部",
+      "code": "1410011"
+    },
+    "warning": "レベル３土砂災害警報",
+    "code": "09",
+    "status": "発表",
+    "level": 3,
+    "previousLevel": 2
+  },
+  {
+    "id": "VPWW56_JPTF_170928.xml",
+    "issuedAt": "2026-02-17T09:28:00+09:00",
+    "municipality": {
+      "name": "横浜市北部",
+      "code": "1410011"
+    },
+    "warning": "レベル４土砂災害危険警報",
+    "code": "49",
+    "status": "発表",
+    "level": 4,
+    "previousLevel": 3
+  },
+  {
+    "id": "VPWW56_JPTF_170930.xml",
+    "issuedAt": "2026-02-17T09:30:00+09:00",
+    "municipality": {
+      "name": "横浜市北部",
+      "code": "1410011"
+    },
+    "warning": "レベル５土砂災害特別警報",
+    "code": "39",
+    "status": "発表",
+    "level": 5,
+    "previousLevel": 4
+  },
+  {
+    "id": "VPWW56_JPTF_170932.xml",
+    "issuedAt": "2026-02-17T09:32:00+09:00",
+    "municipality": {
+      "name": "横浜市北部",
+      "code": "1410011"
+    },
+    "warning": "レベル４土砂災害危険警報",
+    "code": "49",
+    "status": "特別警報から危険警報",
+    "level": 4,
+    "previousLevel": 5
+  },
+  {
+    "id": "VPWW56_JPTF_170936.xml",
+    "issuedAt": "2026-02-17T09:36:00+09:00",
+    "municipality": {
+      "name": "横浜市北部",
+      "code": "1410011"
+    },
+    "warning": "レベル２土砂災害注意報",
+    "code": "29",
+    "status": "危険警報から注意報",
+    "level": 2,
+    "previousLevel": 4
+  },
+  {
+    "id": "VPWW56_JPTF_170938.xml",
+    "issuedAt": "2026-02-17T09:38:00+09:00",
+    "municipality": {
+      "name": "横浜市北部",
+      "code": "1410011"
+    },
+    "warning": "レベル２土砂災害注意報",
+    "code": "29",
+    "status": "解除",
+    "level": null,
+    "previousLevel": 2
+  }
+]
