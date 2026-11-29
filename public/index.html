@@ -82,6 +82,10 @@ if (new URLSearchParams(location.search).has('drill')) {
 
     <button class="btn signal" id="submit" type="submit"><svg class="i"><use href="icons.svg#bell"/></svg><span data-text="submit">Turn on alerts</span></button>
     <div id="result" role="status" aria-live="polite" style="margin-top:14px"></div>
+    <div id="pushTestBox" hidden>
+      <button type="button" class="btn ghost" id="pushTest" data-text="pushTest">Send a test to this browser</button>
+      <p role="status" id="pushTestStatus"></p>
+    </div>
   </form>
 
   <section class="card" aria-labelledby="privacy-h">
@@ -194,9 +198,33 @@ async function initializeSignup() {
     $('contactLabel').textContent = words[field];
   }
   let renderResult;
+  let testReceipt;
+  let testStatus;
+  $('pushTest').addEventListener('click', async () => {
+    const receipt = testReceipt;
+    if (!receipt || $('pushTest').disabled) return;
+    $('pushTest').disabled = true;
+    let status = 'pushFailed';
+    try {
+      const response = await fetch(API + '/api/push-test', {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(receipt), signal: AbortSignal.timeout(15000),
+      });
+      if (response.ok) {
+        const result = await response.json();
+        if (result.status === 'accepted') status = 'pushAccepted';
+        if (result.status === 'simulated') status = 'pushSimulated';
+      } else if (response.status === 429) status = 'limited';
+    } catch { /* Keep the registration receipt available after a failed test. */ }
+    if (testReceipt !== receipt) return;
+    testStatus = status;
+    $('pushTestStatus').textContent = words[status];
+    $('pushTest').disabled = status === 'pushAccepted' || status === 'pushSimulated';
+  });
   function syncLanguage() {
     language = $('lang').value || language;
     translatePage();
+    $('pushTestStatus').textContent = testStatus ? words[testStatus] : '';
     $('pref').options[0].text = words.choose;
     syncContact();
     renderResult?.();
@@ -220,6 +248,10 @@ async function initializeSignup() {
 
   $('form').addEventListener('submit', async (e) => {
     e.preventDefault();
+    testReceipt = undefined;
+    testStatus = undefined;
+    $('pushTestStatus').textContent = '';
+    $('pushTestBox').hidden = true;
     const ch = channel();
     const body = { channel: ch, lang: $('lang').value, pref: $('pref').value, drill: $('drill').checked };
     if (!body.pref) return show(() => words.choose, true);
@@ -261,6 +293,11 @@ async function initializeSignup() {
         throw new Error();
       }
       if (ch === 'webpush') {
+        if (body.drill && data.id && data.pushTestToken) {
+          testReceipt = { id: data.id, token: data.pushTestToken };
+          $('pushTest').disabled = false;
+          $('pushTestBox').hidden = false;
+        }
         try {
           const cache = await caches.open('daiboju');
           // Only what is needed to re-subscribe; no record id or delete token is stored in the browser.

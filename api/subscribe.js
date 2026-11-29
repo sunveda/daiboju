@@ -7,6 +7,7 @@ import { prefByCode } from './_lib/areas.js';
 import { LANGUAGES } from './_lib/templates.js';
 import { CHANNELS, validContact } from './_lib/channels.js';
 import { upsertSubscriber, unsubToken, renewPush } from './_lib/subscribers.js';
+import { pushTestToken, testablePushEndpoint } from './_lib/push-test.js';
 import { randomCode } from './_lib/crypto.js';
 
 export const signupOpen = () => process.env.SIGNUP_OPEN === '1';
@@ -32,7 +33,7 @@ export async function POST(request) {
   if (!drill && !signupOpen()) return json({ error: 'Sign-up is not open yet' }, 403);
 
   if (!CHANNELS.includes(channel)) return json({ error: 'Unknown channel' }, 400);
-  if (!LANGUAGES[lang]) return json({ error: 'Unsupported language' }, 400);
+  if (typeof lang !== 'string' || !Object.hasOwn(LANGUAGES, lang)) return json({ error: 'Unsupported language' }, 400);
   if (!prefByCode(pref)) return json({ error: 'Unknown prefecture' }, 400);
 
   if (channel === 'line') {
@@ -45,7 +46,10 @@ export async function POST(request) {
   if (!validContact(channel, value)) return json({ error: 'Invalid contact for this channel' }, 400);
 
   const sub = await upsertSubscriber({ ch: channel, contact: value, lang, pref: prefByCode(pref).code, drill });
-  return json({ ok: true, channel, id: sub.id, unsubToken: unsubToken(sub.id) });
+  const receipt = { ok: true, channel, id: sub.id, unsubToken: unsubToken(sub.id) };
+  if (channel === 'webpush' && sub.drill && testablePushEndpoint(value.endpoint))
+    receipt.pushTestToken = pushTestToken(sub.id);
+  return json(receipt);
 }
 
 // CORS preflight for the pages hosted at sunveda.tech/app/daiboju (headers come from vercel.json).

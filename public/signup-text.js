@@ -1,6 +1,11 @@
 // TODO(review): native speakers should review signup text, including the test-mode warning, before launch.
 export const signupText = {
   "en": {
+    "pushTest": "Send a test to this browser",
+    "pushAccepted": "The push service accepted the test. Check this device for a Daiboju drill notification.",
+    "pushSimulated": "Test simulated. No notification was sent.",
+    "pushFailed": "The test could not be sent. Register this browser again if its registration has expired.",
+    "pushMessage": "This is the browser notification test you requested.",
     "title": "Get alerts",
     "language": "Language",
     "area": "Your area",
@@ -62,6 +67,11 @@ export const signupText = {
     "pageTitle": "Disaster alerts in your language"
   },
   "ja": {
+    "pushTest": "このブラウザにテスト通知を送る",
+    "pushAccepted": "配信サービスがテスト通知を受け付けました。この端末でDaibojuの訓練通知を確認してください。",
+    "pushSimulated": "テストをシミュレートしました。通知は送信されていません。",
+    "pushFailed": "テスト通知を送信できませんでした。登録の有効期限が切れている場合は、もう一度登録してください。",
+    "pushMessage": "ご自身でリクエストしたブラウザ通知のテストです。",
     "title": "通知を受け取る",
     "language": "言語",
     "area": "お住まいの地域",
@@ -123,6 +133,11 @@ export const signupText = {
     "pageTitle": "あなたの言語で受け取る災害通知"
   },
   "zh": {
+    "pushTest": "向此浏览器发送测试通知",
+    "pushAccepted": "推送服务已接受请求。请在此设备上查看 Daiboju 演练通知。",
+    "pushSimulated": "测试已模拟，未发送通知。",
+    "pushFailed": "无法发送测试通知。如果注册已过期，请重新注册此浏览器。",
+    "pushMessage": "这是您请求的浏览器通知测试。",
     "title": "接收提醒",
     "language": "语言",
     "area": "所在地区",
@@ -184,6 +199,11 @@ export const signupText = {
     "pageTitle": "用你的语言接收灾害提醒"
   },
   "ko": {
+    "pushTest": "이 브라우저에 테스트 알림 보내기",
+    "pushAccepted": "푸시 서비스가 요청을 접수했습니다. 이 기기에서 Daiboju 훈련 알림을 확인하세요.",
+    "pushSimulated": "모의 테스트입니다. 알림을 보내지 않았습니다.",
+    "pushFailed": "테스트 알림을 보내지 못했습니다. 등록이 만료되었다면 브라우저를 다시 등록하세요.",
+    "pushMessage": "직접 요청하신 브라우저 알림 테스트입니다.",
     "title": "알림 받기",
     "language": "언어",
     "area": "거주 지역",
@@ -245,6 +265,11 @@ export const signupText = {
     "pageTitle": "내 언어로 받는 재난 알림"
   },
   "vi": {
+    "pushTest": "Gửi thông báo thử đến trình duyệt này",
+    "pushAccepted": "Dịch vụ thông báo đã nhận yêu cầu. Hãy kiểm tra thông báo diễn tập Daiboju trên thiết bị này.",
+    "pushSimulated": "Đã mô phỏng thử nghiệm. Không có thông báo nào được gửi.",
+    "pushFailed": "Không thể gửi thông báo thử. Nếu đăng ký đã hết hạn, hãy đăng ký lại trình duyệt này.",
+    "pushMessage": "Đây là thông báo thử của trình duyệt theo yêu cầu của bạn.",
     "title": "Nhận cảnh báo",
     "language": "Ngôn ngữ",
     "area": "Khu vực của bạn",
@@ -306,6 +331,11 @@ export const signupText = {
     "pageTitle": "Cảnh báo thiên tai bằng ngôn ngữ của bạn"
   },
   "pt": {
+    "pushTest": "Enviar um teste a este navegador",
+    "pushAccepted": "O serviço de notificações aceitou o teste. Verifique se chegou uma notificação de simulado do Daiboju neste dispositivo.",
+    "pushSimulated": "Teste simulado. Nenhuma notificação foi enviada.",
+    "pushFailed": "Não foi possível enviar o teste. Cadastre este navegador novamente se o cadastro tiver expirado.",
+    "pushMessage": "Este é o teste de notificação do navegador que você solicitou.",
     "title": "Receber alertas",
     "language": "Idioma",
     "area": "Sua região",
@@ -367,6 +397,11 @@ export const signupText = {
     "pageTitle": "Alertas de desastres no seu idioma"
   },
   "es": {
+    "pushTest": "Enviar una prueba a este navegador",
+    "pushAccepted": "El servicio de notificaciones aceptó la prueba. Busca una notificación de simulacro de Daiboju en este dispositivo.",
+    "pushSimulated": "Prueba simulada. No se envió ninguna notificación.",
+    "pushFailed": "No se pudo enviar la prueba. Si el registro ha caducado, vuelve a registrar este navegador.",
+    "pushMessage": "Esta es la prueba de notificación del navegador que solicitaste.",
     "title": "Recibir alertas",
     "language": "Idioma",
     "area": "Tu zona",
