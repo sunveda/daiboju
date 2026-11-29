@@ -14,9 +14,10 @@ export function GET() {
 export async function POST(request) {
   const body = await readJson(request);
   if (!checkSecret(body?.secret, 'DRILL_SECRET')) return json({ error: 'Wrong drill secret' }, 401);
+  if (typeof body.scenario !== 'string') return json({ error: 'Unknown scenario' }, 400);
   const choices = Object.hasOwn(SCENARIOS, body.scenario) && SCENARIOS[body.scenario].bulletins;
   const bulletin = choices ? choices.find(b => b.id === body.bulletinId) : undefined;
-  if (choices && !bulletin) return json({ error: 'Choose a bulletin from this exercise' }, 400);
+  if ((choices || Object.hasOwn(body, 'bulletinId')) && !bulletin) return json({ error: 'Choose a bulletin from this exercise' }, 400);
   const events = await buildDrill(body.scenario, bulletin).catch((e) => ({ error: e.message }));
   if (!events || events.error) return json({ error: events?.error || 'Unknown scenario' }, 400);
 

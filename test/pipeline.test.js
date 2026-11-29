@@ -447,6 +447,11 @@ test('Yokohama landslide replay follows each published update through cancellati
   ]);
   assert.equal((await run(undefined)).status, 400);
   assert.equal((await run('unlisted.xml')).status, 400);
+  const mismatched = await drill.POST(post('/api/drill', {
+    secret: 'drill-secret', scenario: 'jma-kanagawa-rain', bulletinId: bulletins[0].id,
+  }));
+  assert.equal(mismatched.status, 400);
+  assert.deepEqual(await mismatched.json(), { error: 'Choose a bulletin from this exercise' });
   assert.equal((await run(bulletins[1].id, 'wrong')).status, 401);
   const actions = { 3: 'prepare', 4: 'evacuate_now', 5: 'safest_place_now' };
   for (const bulletin of bulletins) {
