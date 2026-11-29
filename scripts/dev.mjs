@@ -23,20 +23,22 @@ process.env.ALLOWED_ORIGINS ||= `https://sunveda.tech,http://localhost:${process
 // Load local archives only from the operator's command line, before serving requests.
 if (process.argv.length > 2) {
   const [option, ...args] = process.argv.slice(2);
-  const { SCENARIOS, archivedRainScenarios, archivedRainHistory } = await import('../api/_lib/drills.js');
+  const { SCENARIOS, archivedRainScenarios, archivedMunicipalHistory } = await import('../api/_lib/drills.js');
   const converter = join(root, 'scripts/build_jma_rain_drill.py');
   const load = params => JSON.parse(execFileSync('python3', [converter, ...params], {encoding:'utf8'}));
   if (option === '--rain-report' && args.length === 1) {
     const added = archivedRainScenarios(load(['--archived-warnings', '--', ...args]));
     Object.assign(SCENARIOS, added);
     console.log(`Archived report: ${Object.keys(added).length} newly issued municipal warning(s) available for replay.`);
-  } else if (option === '--rain-history' && /^\d{7}$/.test(args[0]) && args.length >= 2) {
+  } else if (['--rain-history', '--landslide-history'].includes(option) && /^\d{7}$/.test(args[0]) && args.length >= 2) {
     const [code, ...files] = args;
-    const history = load(['--archived-timeline', code, '--', ...files]);
-    SCENARIOS['jma-local-rain-history'] = archivedRainHistory(history, true);
-    console.log(`Archived rain history: ${history.bulletins.length} bulletin(s) for ${code}.`);
+    const hazard = option === '--landslide-history' ? 'landslide' : 'rain';
+    const timeline = hazard === 'landslide' ? '--landslide-timeline' : '--archived-timeline';
+    const history = load([timeline, code, '--', ...files]);
+    SCENARIOS[`jma-local-${hazard}-history`] = archivedMunicipalHistory(history, hazard, true);
+    console.log(`Archived ${hazard} history: ${history.bulletins.length} bulletin(s) for ${code}.`);
   } else {
-    throw new Error('Usage: npm run dev -- --rain-report FILE or --rain-history AREA_CODE FILE [FILE ...]');
+    throw new Error('Usage: npm run dev -- --rain-report FILE or (--rain-history | --landslide-history) AREA_CODE FILE [FILE ...]');
   }
 }
 

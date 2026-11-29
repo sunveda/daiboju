@@ -88,3 +88,18 @@ class ArchivedRainTests(unittest.TestCase):
                             ([XML.replace(b'1.5_0', b'0.9')], "4720900")]:
             with self.subTest(code=code), self.assertRaises(ValueError):
                 archived_timeline(files, code)
+
+    def test_nago_landslide_history_requires_the_matching_product_and_warning_kind(self):
+        with zipfile.ZipFile(ROOT / "test/fixtures/jma/nago-landslide.zip") as archive:
+            files = [archive.read(name) for name in sorted(archive.namelist())]
+        history = archived_timeline(reversed(files), "4720900", "landslide")
+        self.assertEqual(history, json.loads((ROOT / "api/_lib/jma-nago-landslide-history.json").read_text()))
+        self.assertEqual([(b["status"], b["previousLevel"], b["level"]) for b in history["bulletins"]],
+                         [("継続", 2, 2)] * 3 + [("発表", 2, 4)] + [("継続", 4, 4)] * 3 +
+                         [("危険警報から注意報", 4, 2)] + [("継続", 2, 2)] * 2 + [("解除", 2, None)])
+        for xml, product in [(files[3], "rain"), (XML, "landslide")]:
+            with self.subTest(product=product), self.assertRaisesRegex(ValueError, "normally issued"):
+                archived_timeline([xml], "4720900", product)
+        modified = files[3].replace("レベル４土砂災害危険警報".encode(), "レベル４大雨危険警報".encode())
+        with self.assertRaisesRegex(ValueError, "name/code pair"):
+            archived_timeline([modified], "4720900", "landslide")

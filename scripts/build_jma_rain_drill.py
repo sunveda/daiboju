@@ -1,4 +1,4 @@
-"""Generate prefectural or municipal drill records from JMA's Kanagawa rain exercise."""
+"""Project JMA’s Kanagawa rain exercise and archived municipal rain or landslide bulletins."""
 import argparse
 import hashlib
 import json
@@ -50,18 +50,26 @@ RAIN_KINDS = {"03": ("レベル３大雨警報", 3), "43": ("レベル４大雨�
               "33": ("レベル５大雨特別警報", 5), "10": ("レベル２大雨注意報", 2)}
 
 
+LANDSLIDE_KINDS = {"09": ("レベル３土砂災害警報", 3), "49": ("レベル４土砂災害危険警報", 4),
+                   "39": ("レベル５土砂災害特別警報", 5), "29": ("レベル２土砂災害注意報", 2)}
+PRODUCTS = {
+    "rain": ("気象警報・注意報（Ｒ０６）（大雨）", RAIN_KINDS),
+    "landslide": ("気象警報・注意報（Ｒ０６）（土砂）", LANDSLIDE_KINDS),
+}
+
+
 # Non-issuance statuses observed in the published R06 reports and exercise sequence.
 DOWNGRADES = {"警報から注意報": (3, 2), "危険警報から警報": (4, 3), "危険警報から注意報": (4, 2),
               "特別警報から警報": (5, 3), "特別警報から危険警報": (5, 4)}
 OTHER_STATUSES = {"継続", "解除", "発表警報・注意報はなし"} | DOWNGRADES.keys()
 
 
-def archived_items(xml):
+def archived_items(xml, hazard="rain"):
     report = inspect_document(ET.fromstring(xml), warning_details=True)
-    expected = {"title": "気象警報・注意報（Ｒ０６）（大雨）", "infoKind": "気象警報・注意報",
+    expected = {"title": PRODUCTS[hazard][0], "infoKind": "気象警報・注意報",
                 "infoKindVersion": "1.5_0", "infoType": "発表", "status": "通常"}
     if any(report.get(k) != v for k, v in expected.items()):
-        raise ValueError("Expected a normally issued R06 heavy-rain report (version 1.5_0)")
+        raise ValueError(f"Expected a normally issued R06 {hazard} report (version 1.5_0)")
     issued = report["reportedAt"]
     if not issued or datetime.fromisoformat(issued.replace("Z", "+00:00")).utcoffset() is None:
         raise ValueError("Expected a ReportDateTime with a time zone")
@@ -89,25 +97,25 @@ def archived_warnings(xml):
             continue
         if kind["status"] != "発表":
             raise ValueError(f"Unrecognized municipal warning status for {code}")
-        level = rain_level(kind)
+        level = warning_level(kind, "rain")
         if level >= 3:
             warnings.append({"municipality": area, "warning": kind["name"], "code": kind["code"], "level": level})
     return {"issuedAt": issued, "sourceSha256": hashlib.sha256(xml).hexdigest(), "warnings": warnings}
 
 
-def rain_level(kind):
-    pair = RAIN_KINDS.get(kind["code"])
+def warning_level(kind, hazard):
+    pair = PRODUCTS[hazard][1].get(kind["code"])
     if not pair or pair[0] != kind["name"]:
-        raise ValueError("Unrecognized municipal heavy-rain name/code pair")
+        raise ValueError(f"Unrecognized municipal {hazard} name/code pair")
     return pair[1]
 
 
-def archived_timeline(documents, area_code):
+def archived_timeline(documents, area_code, hazard="rain"):
     """Preserve each selected report's stated current and previous kind for one area."""
     rows = {}
     municipality = None
     for xml in documents:
-        issued, items = archived_items(xml)
+        issued, items = archived_items(xml, hazard)
         if area_code not in items:
             raise ValueError(f"Area {area_code} is absent from report at {issued}")
         area, kind = items[area_code]
@@ -117,8 +125,8 @@ def archived_timeline(documents, area_code):
         status = kind["status"]
         last = kind["lastKinds"]
         if len(last) > 1:
-            raise ValueError("Ambiguous previous heavy-rain warning")
-        previous = rain_level(last[0]) if last else None
+            raise ValueError("Ambiguous previous municipal warning")
+        previous = warning_level(last[0], hazard) if last else None
         if status == "発表警報・注意報はなし":
             if kind["code"] or kind["name"] or last:
                 raise ValueError("Unexpected warning kind for a no-warning item")
@@ -126,7 +134,7 @@ def archived_timeline(documents, area_code):
         else:
             if status not in OTHER_STATUSES and status != "発表":
                 raise ValueError(f"Unrecognized municipal warning status for {area_code}")
-            reported_level = rain_level(kind)
+            reported_level = warning_level(kind, hazard)
             if status in DOWNGRADES:
                 before, after = DOWNGRADES[status]
                 if reported_level != after or (previous is not None and previous != before):
@@ -149,6 +157,7 @@ if __name__ == "__main__":
     parser.add_argument("source", type=Path, nargs="+", help="Saved JMA report XML or municipal exercise ZIP")
     modes = parser.add_mutually_exclusive_group()
     modes.add_argument("--archived-timeline", metavar="AREA_CODE", help="Replay one area across saved normal R06 reports")
+    modes.add_argument("--landslide-timeline", metavar="AREA_CODE", help="Replay one area across saved normal R06 landslide reports")
     modes.add_argument("--archived-warnings", action="store_true", help="Project newly issued municipal warnings from a saved R06 heavy-rain report")
     modes.add_argument("--municipal-timelines", action="store_true", help="Project every area across the eight VPWW55 reports")
     args = parser.parse_args()
@@ -160,10 +169,12 @@ if __name__ == "__main__":
             build = build_timelines
         if args.archived_timeline is not None:
             result = archived_timeline((path.read_bytes() for path in args.source), args.archived_timeline)
+        elif args.landslide_timeline is not None:
+            result = archived_timeline((path.read_bytes() for path in args.source), args.landslide_timeline, "landslide")
         elif len(args.source) == 1:
             result = build(args.source[0].read_bytes())
         else:
-            parser.error("multiple XML files require --archived-timeline AREA_CODE")
+            parser.error("multiple XML files require a timeline option and AREA_CODE")
         print(json.dumps(result, ensure_ascii=False, indent=2))
     except (ValueError, OSError, ET.ParseError, zipfile.BadZipFile) as exc:
         sys.exit(str(exc))

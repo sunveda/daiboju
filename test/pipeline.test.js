@@ -630,3 +630,28 @@ test('Nago archived history previews new warnings and reports each subsequent st
   }
   assert.deepEqual([bulletins[11].previousLevel, bulletins[11].level, bulletins[12].level], [4, 2, null]);
 });
+
+test('archived Nago landslide history stages only the newly issued level 4 warning', async () => {
+  const scenario = 'jma-nago-landslide-history';
+  const { bulletins } = await drill.GET().json();
+  assert.equal(bulletins[scenario].length, 11);
+  for (const bulletin of bulletins[scenario]) {
+    const response = await drill.POST(post('/api/drill', { secret: 'drill-secret', scenario, bulletinId: bulletin.id }));
+    assert.equal(response.status, 200);
+    const result = await response.json();
+    assert.deepEqual(result.bulletin, bulletin);
+    assert.deepEqual(result.deliveries, []);
+    if (bulletin.issuedAt !== '2026-11-27T03:42:00+09:00') {
+      assert.deepEqual(result.events, []);
+      assert.deepEqual(result.previews, []);
+      continue;
+    }
+    assert.deepEqual(result.events.map(e => [e.hazard, e.stage, e.drill]), [
+      ['landslide', 1, true], ['landslide', 2, true],
+    ]);
+    const steps = result.previews.find(p => p.stage === 2 && p.lang === 'en');
+    const saved = await (await guidance.GET(get('/api/guidance' + new URL(steps.link).search))).json();
+    assert.equal(saved.area.municipality.code, '4720900');
+    assert.equal(saved.event.facts.bulletin.warning, 'レベル４土砂災害危険警報');
+  }
+});
