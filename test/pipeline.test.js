@@ -434,7 +434,7 @@ test('Yokohama landslide replay follows each published update through cancellati
   const scenario = 'jma-yokohama-landslide';
   const catalog = await drill.GET().json();
   const bulletins = catalog.bulletins[scenario];
-  assert.match(catalog.scenarios[scenario], /northern Yokohama/);
+  assert.match(catalog.scenarios[scenario], /Kanagawa landslide/);
   const signup = await subscribe.POST(post('/api/subscribe', {
     channel: 'email', contact: 'landslide-drill@example.com', lang: 'en', pref: '14', drill: true,
   }));
@@ -477,6 +477,32 @@ test('Yokohama landslide replay follows each published update through cancellati
     assert.match(saved.guidance.title, /^\[DRILL\].*Northern Yokohama/);
   }
   assert.equal(bulletins.at(-1).status, '解除');
+});
+
+test('the same VPWW56 bulletin keeps each selected area’s status and guidance separate', async () => {
+  const scenario = 'jma-yokohama-landslide';
+  const catalog = await drill.GET().json();
+  const groups = catalog.municipalTimelines[scenario];
+  assert.equal(groups.flatMap(g => g.areas).length, 35);
+  const bulletinId = 'VPWW56_JPTF_170930.xml';
+  const run = areaCode => drill.POST(post('/api/drill', {secret:'drill-secret', scenario, bulletinId, areaCode}));
+  for (const bad of ['14', '1410019', 1410011, null]) assert.equal((await run(bad)).status, 400);
+  for (const [code, name] of [['1432100','寒川町'], ['1436600','開成町']]) {
+    const r = await (await run(code)).json();
+    assert.deepEqual(r.bulletin.municipality, {code, name});
+    assert.equal(r.bulletin.level, 2);
+    assert.equal(r.bulletin.status, '継続');
+    assert.deepEqual([r.events, r.deliveries, r.previews], [[], [], []]);
+  }
+  const result = await (await run('1413000')).json();
+  assert.deepEqual(result.deliveries, []);
+  assert.equal(result.bulletin.municipality.name, '川崎市');
+  assert.equal(result.bulletin.level, 5);
+  assert.deepEqual(result.events.map(e=>e.stage), [1, 2]);
+  const next = result.previews.find(p => p.stage === 2 && p.lang === 'en');
+  assert.match(next.guidance.title, /川崎市/);
+  const saved = await (await guidance.GET(get('/api/guidance?' + new URL(next.link).searchParams))).json();
+  assert.deepEqual(saved.area.municipality, result.bulletin.municipality);
 });
 
 test('the protected typhoon forecast uses the selected area and never dispatches a warning', async () => {

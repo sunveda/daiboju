@@ -2,7 +2,7 @@
 // P2P Earthquake Information message shapes, so they exercise exactly the same code path as a real event.
 import { randomUUID } from 'node:crypto';
 import hakoneSample from './jma-hakone-sample.json' with { type: 'json' };
-import landslideBulletins from './jma-landslide-sample.json' with { type: 'json' };
+import landslideTimelines from './jma-landslide-sample.json' with { type: 'json' };
 import rainSample from './jma-rain-sample.json' with { type: 'json' };
 import { replayRainSample } from './jma-rain-drill.js';
 import { fromP2P, isAlertable } from './hazards.js';
@@ -20,13 +20,18 @@ function quakeMsgs(points, hypocenter, maxScale, domesticTsunami = 'None') {
 
 export const SCENARIOS = {
   'jma-yokohama-landslide': {
-    label: 'Preview JMA’s northern Yokohama landslide exercise',
-    bulletins: landslideBulletins,
+    label: 'Preview JMA’s Kanagawa landslide exercise',
+    defaultArea: '1410011',
+    municipalTimelines: landslideTimelines,
+    bulletins: landslideTimelines.flatMap(({ areas, bulletins }) =>
+      areas.flatMap(municipality => bulletins.map(b => ({ ...b, municipality })))),
+
     build: (bulletin) => {
       if (bulletin.level === null) return [];
       const { municipality, level, issuedAt, id } = bulletin;
+      const areaName = municipality.code === '1410011' ? 'Northern Yokohama' : municipality.name;
       const area = { prefCode: municipality.code.slice(0, 2), municipality, level,
-        scopeLabel: { en: `Northern Yokohama · landslide level ${level}`, ja: `${municipality.name}・土砂災害レベル${level}` } };
+        scopeLabel: { en: `${areaName} · landslide level ${level}`, ja: `${municipality.name}・土砂災害レベル${level}` } };
       if (!isAlertable('landslide', area)) return [];
       return [1, 2].map(stage => ({
         id: 'jma-landslide-' + id, source: 'drill', hazard: 'landslide', issuedAt, stage,
