@@ -5,7 +5,7 @@ import json
 import re
 import sys
 import zipfile
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from xml.etree import ElementTree as ET
 
@@ -69,7 +69,10 @@ def build_sample(archive):
 
 def decode_report(raw, filename):
     """Decode a complete, named-storm issuance. Correction/cancellation needs separate semantics."""
-    root = ET.fromstring(raw)
+    return decode_forecast(ET.fromstring(raw), filename, hashlib.sha256(raw).hexdigest())
+
+
+def decode_forecast(root, filename, digest):
     report = inspect_document(root)
     kind = (report.get("title"), report.get("infoKind"), report.get("infoKindVersion"), report.get("infoType"))
     if kind != (TITLE, TITLE, "1.4_0", "発表"):
@@ -119,12 +122,57 @@ def decode_report(raw, filename):
                 raise ValueError(f"Unexpected cumulative forecast for {code}")
             areas[code]["cumulative"].append(percent(values[0]))
     return {
-        "sourceFile": filename, "sourceSha256": hashlib.sha256(raw).hexdigest(),
+        "sourceFile": filename, "sourceSha256": digest,
         "status": report["status"], "infoKindVersion": report["infoKindVersion"],
         "issuedAt": issued, "forecastStart": start,
         "eventId": field(head, "EventID", HEAD), "serial": field(head, "Serial", HEAD),
         "storm": field(storm, "Name"), "areas": list(areas.values()),
     }
+
+
+def forecast_history(documents, code, start, end):
+    """Historical product log. Only project a matching area's fully validated issuance."""
+    if not re.fullmatch(r"[0-9]{6}", code):
+        raise ValueError("Expected a six-digit JMA forecast area code")
+    if end < start:
+        raise ValueError("End date precedes start date")
+    rows = []
+    for source, raw in documents:
+        try:
+            root = ET.fromstring(raw)
+            report = inspect_document(root)
+            if report.get("title") != TITLE or report.get("infoKind") != TITLE:
+                raise ValueError("Archive title does not match the typhoon wind probability product")
+            issued = instant(report["reportedAt"] or "")
+            if not start <= issued.astimezone(timezone(timedelta(hours=9))).date() <= end:
+                continue
+            head = child(root, HEAD + "Head")
+            row = {"source": source, "issuedAt": report["reportedAt"], "infoType": report["infoType"],
+                   "status": report["status"], "infoKindVersion": report["infoKindVersion"],
+                   "eventId": head.findtext(HEAD + "EventID"), "serial": head.findtext(HEAD + "Serial")}
+            if report["status"] != "通常" or report["infoType"] != "発表":
+                row["notice"] = "Report metadata only. Area coverage and probabilities have not been evaluated."
+            elif report["infoKindVersion"] != "1.4_0" or head.findtext(HEAD + "TargetDuration") != "PT120H":
+                row["notice"] = "This forecast format is not supported. Area coverage is unknown."
+            else:
+                # Some products sharing this title have a different body (for example a final report).
+                # Retain their issue metadata even when there is no usable probability table.
+                try:
+                    decoded = decode_forecast(root, source, hashlib.sha256(raw).hexdigest())
+                except ValueError as exc:
+                    row["notice"] = f"No validated forecast table: {exc}."
+                else:
+                    row["storm"] = decoded["storm"]
+                    area = next((a for a in decoded["areas"] if a["code"] == code), None)
+                    if area is None:
+                        row["notice"] = "The selected area is absent from this forecast."
+                    else:
+                        row.update(area=area, forecastStart=decoded["forecastStart"], sourceSha256=decoded["sourceSha256"])
+            rows.append((issued, source, row))
+        except (ET.ParseError, ValueError) as exc:
+            raise ValueError(f"{source}: {exc}") from exc
+    rows.sort(key=lambda item: (item[0], item[1]))
+    return [row for _, _, row in rows]
 
 
 def render(sample):

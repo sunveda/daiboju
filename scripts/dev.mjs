@@ -38,6 +38,13 @@ if (process.argv.length > 2) {
     const history = load(converter, [timeline, code, '--', ...files]);
     SCENARIOS[`jma-local-${hazard}-history`] = archivedMunicipalHistory(history, hazard, true);
     console.log(`Archived ${hazard} history: ${history.bulletins.length} bulletin(s) for ${code}.`);
+  } else if (option === '--typhoon-history' && [3, 4].includes(args.length)) {
+    const [database, area, start, end = start] = args;
+    const history = load('archive_jma.py', ['typhoon-history', '--', database, area, start, end]);
+    const range = start === end ? start : `${start} to ${end}`;
+    const { configureWindArchive } = await import('../api/drill.js');
+    configureWindArchive(history, range);
+    console.log(`Archived typhoon wind forecasts for ${area}, ${range} JST: ${history.reports.length} report(s), ${history.pendingDownloads} pending product download(s).`);
   } else if (option === '--archive-areas' && [3, 4].includes(args.length)) {
     const [database, hazard, start, end = start] = args;
     const { municipalTimelines, pendingDownloads } = load('archive_jma.py', ['drill-areas', '--', database, hazard, start, end]);
@@ -55,7 +62,7 @@ if (process.argv.length > 2) {
     SCENARIOS[`jma-local-${hazard}-history`] = scenario;
     console.log(`${scenario.label}. ${history.bulletins.length} bulletin(s), ${history.unlistedReports} report(s) in range omit this area.`);
   } else {
-    throw new Error('Usage: npm run dev -- --rain-report FILE or (--rain-history | --landslide-history) AREA_CODE FILE [FILE ...] or --archive-history DATABASE (rain | landslide) AREA_CODE START_DATE [END_DATE] or --archive-areas DATABASE (rain | landslide) START_DATE [END_DATE]');
+    throw new Error('Usage: npm run dev -- --rain-report FILE or (--rain-history | --landslide-history) AREA_CODE FILE [FILE ...] or --archive-history DATABASE (rain | landslide) AREA_CODE START_DATE [END_DATE] or --archive-areas DATABASE (rain | landslide) START_DATE [END_DATE] or --typhoon-history DATABASE AREA_CODE START_DATE [END_DATE]');
   }
 }
 
