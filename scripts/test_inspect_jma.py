@@ -1,6 +1,7 @@
 import unittest
 import xml.etree.ElementTree as ET
 
+from build_jma_rain_drill import build_sample
 from inspect_jma import inspect_document
 
 
@@ -54,6 +55,10 @@ class InspectionTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "require a JMA report"):
             inspect_document(ET.fromstring('<feed xmlns="http://www.w3.org/2005/Atom"/>'),
                              warning_details=True)
+
+    def test_drill_generator_rejects_a_different_bulletin(self):
+        with self.assertRaisesRegex(ValueError, "VPWW55_JPTF_170925.xml"):
+            build_sample(b"<Report/>")
 
     def test_rejects_unrelated_xml_and_incomplete_reports(self):
         for xml in ['<feed/>', '<Report xmlns="http://xml.kishou.go.jp/jmaxml1/"/>']:

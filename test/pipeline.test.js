@@ -248,3 +248,85 @@ test('an earthquake warning and its detailed report share one notification tag',
   assert.notEqual(notificationTag({ id: 'eq-20261112175800' }), notificationTag({ id: 'eq-20261112180500' }));
   assert.equal(notificationTag({ id: 'tsunami-1' }), 'tsunami-1');
 });
+
+test('JMA exercise replays both stages in Kanagawa through the protected drill console', async () => {
+  const { scenarios } = await drill.GET().json();
+  assert.match(scenarios['jma-kanagawa-rain'], /Kanagawa/);
+  for (const [contact, lang, pref, optIn] of [
+    ['resident@example.com', 'ja', '14', false],
+    ['exercise@example.com', 'ko', '14', true],
+    ['neighbor@example.com', 'en', '13', true],
+  ])
+    await subscribe.POST(post('/api/subscribe', { channel: 'email', contact, lang, pref, drill: optIn }));
+  const result = await (
+    await drill.POST(post('/api/drill', { secret: 'drill-secret', scenario: 'jma-kanagawa-rain' }))
+  ).json();
+  assert.deepEqual(
+    result.events.map((e) => [e.hazard, e.stage, e.drill]),
+    [
+      ['rain', 1, true],
+      ['rain', 2, true],
+    ],
+  );
+  assert.equal(result.events[0].id, result.events[1].id);
+  assert.deepEqual(
+    result.deliveries.map((d) => [d.lang, d.status]),
+    [
+      ['ko', 'simulated'],
+      ['ko', 'simulated'],
+    ],
+  );
+  const [first, second] = result.previews;
+  assert.match(first.text, /^【훈련】/);
+  assert.equal(second.action, 'prepare');
+  assert.match(second.link, /&h=rain$/);
+});
+
+test('JMA sample maps only the verified newly issued, whole-prefecture level 3 state', async () => {
+  const { default: sample } = await import('../api/_lib/jma-rain-sample.json', { with: { type: 'json' } });
+  const { replayRainSample } = await import('../api/_lib/jma-rain-drill.js');
+  const [first, second] = replayRainSample(sample);
+  assert.deepEqual(first.areas, [{ prefCode: '14', level: 3 }]);
+  assert.deepEqual(second.areas, first.areas);
+  assert.equal(first.issuedAt, '2026-02-17T09:25:00+09:00');
+  assert.equal(first.facts.warningCode, '03');
+  for (const change of [
+    (r) => {
+      r.infoKindVersion = '1.2_2';
+    },
+    (r) => {
+      r.infoType = '取消';
+    },
+    (r) => {
+      r.warningGroup.type = '気象警報・注意報（市町村等）';
+    },
+    (r) => {
+      r.warningGroup.details[0].fullStatus = '一部';
+    },
+    (r) => {
+      r.warningGroup.details[0].kinds[0].status = '解除';
+    },
+    (r) => {
+      r.warningGroup.details[0].kinds[0].code = '10';
+    },
+    (r) => {
+      r.warningGroup.details[0].areas[0].code = '140010';
+    },
+  ]) {
+    const altered = structuredClone(sample);
+    change(altered);
+    assert.deepEqual(replayRainSample(altered), []);
+  }
+  const { ingest: accept } = await import('../api/_lib/ingest.js');
+  const skipped = await accept(
+    { events: [first, { ...second, drill: false }, { ...first, source: 'other' }] },
+    { baseUrl: 'https://daiboju.test' },
+  );
+  assert.deepEqual(skipped.events, []);
+  assert.equal(skipped.simulated, 0);
+  const operational = { ...first, id: 'synthetic-operational-control', source: 'test-adapter', drill: false };
+  const accepted = await accept({ events: [operational] }, { baseUrl: 'https://daiboju.test' });
+  assert.equal(accepted.events.length, 1);
+  assert.equal(accepted.events[0].drill, false);
+
+});
