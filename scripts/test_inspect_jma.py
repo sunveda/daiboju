@@ -25,6 +25,36 @@ class InspectionTests(unittest.TestCase):
                          ("訓練", "取消", "1.2_2"))
         self.assertEqual(result["warningGroups"], [{"type": "example", "items": 2}])
 
+    def test_details_keep_previous_kinds_and_reported_areas_with_their_item(self):
+        root = ET.fromstring('''<Report xmlns="http://xml.kishou.go.jp/jmaxml1/">
+          <Control/><Head xmlns="http://xml.kishou.go.jp/jmaxml1/informationBasis1/"/>
+          <Body xmlns="http://xml.kishou.go.jp/jmaxml1/body/meteorology1/">
+            <Warning type="municipal"><Item>
+              <Kind><Name>Current</Name><Code>01</Code><Status>解除</Status>
+                <LastKind><Name>Previous</Name><Code>02</Code></LastKind></Kind>
+              <Kind><Status>発表警報・注意報はなし</Status></Kind>
+              <Area><Name>Example</Name><Code>0012345</Code></Area>
+              <ChangeStatus>changed</ChangeStatus><FullStatus>一部</FullStatus>
+            </Item><Item><Area><Code>0012346</Code></Area></Item></Warning>
+            <Warning type="prefectural"><Item/></Warning></Body></Report>''')
+        municipal, prefectural = inspect_document(root, warning_details=True)["warningGroups"]
+        first, second = municipal["details"]
+        self.assertEqual(first["areas"], [{"name": "Example", "code": "0012345"}])
+        self.assertEqual(first["kinds"], [
+            {"name": "Current", "code": "01", "status": "解除",
+             "lastKinds": [{"name": "Previous", "code": "02"}]},
+            {"name": None, "code": None, "status": "発表警報・注意報はなし", "lastKinds": []}
+        ])
+        self.assertEqual((first["changeStatus"], first["fullStatus"]), ("changed", "一部"))
+        self.assertEqual(second, {"areas": [{"name": None, "code": "0012346"}],
+                                  "kinds": [], "changeStatus": None, "fullStatus": None})
+        self.assertEqual(prefectural["details"][0]["areas"], [])
+
+    def test_warning_details_require_a_report(self):
+        with self.assertRaisesRegex(ValueError, "require a JMA report"):
+            inspect_document(ET.fromstring('<feed xmlns="http://www.w3.org/2005/Atom"/>'),
+                             warning_details=True)
+
     def test_rejects_unrelated_xml_and_incomplete_reports(self):
         for xml in ['<feed/>', '<Report xmlns="http://xml.kishou.go.jp/jmaxml1/"/>']:
             with self.subTest(xml=xml), self.assertRaises(ValueError):

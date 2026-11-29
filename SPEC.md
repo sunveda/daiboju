@@ -317,3 +317,12 @@ On 2026-11-29 this procedure saved an [R06 heavy-rain report](https://www.data.j
 - Google Maps URLs (directions): https://developers.google.com/maps/documentation/urls/get-started
 - LINE Messaging API: https://developers.line.biz/en/docs/messaging-api/
 - Safety tips (JTA) for comparison: https://apps.apple.com/us/app/safety-tips/id858357174
+
+Use `--warning-details` when checking the original area and status fields of a saved meteorological report. Each warning group retains its geographic scope. Each item lists its areas and all reported kinds with their names, codes, statuses and previous kinds. Missing names and codes appear as JSON null. Codes retain leading zeroes. The inspector copies labels from the XML for offline comparison.
+
+```sh
+python3 scripts/archive_jma.py read "$archive" "$report" |
+  python3 scripts/inspect_jma.py --warning-details
+```
+
+The saved Kyoto bulletin above has report-level `InfoType` of `発表`. Its 36 items contain five `解除` and 31 `発表警報・注意報はなし` kind statuses across four geographic scopes. A report-level publication label alone therefore cannot establish which areas have an active warning. These counts describe that archived bulletin. [Original JMA report](https://www.data.jma.go.jp/developer/xml/data/20261129010554_0_VPWW55_260000.xml)
