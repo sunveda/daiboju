@@ -58,8 +58,10 @@ if (process.argv.length > 2) {
     const [database, hazard, code, from, to = from] = args;
     if (!['rain', 'landslide'].includes(hazard) || !/^\d{7}$/.test(code))
       throw new Error('Choose rain or landslide and a seven-digit JMA municipal area code');
-    for (const day of [from, to].filter(Boolean)) {
-      if (!/^\d{4}-\d{2}-\d{2}$/.test(day) || new Date(day).toISOString().slice(0, 10) !== day)
+    for (const day of args.slice(3)) {
+      const timestamp = Date.parse(day);
+      if (!/^\d{4}-\d{2}-\d{2}$/.test(day) || day.startsWith('0000-') ||
+          !Number.isFinite(timestamp) || new Date(timestamp).toISOString().slice(0, 10) !== day)
         throw new Error('Expected a date in YYYY-MM-DD form');
     }
     if (from > to) throw new Error('End date precedes start date');
