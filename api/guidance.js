@@ -4,7 +4,7 @@ import { json } from './_lib/http.js';
 import { store } from './_lib/store.js';
 import { prefByCode } from './_lib/areas.js';
 import { decideAction, shelterLayerFor, ACTION_NEEDS_ROUTE } from './_lib/hazards.js';
-import { fallbackGuidance } from './_lib/templates.js';
+import { fallbackGuidance, scopedDrillText } from './_lib/templates.js';
 
 export async function GET(request) {
   const url = new URL(request.url);
@@ -15,10 +15,17 @@ export async function GET(request) {
 
   const s = store();
   const event = JSON.parse((await s.get(`evt:${e}`)) || 'null');
-  const area = event?.areas.find((a) => a.prefCode === p.code) || {};
+  if (!event && e.includes('-drill-')) return json({ error: 'Drill guidance expired' }, 404);
+  const matchedArea = event?.areas.find((a) => a.prefCode === p.code);
+  if (event?.drill && !matchedArea) return json({ error: 'Area outside this drill' }, 404);
+  const area = matchedArea || {};
   const hazard = event?.hazard || url.searchParams.get('h') || 'other';
   const action = decideAction(hazard, area);
-  const guidance = JSON.parse((await s.get(`guide:${e}:${p.code}:${l}`)) || 'null') || fallbackGuidance(action, l);
+  let guidance = JSON.parse((await s.get(`guide:${e}:${p.code}:${l}`)) || 'null');
+  if (!guidance) {
+    guidance = fallbackGuidance(action, l, hazard);
+    guidance.title = scopedDrillText(guidance.title, event, area, l);
+  }
 
   return json({
     event: event ? { id: event.id, hazard, drill: Boolean(event.drill), issuedAt: event.issuedAt, facts: event.facts } : null,

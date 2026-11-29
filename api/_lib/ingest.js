@@ -10,6 +10,8 @@ export async function ingest(body, { baseUrl }) {
     // A saved exercise can carry a normal JMA publication status. Keep drill events on the drill route.
     events = body.events.filter((e) =>
       e && HAZARDS.includes(e.hazard) && Array.isArray(e.areas) && e.id &&
+      // Municipal routing is available only as a console preview.
+      e.areas.every((a) => a && typeof a === 'object' && !Object.hasOwn(a, 'municipality')) &&
       e.source !== 'drill' && (e.drill === undefined || e.drill === false)
     ).map((e) => ({ ...e, drill: false }));
   } else {

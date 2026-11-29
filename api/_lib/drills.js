@@ -1,5 +1,6 @@
 // Drill scenarios for the stage demo and for testing. Earthquake and tsunami drills use the real
 // P2P Earthquake Information message shapes, so they exercise exactly the same code path as a real event.
+import hakoneSample from './jma-hakone-sample.json' with { type: 'json' };
 import rainSample from './jma-rain-sample.json' with { type: 'json' };
 import { replayRainSample } from './jma-rain-drill.js';
 import { fromP2P } from './hazards.js';
@@ -16,6 +17,10 @@ function quakeMsgs(points, hypocenter, maxScale, domesticTsunami = 'None') {
 }
 
 export const SCENARIOS = {
+  'jma-hakone-volcano': {
+    label: 'Preview JMA’s Hakone Town level 5 volcano exercise',
+    build: () => [1, 2].map((stage) => ({ ...hakoneSample, stage })),
+  },
   'jma-kanagawa-rain': {
     label: 'Replay JMA’s Kanagawa level 3 heavy-rain exercise',
     build: () => replayRainSample(rainSample),

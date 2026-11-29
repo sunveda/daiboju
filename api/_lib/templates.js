@@ -126,8 +126,25 @@ const STAGE2 = {
   },
 };
 
-export function fallbackGuidance(action, lang) {
-  const t = STAGE2[action] || STAGE2.follow_officials;
+// JMA's warning concerns at-risk residential areas.
+// TODO(review): native-speaker review of these translations before launch.
+const VOLCANO_EVACUATION = {
+  en: { title: 'Follow local evacuation instructions', steps: ['If you are in an at-risk residential area, follow your municipality’s instructions to evacuate.', 'Check the evacuation destination and route announced by the municipality.'] },
+  ja: { title: '市町村の避難指示に従ってください', steps: ['危険な居住地域にいる方は、市町村の指示に従って避難してください。', '市町村が案内する避難先と経路を確認してください。'] },
+  zh: { title: '火山喷发警报', steps: ['如果你在有危险的居民区，请按当地政府的指示撤离。', '请确认当地政府公布的疏散地点和路线。'] },
+  ko: { title: '분화 경보', steps: ['위험한 주거 지역에 있다면 지자체의 지시에 따라 대피하세요.', '지자체가 안내하는 대피 장소와 경로를 확인하세요.'] },
+  vi: { title: 'Cảnh báo núi lửa', steps: ['Nếu bạn đang ở khu dân cư có nguy cơ, hãy sơ tán theo hướng dẫn của chính quyền địa phương.', 'Kiểm tra địa điểm và tuyến đường sơ tán do chính quyền địa phương thông báo.'] },
+  pt: { title: 'Alerta vulcânico', steps: ['Se estiver em uma área residencial de risco, siga as instruções de evacuação das autoridades locais.', 'Confira o destino e a rota de evacuação indicados pelas autoridades locais.'] },
+  es: { title: 'Alerta volcánica', steps: ['Si estás en una zona residencial de riesgo, sigue las instrucciones de evacuación de las autoridades locales.', 'Consulta el destino y la ruta de evacuación que indiquen las autoridades locales.'] },
+};
+
+export function scopedDrillText(text, event, area, lang) {
+  const label = event?.drill && area.municipality && area.scopeLabel;
+  return label ? `${label[lang] || label.en} · ${text}` : text;
+}
+
+export function fallbackGuidance(action, lang, hazard) {
+  const t = hazard === 'volcano' && action === 'evacuate_now' ? VOLCANO_EVACUATION : STAGE2[action] || STAGE2.follow_officials;
   const g = t[lang] || t.en;
   return { title: g.title, summary: g.steps[0], steps: g.steps, avoid: [], sms: `${g.title}. ${g.steps[0]}`, by: 'template' };
 }
