@@ -178,6 +178,24 @@ def run_capture(db, feed, title, limit, watch, *, backfill=False):
             time.sleep(remaining)
 
 
+def archived_municipal_history(db, title, area_code):
+    # Report bodies are immutable. Snapshot only their URLs so capture can commit during replay.
+    urls = [url for (url,) in db.execute(
+        """SELECT r.url FROM entries e LEFT JOIN reports r ON e.url=r.url
+           WHERE e.feed='weather' AND e.title=?""", (title,)
+    )]
+
+    def documents():
+        for url in urls:
+            if url is not None:
+                body, = db.execute("SELECT body FROM reports WHERE url=?", (url,)).fetchone()
+                yield url, body
+
+    result = municipal_history(documents(), area_code)
+    result["pendingDownloads"] = urls.count(None)
+    return result
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     commands = parser.add_subparsers(dest="command", required=True)
@@ -221,18 +239,7 @@ def main():
             )
         ) as db:
             if args.command == "municipal-history":
-                # Read the pending count and the saved bodies from the same capture snapshot.
-                db.execute("BEGIN")
-                pending, = db.execute(
-                    """SELECT count(*) FROM entries e LEFT JOIN reports r ON e.url=r.url
-                       WHERE e.feed='weather' AND e.title=? AND r.url IS NULL""", (args.title,)
-                ).fetchone()
-                rows = db.execute(
-                    """SELECT e.url, r.body FROM entries e JOIN reports r ON e.url=r.url
-                       WHERE e.feed='weather' AND e.title=?""", (args.title,)
-                )
-                result = municipal_history(rows, args.area_code)
-                result["pendingDownloads"] = pending
+                result = archived_municipal_history(db, args.title, args.area_code)
                 print(json.dumps(result, ensure_ascii=False, indent=2))
                 return 0
             if args.command == "list":

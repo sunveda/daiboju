@@ -5,8 +5,9 @@ import tempfile
 import unittest
 from contextlib import closing
 from pathlib import Path
+from unittest.mock import patch
 
-from archive_jma import open_archive
+from archive_jma import archived_municipal_history, open_archive
 from inspect_jma import MUNICIPAL_GROUP, municipal_history
 
 
@@ -72,3 +73,27 @@ class MunicipalHistoryTests(unittest.TestCase):
             self.assertEqual(archived["reports"][0].pop("source"), "saved")
             self.assertEqual(local["reports"][0].pop("source"), str(xml))
             self.assertEqual(local, archived)
+
+    def test_capture_can_commit_pending_report_while_history_is_replayed(self):
+        body = bulletin("2026-02-17T00:32:00Z")
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / "archive.db"
+            with closing(open_archive(path)) as reader, closing(open_archive(path)) as writer:
+                writer.execute("PRAGMA busy_timeout=0")
+                with writer:
+                    for url in ("saved", "pending"):
+                        writer.execute("INSERT INTO entries(feed,title,url) VALUES('weather','W',?)", (url,))
+                    writer.execute("INSERT INTO reports VALUES('saved',?)", (body,))
+
+                def read_while_capturing(documents, code):
+                    first = next(documents)
+                    with writer:
+                        writer.execute("INSERT INTO reports VALUES('pending',?)", (body,))
+                    return municipal_history([first, *documents], code)
+
+                with patch("archive_jma.municipal_history", side_effect=read_while_capturing):
+                    result = archived_municipal_history(reader, "W", CODE)
+                self.assertEqual(result["pendingDownloads"], 1)
+                self.assertEqual([r["source"] for r in result["reports"]], ["saved"])
+                after = archived_municipal_history(reader, "W", CODE)
+                self.assertEqual((after["pendingDownloads"], len(after["reports"])), (0, 2))
