@@ -212,7 +212,7 @@ Changing this table is a **safety decision**: get it reviewed by someone with di
 | SMS | Twilio | +E.164 | account SID, token, Japanese-capable sender | Most reliable when data networks are congested; costs per message. |
 | WhatsApp | Twilio | +E.164 | WhatsApp sender | **Business-initiated messages need pre-approved templates.** Plain text works only within 24 h of the user's last message. Needs template work before launch (§12). |
 
-`CHANNELS_DRY_RUN=1` (or a channel without credentials) logs instead of sending; the report status is `simulated`. A channel that reports the address is gone (push 404/410, LINE blocked) deletes the subscriber.
+`CHANNELS_DRY_RUN=1` (or a channel without credentials) logs instead of sending; the report status is `simulated`. A gone address is removed from delivery. For browser push, the sign-up deletion link stays valid when the browser rotates its endpoint or keys. For up to 30 days after rotation, a hash of the previous endpoint lets the service acknowledge a repeated renewal. Deletion clears this hash. After a push 404/410, the service removes the encrypted contact and keeps a hashed lookup, subscriber ID, language, prefecture and drill choice for up to 30 days. The original link can delete these preferences before renewal. A renewal uses the stored preferences and succeeds only while the registration is renewable. Legacy expiry notes without a subscriber ID require a fresh sign-up because the service cannot match the original deletion link.
 
 ---
 

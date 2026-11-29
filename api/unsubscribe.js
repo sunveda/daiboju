@@ -4,7 +4,7 @@
 //   POST ?id=&t=  → deletes. The confirm button submits a form (HTML response);
 //                  fetch() callers get JSON.
 import { html, json } from './_lib/http.js';
-import { deleteSubscriber, getSubscriber, unsubToken } from './_lib/subscribers.js';
+import { deleteSubscriber, getDeletionRecord, unsubToken } from './_lib/subscribers.js';
 import { unsubscribeText, deletionLanguage } from './_lib/unsubscribe-text.js';
 import { safeEqual } from './_lib/crypto.js';
 
@@ -31,7 +31,7 @@ export async function GET(request) {
   if (!valid) return page(fallback, `<p>${unsubscribeText[fallback].invalid}</p>`, 400);
   let sub;
   try {
-    sub = await getSubscriber(id);
+    sub = await getDeletionRecord(id);
   } catch {
     return page(fallback, `<p>${unsubscribeText[fallback].retry}</p>`, 503);
   }
