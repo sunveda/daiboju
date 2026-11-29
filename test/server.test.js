@@ -38,3 +38,16 @@ test('CORS only for sunveda.tech on browser endpoints', async () => {
   const ingest = await fetch(`${base}/api/ingest`, { method: 'POST', headers: { Origin: 'https://sunveda.tech' }, body: '{}' });
   assert.equal(ingest.headers.get('access-control-allow-origin'), null, 'server-to-server endpoints get no CORS');
 });
+
+test('Home Screen launches preserve the drill route and the hosting subdirectory', async () => {
+  const page = 'https://example.test/app/daiboju/';
+  for (const [name, route] of [['manifest', ''], ['drill', '?drill=1']]) {
+    const res = await fetch(`${base}/${name}.webmanifest`);
+    assert.equal(res.status, 200);
+    assert.match(res.headers.get('content-type'), /application\/manifest\+json/);
+    const manifest = await res.json();
+    assert.equal(new URL(manifest.start_url, page).href, page + route);
+    assert.equal(new URL(manifest.scope, page).href, page);
+    assert.equal(manifest.display, 'standalone');
+  }
+});

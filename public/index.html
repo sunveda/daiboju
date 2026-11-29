@@ -7,6 +7,11 @@
 <meta name="description" content="When an earthquake, tsunami, typhoon or flood hits Japan, Daiboju tells you what to do, in your language. No account. No tracking.">
 <meta name="theme-color" content="#c8201a">
 <link rel="manifest" href="manifest.webmanifest">
+<script>
+if (new URLSearchParams(location.search).has('drill')) {
+  document.querySelector('link[rel="manifest"]').href = 'drill.webmanifest';
+}
+</script>
 <link rel="icon" type="image/svg+xml" href="icon.svg">
 <link rel="apple-touch-icon" href="apple-touch-icon.png">
 <link rel="preconnect" href="https://fonts.googleapis.com">
@@ -58,6 +63,15 @@
       <legend class="label" style="float:left;padding:0">How to reach you</legend>
       <div class="channels" id="channels"></div>
     </fieldset>
+
+    <details id="iosPushHelp" class="small" hidden>
+      <summary>Set up browser alerts on iPhone or iPad</summary>
+      <ol>
+        <li>On iOS or iPadOS 16.4 or later, open this page in Safari.</li>
+        <li>Open Share and choose <strong>Add to Home Screen</strong>. If shown, enable <strong>Open as Web App</strong>, then tap Add.</li>
+        <li>Open Daiboju from its Home Screen icon, choose Browser and tap <strong>Turn on alerts</strong>. Allow notifications when asked.</li>
+      </ol>
+    </details>
 
     <div id="contactBox" hidden style="margin-top:14px">
       <label for="contact" id="contactLabel" class="sr">Contact</label>
@@ -125,7 +139,14 @@ $('pref').add(new Option('Choose your prefecture', ''));
 for (const p of cfg.prefectures) $('pref').add(new Option(`${p.en} · ${p.ja}`, p.code, false, p.code === '13' && params.has('drill')));
 
 // Channels: hide the ones the server has not configured, unless running in dry-run mode.
-const pushOk = 'serviceWorker' in navigator && 'PushManager' in window;
+const appleMobile = /iPad|iPhone|iPod/.test(navigator.userAgent) ||
+  (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+const homeScreen = navigator.standalone === true || matchMedia('(display-mode: standalone)').matches;
+const needsHomeScreen = appleMobile && !homeScreen;
+const pushOk = !needsHomeScreen && 'serviceWorker' in navigator && 'PushManager' in window &&
+  typeof window.Notification?.requestPermission === 'function';
+const showInstallHelp = needsHomeScreen && Boolean(cfg.vapidPublicKey) && (cfg.channels.webpush || cfg.dryRun);
+$('iosPushHelp').hidden = !showInstallHelp;
 let first = true;
 for (const [key, c] of Object.entries(CH)) {
   // Browser push cannot even be simulated without the server's VAPID key (the browser needs it to
@@ -133,9 +154,10 @@ for (const [key, c] of Object.entries(CH)) {
   const needs = { webpush: pushOk && Boolean(cfg.vapidPublicKey), line: Boolean(cfg.lineAddUrl) };
   const available = (cfg.channels[key] || cfg.dryRun) && (needs[key] ?? true);
   const id = `ch-${key}`;
+  const unavailable = key === 'webpush' && showInstallHelp ? 'Add to Home Screen' : 'Soon';
   $('channels').insertAdjacentHTML('beforeend',
     `<input type="radio" name="ch" id="${id}" value="${key}" ${available ? '' : 'disabled'} ${available && first ? 'checked' : ''}>
-     <label for="${id}"><svg class="i" aria-hidden="true"><use href="icons.svg#${c.icon}"/></svg>${c.label}${available ? '' : '<small>Soon</small>'}</label>`);
+     <label for="${id}"><svg class="i" aria-hidden="true"><use href="icons.svg#${c.icon}"/></svg>${c.label}${available ? '' : `<small>${unavailable}</small>`}</label>`);
   if (available) first = false;
 }
 const channel = () => document.querySelector('input[name=ch]:checked')?.value;
@@ -166,8 +188,9 @@ $('form').addEventListener('submit', async (e) => {
   $('submit').disabled = true;
   try {
     if (ch === 'webpush') {
+      // iOS requires the permission request to start during the submit gesture.
+      if ((await Notification.requestPermission()) !== 'granted') throw new Error('Notification permission is required for browser alerts.');
       await navigator.serviceWorker.register('sw.js');
-      if ((await Notification.requestPermission()) !== 'granted') throw new Error('Notifications are blocked in this browser.');
       // A first-time registration may not be active yet; subscribing then fails.
       const reg = await navigator.serviceWorker.ready;
       if (!cfg.vapidPublicKey) throw new Error('Push is not configured on the server yet.');
