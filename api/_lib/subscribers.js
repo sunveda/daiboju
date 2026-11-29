@@ -9,75 +9,124 @@ const contactKey = (ch, contact) => {
   if (ch !== 'webpush') return String(contact);
   try { return (typeof contact === 'string' ? JSON.parse(contact) : contact).endpoint || String(contact); } catch { return String(contact); }
 };
+const rotationKey = (id) => `push-rotation:${id}`;
 const lookupKey = (ch, contact) => `lookup:${ch}:${keyedHash('lookup', `${ch}:${contactKey(ch, contact)}`)}`;
 
 export async function upsertSubscriber({ ch, contact, lang, pref, drill = false }) {
   const s = store();
   const lk = lookupKey(ch, contact);
-  const existingId = await s.get(lk);
-  if (existingId) await deleteSubscriber(existingId);
-
   const sub = {
-    id: randomId(),
-    ch,
-    c: encrypt(typeof contact === 'string' ? contact : JSON.stringify(contact)),
-    lk,
-    lang,
-    pref,
-    drill: Boolean(drill),
-    t: Date.now(),
+    id: randomId(), ch, c: encrypt(typeof contact === 'string' ? contact : JSON.stringify(contact)),
+    lk, lang, pref, drill: Boolean(drill), t: Date.now(),
   };
-  await s.set(`sub:${sub.id}`, JSON.stringify(sub));
-  await s.set(lk, sub.id);
-  await s.sadd(`area:${pref}`, sub.id);
-  return sub;
+  for (;;) {
+    const previousId = await s.get(lk);
+    const checks = [[lk, previousId]];
+    const changes = [];
+    if (previousId) {
+      const raw = await s.get(`sub:${previousId}`);
+      checks.push([`sub:${previousId}`, raw]);
+      const previous = raw && JSON.parse(raw);
+      if (previous && (!previous.lk || previous.lk === lk)) {
+        changes.push(['SREM', `area:${previous.pref}`, previousId], ['DEL', `sub:${previousId}`]);
+        if (previous.ch === 'webpush') changes.push(['DEL', rotationKey(previousId)]);
+      }
+    }
+    changes.push(['DEL', `renew:${lk}`], ['SET', `sub:${sub.id}`, JSON.stringify(sub)],
+      ['SET', lk, sub.id], ['SADD', `area:${pref}`, sub.id]);
+    if (await s.commitIfCurrent(checks, changes)) return sub;
+  }
 }
 
-export async function getSubscriber(id) {
+export async function getDeletionRecord(id) {
   const raw = await store().get(`sub:${id}`);
   return raw ? JSON.parse(raw) : null;
 }
 
+export async function getSubscriber(id) {
+  const record = await getDeletionRecord(id);
+  return record?.c ? record : null;
+}
+
 export async function findSubscriber(ch, contact) {
-  const id = await store().get(lookupKey(ch, contact));
-  return id ? getSubscriber(id) : null;
-}
-
-// renewable: the address expired (not an unsubscribe). Keep only language, area and drill choice
-// under the hashed lookup key for 30 days, so a browser's push renewal can restore the record.
-export async function deleteSubscriber(id, { renewable = false } = {}) {
-  const s = store();
-  const sub = await getSubscriber(id);
-  if (!sub) return false;
-  // Write the renewal note before removing anything, so a renewal racing this cleanup always
-  // finds either the live record or the note.
-  if (sub.lk) {
-    if (renewable) await s.set(`renew:${sub.lk}`, JSON.stringify({ lang: sub.lang, pref: sub.pref, drill: sub.drill }), { ex: 30 * 24 * 3600 });
-    else await s.del(`renew:${sub.lk}`);
-  }
-  await s.srem(`area:${sub.pref}`, id);
-  await s.del(`sub:${id}`);
-  if (sub.lk) await s.del(sub.lk);
-  return true;
-}
-
-// For a push renewal: the live record for this old subscription, or the note left when it expired.
-export async function takeRenewable(ch, contact) {
-  const s = store();
   const lk = lookupKey(ch, contact);
-  const id = await s.get(lk);
-  if (id) {
-    const sub = await getSubscriber(id);
-    if (sub) return { lang: sub.lang, pref: sub.pref, drill: sub.drill, id };
-  }
-  const note = await s.get(`renew:${lk}`);
-  if (!note) return null;
-  return { ...JSON.parse(note), noteKey: `renew:${lk}` };
+  const id = await store().get(lk);
+  const sub = id && await getSubscriber(id);
+  return sub && (!sub.lk || sub.lk === lk) ? sub : null;
 }
 
-// Consume a renewal note only once its replacement record is stored.
-export async function dropRenewalNote(noteKey) {
-  if (noteKey) await store().del(noteKey);
+const renewalSeconds = 30 * 24 * 3600;
+
+export async function deleteSubscriber(id, { renewable = false, deliveredContact } = {}) {
+  const s = store();
+  const key = `sub:${id}`;
+  for (;;) {
+    const raw = await s.get(key);
+    if (!raw) return false;
+    const sub = JSON.parse(raw);
+    // An in-flight delivery can report an old endpoint gone after the browser rotated it.
+    if (renewable && (!sub.c || (deliveredContact && sub.c !== deliveredContact))) return false;
+    const checks = [[key, raw]];
+    const changes = [['SREM', `area:${sub.pref}`, id]];
+    if (sub.ch === 'webpush') changes.push(['DEL', rotationKey(id)]);
+    const owner = sub.lk && await s.get(sub.lk);
+    if (sub.lk) checks.push([sub.lk, owner]);
+    if (renewable && sub.lk && owner === id) {
+      const pending = { id, lk: sub.lk, ch: sub.ch, lang: sub.lang, pref: sub.pref, drill: sub.drill };
+      changes.push(['SET', key, JSON.stringify(pending), 'EX', renewalSeconds],
+        ['SET', sub.lk, id, 'EX', renewalSeconds]);
+    } else {
+      changes.push(['DEL', key]);
+      if (sub.lk && owner === id) changes.push(['DEL', sub.lk], ['DEL', `renew:${sub.lk}`]);
+    }
+    if (await s.commitIfCurrent(checks, changes)) return true;
+  }
+}
+
+// Keep the sign-up deletion link across rotations, including an expiry before renewal.
+// Older expiry notes lack the ID needed to honor a deletion and require a fresh opt-in.
+export async function renewPush(oldEndpoint, contact) {
+  const s = store();
+  const from = lookupKey('webpush', { endpoint: oldEndpoint });
+  const to = lookupKey('webpush', contact);
+  const noteKey = `renew:${from}`;
+  for (;;) {
+    const id = await s.get(from);
+    const key = id && `sub:${id}`;
+    const raw = key && await s.get(key);
+    if (!raw) {
+      if (await s.get(from) !== id) continue;
+      // The first response may have been lost after this exact subscription was installed.
+      const active = await findSubscriber('webpush', contact);
+      if (active && await s.get(rotationKey(active.id)) === from) {
+        const installed = JSON.parse(contactOf(active));
+        if (installed.keys.p256dh === contact.keys.p256dh && installed.keys.auth === contact.keys.auth) return 200;
+      }
+      return 410;
+    }
+    const previous = JSON.parse(raw);
+    if (previous.lk !== from || previous.ch !== 'webpush') {
+      if (await s.get(from) !== id) continue;
+      return 410;
+    }
+    const checks = [[from, id], [key, raw]];
+    if (to !== from) {
+      if (await s.get(to) !== null || await s.get(`renew:${to}`) !== null) {
+        if (await s.get(from) !== id || await s.get(key) !== raw) continue;
+        return 409;
+      }
+      checks.push([to, null], [`renew:${to}`, null]);
+    }
+    const sub = { id, ch: 'webpush', c: encrypt(JSON.stringify(contact)), lk: to,
+      lang: previous.lang, pref: previous.pref, drill: previous.drill, t: previous.t ?? Date.now() };
+    const changes = [['DEL', noteKey]];
+    if (to !== from) {
+      changes.push(['DEL', from], ['SET', rotationKey(id), from, 'EX', renewalSeconds]);
+    }
+    changes.push(['SET', `sub:${sub.id}`, JSON.stringify(sub)], ['SET', to, sub.id],
+      ['SADD', `area:${sub.pref}`, sub.id]);
+    if (await s.commitIfCurrent(checks, changes)) return 200;
+  }
 }
 
 export async function subscribersIn(prefCode, { drill = false } = {}) {
