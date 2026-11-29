@@ -17,6 +17,8 @@ from inspect_jma import ATOM, inspect_document
 
 BASE = "https://www.data.jma.go.jp/developer/xml"
 FEEDS = {"weather": f"{BASE}/feed/extra.xml", "volcano": f"{BASE}/feed/eqvol.xml"}
+LONG_FEEDS = {"weather": f"{BASE}/feed/extra_l.xml", "volcano": f"{BASE}/feed/eqvol_l.xml"}
+BACKFILL_SECONDS = 3600
 REPORT_URL = re.compile(re.escape(BASE) + r"/data/[A-Za-z0-9_-]+\.xml")
 POLL_SECONDS = 60
 MAX_BYTES = 8 * 1024 * 1024
@@ -61,15 +63,17 @@ def open_archive(path):
     return db
 
 
-def remember_feed(db, feed, title, request):
+def remember_feed(db, feed, title, url, request):
+    # Keep the existing high-frequency validator keys when reopening older archives.
+    validator_key = feed if url == FEEDS[feed] else url
     # Serialize refreshes so an older feed cannot overwrite a newer validator.
     errors = []
     with db:
         db.execute("BEGIN IMMEDIATE")
         prior = db.execute(
-            "SELECT modified FROM feeds WHERE feed=? AND title=?", (feed, title)
+            "SELECT modified FROM feeds WHERE feed=? AND title=?", (validator_key, title)
         ).fetchone()
-        body, modified = request(FEEDS[feed], prior[0] if prior else None)
+        body, modified = request(url, prior[0] if prior else None)
         if body is None:
             return errors
         root = ET.fromstring(body)
@@ -86,7 +90,7 @@ def remember_feed(db, feed, title, request):
             if len(links) != 1 or not REPORT_URL.fullmatch(links[0]):
                 errors.append(
                     {
-                        "url": FEEDS[feed],
+                        "url": url,
                         "message": "Skipped selected entry without one official report URL",
                     }
                 )
@@ -96,17 +100,21 @@ def remember_feed(db, feed, title, request):
                 (feed, title, links[0]),
             )
         db.execute(
-            "INSERT OR REPLACE INTO feeds VALUES(?,?,?)", (feed, title, modified)
+            "INSERT OR REPLACE INTO feeds VALUES(?,?,?)", (validator_key, title, modified)
         )
     return errors
 
 
-def capture(db, feed, title, limit=1, request=fetch):
+def capture(db, feed, title, limit=1, request=fetch, *, backfill=False):
     errors, saved = [], []
-    try:
-        errors.extend(remember_feed(db, feed, title, request))
-    except (OSError, HTTPException, ValueError, ET.ParseError) as exc:
-        errors.append({"url": FEEDS[feed], "message": str(exc)})
+    feed_urls = [FEEDS[feed]]
+    if backfill:
+        feed_urls.append(LONG_FEEDS[feed])
+    for url in feed_urls:
+        try:
+            errors.extend(remember_feed(db, feed, title, url, request))
+        except (OSError, HTTPException, ValueError, ET.ParseError) as exc:
+            errors.append({"url": url, "message": str(exc)})
 
     pending = """FROM entries e WHERE feed=? AND title=? AND NOT EXISTS
                  (SELECT 1 FROM reports r WHERE r.url=e.url)"""
@@ -139,11 +147,15 @@ def capture(db, feed, title, limit=1, request=fetch):
     return {"saved": saved, "pending": remaining, "errors": errors}
 
 
-def run_capture(db, feed, title, limit, watch):
+def run_capture(db, feed, title, limit, watch, *, backfill=False):
+    next_backfill = None
     while True:
         started = time.monotonic()
         try:
-            result = capture(db, feed, title, limit)
+            include_history = backfill and (next_backfill is None or started >= next_backfill)
+            result = capture(db, feed, title, limit, backfill=include_history)
+            if include_history:
+                next_backfill = started + BACKFILL_SECONDS
         except sqlite3.OperationalError as exc:
             # sqlite_errorcode is available from Python 3.11. Older runtimes
             # report SQLITE_BUSY on these separate connections with this text.
@@ -175,6 +187,10 @@ def main():
     poll.add_argument(
         "--watch", action="store_true",
         help="repeat at most once per minute until interrupted",
+    )
+    poll.add_argument(
+        "--backfill", action="store_true",
+        help="also discover retained reports from the long-term feed (hourly in watch mode)",
     )
     poll.add_argument("database")
     poll.add_argument("feed", choices=FEEDS)
@@ -216,7 +232,7 @@ def main():
         sys.stdout.buffer.write(row[0])
         return 0
     with closing(open_archive(args.database)) as db:
-        return run_capture(db, args.feed, args.title, args.limit, args.watch)
+        return run_capture(db, args.feed, args.title, args.limit, args.watch, backfill=args.backfill)
 
 
 if __name__ == "__main__":

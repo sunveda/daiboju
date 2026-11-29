@@ -314,6 +314,16 @@ python3 scripts/archive_jma.py capture "$archive" weather "$title" --watch --lim
 
 The first poll starts immediately. Subsequent polls start at least 60 seconds apart. Each prints one JSON line with the saved URLs, pending count and download errors. The limit applies to each poll. If another writer holds the archive lock past the SQLite timeout, the collector logs the error with null saved and pending fields and retries on the next poll. Stop with Ctrl-C and restart with the same database to resume the saved queue. Reports that leave the feed while the collector is offline can be missed. JMA updates its high-frequency feed every minute and retains at least ten minutes of entries. [JMA feed guide](https://xml.kishou.go.jp/xmlpull.html)
 
+#### Backfill missed reports
+
+After downtime, add `--backfill` to discover entries retained in JMA’s long-term feed for the selected category and exact title. JMA refreshes this feed hourly and retains several days of entries. With `--watch --backfill`, the collector also checks the long-term feed on startup and schedules another check each hour. The fast feed continues on its normal schedule. Outages longer than the retained history can still leave gaps. [JMA feed guide](https://xml.kishou.go.jp/xmlpull.html)
+
+```sh
+python3 scripts/archive_jma.py capture "$archive" weather "$title" --backfill --limit 5
+```
+
+Both feeds share the download queue and the per-poll report limit. A regular capture can finish downloading older entries after the backfill run exits. Each feed keeps its own validator, and overlapping report URLs are saved once. Backfill writes to the local replay archive.
+
 On 2026-11-29 this procedure saved an [R06 heavy-rain report](https://www.data.jma.go.jp/developer/xml/data/20261129010554_0_VPWW55_260000.xml) with information-kind version `1.5_0`. The four groups contained 1, 2, 7 and 26 items. The saved bytes had SHA-256 `244d2caca088ff95a9e155befa4a1109ce6104021cc23efa69d24a52ffc5bf74`. These are properties of that specific report. The collector runs locally, independently of the listener. The Kanagawa exercise below covers one version and one issuance state. Broader version-specific mapping and live routing remain open.
 
 ## 13. Sources
