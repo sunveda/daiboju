@@ -429,3 +429,52 @@ test('two console runs at the same instant each receive both Hakone previews', a
     assert.deepEqual(result.previews.map(p => p.stage), [1, 1, 2, 2]);
   }
 });
+
+test('Yokohama landslide replay follows each published update through cancellation', async () => {
+  const scenario = 'jma-yokohama-landslide';
+  const catalog = await drill.GET().json();
+  const bulletins = catalog.bulletins[scenario];
+  assert.match(catalog.scenarios[scenario], /northern Yokohama/);
+  const signup = await subscribe.POST(post('/api/subscribe', {
+    channel: 'email', contact: 'landslide-drill@example.com', lang: 'en', pref: '14', drill: true,
+  }));
+  assert.equal(signup.ok, true);
+  const run = (bulletinId, secret = 'drill-secret') =>
+    drill.POST(post('/api/drill', { secret, scenario, bulletinId }));
+  assert.deepEqual(bulletins.map(b => [b.issuedAt.slice(11, 16), b.previousLevel, b.level]), [
+    ['09:22', null, 2], ['09:25', 2, 3], ['09:28', 3, 4], ['09:30', 4, 5],
+    ['09:32', 5, 4], ['09:36', 4, 2], ['09:38', 2, null],
+  ]);
+  assert.equal((await run(undefined)).status, 400);
+  assert.equal((await run('unlisted.xml')).status, 400);
+  const mismatched = await drill.POST(post('/api/drill', {
+    secret: 'drill-secret', scenario: 'jma-kanagawa-rain', bulletinId: bulletins[0].id,
+  }));
+  assert.equal(mismatched.status, 400);
+  assert.deepEqual(await mismatched.json(), { error: 'Choose a bulletin from this exercise' });
+  assert.equal((await run(bulletins[1].id, 'wrong')).status, 401);
+  const actions = { 3: 'prepare', 4: 'evacuate_now', 5: 'safest_place_now' };
+  for (const bulletin of bulletins) {
+    const result = await (await run(bulletin.id)).json();
+    assert.deepEqual(result.bulletin, bulletin);
+    assert.deepEqual(result.deliveries, []);
+    if (!actions[bulletin.level]) {
+      assert.deepEqual(result.events, []);
+      assert.deepEqual(result.previews, []);
+      continue;
+    }
+    assert.deepEqual(result.events.map(e => [e.hazard, e.stage, e.drill]), [
+      ['landslide', 1, true], ['landslide', 2, true],
+    ]);
+    assert.deepEqual(result.previews.map(p => [p.stage, p.lang]), [[1, 'en'], [1, 'ja'], [2, 'en'], [2, 'ja']]);
+    const [first, , next] = result.previews;
+    assert.match(first.text, /^\[DRILL\].*Northern Yokohama/);
+    assert.equal(next.action, actions[bulletin.level]);
+    const saved = await (await guidance.GET(get('/api/guidance?' + new URL(next.link).searchParams))).json();
+    assert.equal(saved.area.municipality.code, '1410011');
+    assert.equal(saved.event.issuedAt, bulletin.issuedAt);
+    assert.deepEqual(saved.event.facts.bulletin, bulletin);
+    assert.match(saved.guidance.title, /^\[DRILL\].*Northern Yokohama/);
+  }
+  assert.equal(bulletins.at(-1).status, '解除');
+});

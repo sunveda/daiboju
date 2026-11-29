@@ -390,3 +390,15 @@ The fixture in `test/fixtures/jma` is the original JMA XML. To check the bundled
 ```sh
 python3 scripts/build_jma_volcano_drill.py test/fixtures/jma/45_02_01_200522_VFVO50.xml | diff - api/_lib/jma-hakone-sample.json
 ```
+
+### Replay the northern Yokohama landslide exercise
+
+On the drill console, choose a bulletin dated 17 February 2026 and select **Preview JMA’s northern Yokohama landslide exercise**. The selector follows the seven VPWW56 reports for area `1410011`. It shows the source time in JST, the new level and the previous level. The result includes the original Japanese warning and status. [JMA exercise sequence](https://www.jma.go.jp/jma/kishou/know/bosai/keiho-update2026/tech-info/index.html)
+
+Levels 3, 4 and 5 produce both drill stages for the selected bulletin. The 09:32 downgrade uses level 4. Level 2 and the 09:38 cancellation display the bulletin with zero alert stages. All seven selections are municipal previews with zero deliveries. Live updates and cancellation notifications remain open.
+
+Rebuild the bundled timeline from the [official landslide exercise ZIP](https://www.jma.go.jp/jma/kishou/know/bosai/keiho-update2026/tech-info/zip/20260323_sample_timeline_landslide.zip). The generator verifies the names and SHA-256 digests of all seven source XML files and selects the municipality using the same parser as the archive inspector.
+
+```sh
+python3 scripts/build_jma_landslide_drill.py 20260323_sample_timeline_landslide.zip | diff - api/_lib/jma-landslide-sample.json
+```
