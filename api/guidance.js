@@ -4,7 +4,7 @@ import { json } from './_lib/http.js';
 import { store } from './_lib/store.js';
 import { prefByCode } from './_lib/areas.js';
 import { decideAction, shelterLayerFor, ACTION_NEEDS_ROUTE } from './_lib/hazards.js';
-import { fallbackGuidance, scopedDrillText } from './_lib/templates.js';
+import { fallbackGuidance, municipalDrillGuidance } from './_lib/templates.js';
 
 export async function GET(request) {
   const url = new URL(request.url);
@@ -21,11 +21,8 @@ export async function GET(request) {
   const area = matchedArea || {};
   const hazard = event?.hazard || url.searchParams.get('h') || 'other';
   const action = decideAction(hazard, area);
-  let guidance = JSON.parse((await s.get(`guide:${e}:${p.code}:${l}`)) || 'null');
-  if (!guidance) {
-    guidance = fallbackGuidance(action, l, hazard);
-    guidance.title = scopedDrillText(guidance.title, event, area, l);
-  }
+  const guidance = JSON.parse((await s.get(`guide:${e}:${p.code}:${l}`)) || 'null')
+    || municipalDrillGuidance(fallbackGuidance(action, l, hazard), event, area, l);
 
   return json({
     event: event ? { id: event.id, hazard, drill: Boolean(event.drill), issuedAt: event.issuedAt, facts: event.facts } : null,

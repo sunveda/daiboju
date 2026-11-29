@@ -8,12 +8,14 @@ export async function ingest(body, { baseUrl }) {
   let events;
   if (Array.isArray(body?.events)) {
     // A saved exercise can carry a normal JMA publication status. Keep drill events on the drill route.
-    events = body.events.filter((e) =>
-      e && HAZARDS.includes(e.hazard) && Array.isArray(e.areas) && e.id &&
-      // Municipal routing is available only as a console preview.
-      e.areas.every((a) => a && typeof a === 'object' && !Object.hasOwn(a, 'municipality')) &&
-      e.source !== 'drill' && (e.drill === undefined || e.drill === false)
-    ).map((e) => ({ ...e, drill: false }));
+    events = [];
+    for (const e of body.events) {
+      if (!e || !HAZARDS.includes(e.hazard) || !Array.isArray(e.areas) || !e.id ||
+          e.source === 'drill' || (e.drill !== undefined && e.drill !== false)) continue;
+      // Each area is an independent target. Subscribers can match prefectural entries only.
+      const areas = e.areas.filter(a => a && typeof a === 'object' && !Object.hasOwn(a, 'municipality'));
+      if (areas.length) events.push({ ...e, areas, drill: false });
+    }
   } else {
     const msgs = Array.isArray(body) ? body : [body];
     const s = store();

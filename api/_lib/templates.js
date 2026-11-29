@@ -138,9 +138,16 @@ const VOLCANO_EVACUATION = {
   es: { title: 'Alerta volcánica', steps: ['Si estás en una zona residencial de riesgo, sigue las instrucciones de evacuación de las autoridades locales.', 'Consulta el destino y la ruta de evacuación que indiquen las autoridades locales.'] },
 };
 
-export function scopedDrillText(text, event, area, lang) {
-  const label = event?.drill && area.municipality && area.scopeLabel;
-  return label ? `${label[lang] || label.en} · ${text}` : text;
+export function drillText(text, event, area, lang) {
+  if (!event?.drill) return text;
+  const scope = area.scopeLabel?.[lang] || area.scopeLabel?.en;
+  return ui('drill', lang) + (scope ? scope + ' · ' : '') + text;
+}
+
+export function municipalDrillGuidance(guidance, event, area, lang) {
+  if (!event?.drill || !area.municipality) return guidance;
+  return { ...guidance, title: drillText(guidance.title, event, area, lang),
+    sms: drillText(guidance.sms, event, area, lang) };
 }
 
 export function fallbackGuidance(action, lang, hazard) {

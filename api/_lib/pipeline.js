@@ -7,7 +7,7 @@ import { store } from './store.js';
 import { prefByCode } from './areas.js';
 import { decideAction, isAlertable, scaleLabel } from './hazards.js';
 import { argonGuidance } from './argon.js';
-import { scopedDrillText, stage1Text, ui } from './templates.js';
+import { drillText, municipalDrillGuidance, stage1Text, ui } from './templates.js';
 import { send } from './channels.js';
 import { contactOf, deleteSubscriber, subscribersIn, unsubToken } from './subscribers.js';
 
@@ -43,7 +43,7 @@ async function stage1(event, baseUrl, report) {
     const subs = await recipients(event, area);
     await deliver(subs, (lang) => ({
       title: `${event.drill ? ui('drill', lang) : ''}Daiboju`,
-      text: `${event.drill ? ui('drill', lang) : ''}${scopedDrillText(stage1Text(event.hazard, lang), event, area, lang)}`,
+      text: drillText(stage1Text(event.hazard, lang), event, area, lang),
     }), { event, area, stage: 1, baseUrl, report });
   }
   return { areas };
@@ -66,9 +66,9 @@ async function stage2(event, baseUrl, publicUrl, report) {
     // One Argon call per language, in parallel.
     const guidance = Object.fromEntries(await Promise.all(langs.map(async (lang) => {
       const g = await argonGuidance({ event, area, pref, action, lang });
-      g.title = scopedDrillText(g.title, event, area, lang);
-      await s.set(`guide:${event.id}:${area.prefCode}:${lang}`, JSON.stringify(g), { ex: 3 * DAY });
-      return [lang, g];
+      const scoped = municipalDrillGuidance(g, event, area, lang);
+      await s.set(`guide:${event.id}:${area.prefCode}:${lang}`, JSON.stringify(scoped), { ex: 3 * DAY });
+      return [lang, scoped];
     })));
 
     const link = (lang) => `${publicUrl}/go?e=${encodeURIComponent(event.id)}&p=${area.prefCode}&l=${lang}&h=${event.hazard}`;

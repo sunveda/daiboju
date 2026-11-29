@@ -1,5 +1,6 @@
 // Drill scenarios for the stage demo and for testing. Earthquake and tsunami drills use the real
 // P2P Earthquake Information message shapes, so they exercise exactly the same code path as a real event.
+import { randomUUID } from 'node:crypto';
 import hakoneSample from './jma-hakone-sample.json' with { type: 'json' };
 import rainSample from './jma-rain-sample.json' with { type: 'json' };
 import { replayRainSample } from './jma-rain-drill.js';
@@ -92,6 +93,6 @@ async function latestReal() {
 export async function buildDrill(name) {
   const events = name === 'p2p-latest' ? await latestReal() : SCENARIOS[name]?.build();
   if (!events) return null;
-  const stamp = Date.now().toString(36);
-  return events.map((e) => ({ ...e, id: `${e.id}-drill-${stamp}`, drill: true }));
+  const runId = randomUUID();
+  return events.map((e) => ({ ...e, id: `${e.id}-drill-${runId}`, drill: true }));
 }
