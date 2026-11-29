@@ -64,9 +64,27 @@ DOWNGRADES = {"警報から注意報": (3, 2), "危険警報から警報": (4, 3
 OTHER_STATUSES = {"継続", "解除", "発表警報・注意報はなし"} | DOWNGRADES.keys()
 
 
-def archived_items(report, hazard):
+def outside_prefecture(report, municipalities, area_code):
+    # Only a known municipality group corroborated by an explicit prefectural scope
+    # can exclude a correction. Missing geography must not hide a relevant revision.
+    groups = [g for g in report["warningGroups"] if g["type"] == PREFECTURAL_GROUP]
+    if len(groups) != 1 or not groups[0]["details"]:
+        return False
+    prefixes = set()
+    for item in groups[0]["details"]:
+        if not item["areas"]:
+            return False
+        for area in item["areas"]:
+            code = area["code"]
+            if not re.fullmatch(r"[0-9]{6}", code or ""):
+                return False
+            prefixes.add(code[:2])
+    return area_code[:2] not in prefixes and all(code[:2] in prefixes for code in municipalities)
+
+
+def archived_items(report, hazard, archive_area=None):
     expected = {"title": PRODUCTS[hazard][0], "infoKind": "気象警報・注意報",
-                "infoKindVersion": "1.5_0", "infoType": "発表", "status": "通常"}
+                "infoKindVersion": "1.5_0"}
     if any(report.get(k) != v for k, v in expected.items()):
         raise ValueError(f"Expected a normally issued R06 {hazard} report (version 1.5_0)")
     groups = [g for g in report["warningGroups"] if g["type"] == MUNICIPAL_GROUP]
@@ -82,6 +100,9 @@ def archived_items(report, hazard):
                 or not area["name"] or code in items):
             raise ValueError("Invalid or repeated municipal area")
         items[code] = (area, kind)
+    if report["infoType"] != "発表" or report["status"] != "通常":
+        if not archive_area or not outside_prefecture(report, items, archive_area):
+            raise ValueError(f"Expected a normally issued R06 {hazard} report (version 1.5_0)")
     return items
 
 
@@ -136,7 +157,7 @@ def project_timeline(documents, area_code, hazard, jst_dates=None):
         if jst_dates and not jst_dates[0] <= instant.astimezone(jst).date() <= jst_dates[1]:
             continue
         issued = report["reportedAt"]
-        items = archived_items(report, hazard)
+        items = archived_items(report, hazard, area_code if jst_dates else None)
         if area_code not in items:
             if jst_dates:
                 unlisted += 1

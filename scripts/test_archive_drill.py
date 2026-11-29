@@ -1,6 +1,7 @@
 """Exercise the collector-to-drill path with the archived JMA XML fixtures."""
 import hashlib
 import json
+import re
 import subprocess
 import sys
 import tempfile
@@ -76,3 +77,19 @@ class ArchiveDrillTests(unittest.TestCase):
             db.execute("UPDATE reports SET body=? WHERE url='duplicate'", (early + b"\n",))
             with self.assertRaisesRegex(ValueError, "Conflicting municipal reports"):
                 drill_history(db, "rain", CODE, DAY, DAY)
+
+    def test_correction_must_be_outside_the_selected_prefecture_in_both_groups(self):
+        xml = (FIXTURES / RAIN).read_bytes()
+        correction = xml.replace("<InfoType>発表".encode(), "<InfoType>訂正".encode())
+        other = re.sub(rb"<Code>47([0-9]{4,5})</Code>", rb"<Code>18\1</Code>", correction)
+        with closing(open_archive(":memory:")) as db:
+            for name in ("reviewed", "correction"):
+                db.execute("INSERT INTO entries(feed,title,url) VALUES('weather',?,?)", (PRODUCTS["rain"][0], name))
+            db.executemany("INSERT INTO reports VALUES(?,?)", [("reviewed", xml), ("correction", other)])
+            result = drill_history(db, "rain", CODE, DAY, DAY)
+            self.assertEqual((len(result["bulletins"]), result["unlistedReports"]), (1, 1))
+            for ambiguous in (correction, other.replace(b"<Code>181000</Code>", b"<Code>471000</Code>"),
+                              other.replace(b"1820900", CODE.encode())):
+                db.execute("UPDATE reports SET body=? WHERE url='correction'", (ambiguous,))
+                with self.assertRaisesRegex(ValueError, "normally issued"):
+                    drill_history(db, "rain", CODE, DAY, DAY)

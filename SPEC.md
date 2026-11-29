@@ -344,7 +344,7 @@ npm run dev -- --archive-history .jma-replay/bulletins.sqlite rain 4720900 2026-
 npm run dev -- --archive-history .jma-replay/bulletins.sqlite landslide 4720900 2026-11-27 2026-11-28
 ```
 
-Run one command, open `/demo`, and select the locally loaded history. The date filter uses the report’s issue time. The console shows the number of pending downloads for the entire product because their issue dates and municipal coverage are unknown until downloaded. The startup log counts saved in-range reports that omit the selected municipality. Only explicit municipal entries appear in the timeline. The drill response includes the source URL and SHA-256 for each selection. An empty selection or conflicting reports at the same instant stops startup with an error.
+Run one command, open `/demo`, and select the locally loaded history. The date filter uses the report’s issue time. The console shows the number of pending downloads for the entire product because their issue dates and municipal coverage are unknown until downloaded. The startup log counts saved in-range reports that omit the selected municipality. Only explicit municipal entries appear in the timeline. The drill response includes the source URL and SHA-256 for each selection. An empty selection or conflicting reports at the same instant stops startup with an error. An unsupported correction also stops replay if it could apply to the selected prefecture. The importer can exclude a correction when its prefectural and municipal groups both place it elsewhere.
 
 The local server reads a snapshot of saved report URLs at startup. Restart it to include reports captured later. The collector can continue writing to the same archive during replay.
 
