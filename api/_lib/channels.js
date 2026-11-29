@@ -2,6 +2,7 @@
 // { title, text, url?, unsubUrl? } and returns { status: 'sent' | 'simulated' | 'gone' | 'error' }.
 // 'gone' means the address no longer exists and the subscriber should be deleted.
 
+import { reserveSms } from './sms-budget.js';
 import { TEMPLATE_LANGS } from './templates.js';
 
 export const CHANNELS = ['webpush', 'email', 'line', 'sms', 'whatsapp'];
@@ -49,7 +50,14 @@ export async function send(ch, contact, msg) {
       case 'webpush': return await webpush(contact, msg);
       case 'email': return await email(contact, msg);
       case 'line': return await line(contact, msg);
-      case 'sms': return await twilio(contact, { Body: plain(msg).slice(0, 1500) }, process.env.TWILIO_SMS_FROM);
+      case 'sms': {
+        const body = plain(msg);
+        if (body.length > 1600) return { status: 'error', error: 'sms_body_too_long' };
+        const from = process.env.TWILIO_SMS_FROM;
+        const error = await reserveSms(body, from, contact, msg.drill === true);
+        if (error) return { status: 'error', error };
+        return await twilio(contact, { Body: body }, from);
+      }
       case 'whatsapp': {
         const sid = whatsappTemplate(msg.lang, msg.stage);
         if (!sid || !whatsappSenderConfigured()) return { status: 'error', error: 'whatsapp_template_unavailable' };

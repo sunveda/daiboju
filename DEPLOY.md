@@ -56,6 +56,14 @@ Add keys, then redeploy with `CHANNELS_DRY_RUN=0 ./scripts/deploy-cloudrun.sh`:
 
 Add a secret with `printf '%s' "<value>" | gcloud secrets create <name> --data-file=-` and attach it with `gcloud run services update daiboju --region asia-northeast1 --update-secrets ENV_NAME=<name>:latest`.
 
+### SMS segment budgets
+
+Set `SMS_DRILL_DAILY_SEGMENTS` and `SMS_LIVE_DAILY_SEGMENTS` independently. For example, setting only the drill value to `50` allows up to 50 estimated segments for exercises each UTC day and leaves live alerts uncapped. A blank value leaves that mode uncapped. A value of `0` skips all paid SMS in that mode. A live cap can cause subscribers to miss real alerts. Skipped messages are never replayed. Sign-ups and other channels continue normally.
+
+A positive limit requires shared Upstash Redis. Each recipient and alert stage reserves capacity before contacting Twilio. The reservation counts the full SMS, including links, using GSM-7 or Unicode segment sizes. A provider failure or timeout keeps the reservation because the provider may have accepted the request. Dry runs use no capacity. Counters contain only the mode, UTC date and segment total, and expire two days after the last reservation. Actual charges depend on the destination and carrier. [Twilio segment sizes](https://www.twilio.com/docs/glossary/what-sms-character-limit)
+
+The drill and ingest responses report `smsLimited` for messages skipped by a cap and `smsBudgetErrors` for messages skipped because the configured limit is invalid or the counter is unavailable. Both count delivery attempts, including separate stages for the same recipient.
+
 ### WhatsApp alert templates
 
 Create and submit two localized WhatsApp text templates per supported language through Twilio. Use the following numbered variables in the template body. Add fixed, localized text around them, including a label for each link. Provide synthetic sample values during approval. [Twilio template sending](https://www.twilio.com/docs/content/send-templates-created-with-the-content-template-builder) · [Variable rules](https://www.twilio.com/docs/content/using-variables-with-content-api)

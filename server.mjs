@@ -93,7 +93,7 @@ export async function startListener() {
   const [{ startP2P }, { ingest }] = await Promise.all([import('./worker/p2p.mjs'), import('./api/_lib/ingest.js')]);
   listener = startP2P(async (msg) => {
     const r = await ingest(msg, { baseUrl: base.replace(/\/$/, '') });
-    if (r.events.length) console.log(`[ingest] code=${msg.code} id=${msg.id} events=${r.events.length} sent=${r.sent} simulated=${r.simulated} failed=${r.failed}`);
+    if (r.events.length) console.log(`[ingest] code=${msg.code} id=${msg.id} events=${r.events.length} sent=${r.sent} simulated=${r.simulated} failed=${r.failed} smsLimited=${r.smsLimited} smsBudgetErrors=${r.smsBudgetErrors}`);
   });
 }
 

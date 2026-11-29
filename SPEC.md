@@ -209,7 +209,7 @@ Changing this table is a **safety decision**: get it reviewed by someone with di
 | Web Push | browser + `web-push` | PushSubscription | `npm run keys` → VAPID keys | Most private. iOS needs the site added to Home Screen. |
 | LINE | Messaging API | LINE userId | official account; webhook `/api/line-webhook`; channel secret + access token; `LINE_ADD_URL` | Sign-up shows a 6-digit code to send to the bot. Free plan has a monthly push limit: check before launch. |
 | Email | Resend | email | API key + verified sending domain | |
-| SMS | Twilio | +E.164 | account SID, token, Japanese-capable sender | Most reliable when data networks are congested; costs per message. |
+| SMS | Twilio | +E.164 | account SID, token, Japanese-capable sender | Optional daily segment budgets for drills and live alerts. See [SMS segment budgets](DEPLOY.md#sms-segment-budgets). |
 | WhatsApp | Twilio | +E.164 | WhatsApp sender | **Business-initiated messages need pre-approved templates.** The sender selects the configured Content SID by alert stage and language. See the [template setup](DEPLOY.md#whatsapp-alert-templates). |
 
 `CHANNELS_DRY_RUN=1` (or a channel without credentials) logs instead of sending; the report status is `simulated`. A channel that reports the address is gone (push 404/410, LINE blocked) deletes the subscriber.
@@ -281,7 +281,7 @@ In priority order. Each item lists where to work and how to know it's done.
 7. **Complete the tsunami region map** in `areas.js` against JMA's 66 forecast regions.
 8. **Ward-level areas** (市区町村). P2P `points[].addr` gives municipality names; add an optional ward on sign-up and filter by it, so Tokyo users aren't alerted for Okutama.
 9. **Scale the fan-out.** Sending is done inside one function call; fine for thousands. Beyond that, enqueue per-chunk jobs (Upstash QStash or Cloud Tasks) and keep stage 1 first.
-10. **WhatsApp template approval and SMS cost controls.** The sender and localized sign-up support configured templates. Obtain approval and verify delivery on a registered WhatsApp sender before launch (§8).
+10. **WhatsApp template approval and SMS cost controls.** SMS dispatch supports separate daily drill and live segment budgets. The WhatsApp sender and localized sign-up support configured templates. Obtain approval and verify delivery on a registered WhatsApp sender before launch (§8).
 11. **Legal:** privacy policy page (APPI), terms, a clear "not an official warning service" statement, and contact.
 12. **Observability:** log delivery counts and Argon latency per event; alert the team if the service's `/health` shows `connected:false` for more than 2 minutes.
 

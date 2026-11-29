@@ -72,6 +72,8 @@ async function run(scenario, button) {
     const sent = r.deliveries.filter((d) => d.status === 'sent').length;
     const sim = r.deliveries.filter((d) => d.status === 'simulated').length;
     $('status').textContent = `Done in ${(r.ms / 1000).toFixed(1)} s · ${sent} sent · ${sim} simulated · ${r.events.length} event stages`;
+    if (r.smsLimited) $('status').textContent += ` · ${r.smsLimited} SMS skipped (daily limit)`;
+    if (r.smsBudgetErrors) $('status').textContent += ` · ${r.smsBudgetErrors} SMS blocked by budget configuration or store`;
     for (const p of r.previews.filter((x) => x.stage === 1)) {
       $('s1').insertAdjacentHTML('beforeend', `<div class="msg"><div class="meta"><b>${esc(p.pref)}</b><span class="pill">${esc(p.lang)}</span></div>${esc(p.text)}</div>`);
     }

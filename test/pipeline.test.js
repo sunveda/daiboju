@@ -248,3 +248,44 @@ test('an earthquake warning and its detailed report share one notification tag',
   assert.notEqual(notificationTag({ id: 'eq-20261112175800' }), notificationTag({ id: 'eq-20261112180500' }));
   assert.equal(notificationTag({ id: 'tsunami-1' }), 'tsunami-1');
 });
+
+test('SMS drill caps apply to both stages and keep the same subscriber eligible for live alerts', async (t) => {
+  const settings = {
+    CHANNELS_DRY_RUN: '0', TWILIO_ACCOUNT_SID: 'ACtest', TWILIO_AUTH_TOKEN: 'fixture',
+    TWILIO_SMS_FROM: '+810000000000', SMS_DRILL_DAILY_SEGMENTS: '0', SMS_LIVE_DAILY_SEGMENTS: '',
+  };
+  for (const [key, value] of Object.entries(settings)) {
+    const previous = process.env[key];
+    t.after(() => { if (previous === undefined) delete process.env[key]; else process.env[key] = previous; });
+    process.env[key] = value;
+  }
+  const bodies = [];
+  t.mock.method(globalThis, 'fetch', async (url, init) => {
+    assert.equal(url, 'https://api.twilio.com/2010-04-01/Accounts/ACtest/Messages.json');
+    bodies.push(init.body.get('Body'));
+    return Response.json({});
+  });
+  const signed = await (await subscribe.POST(post('/api/subscribe', {
+    channel: 'sms', contact: '+819000000000', lang: 'ja', pref: '13', drill: true,
+  }))).json();
+  assert.ok(signed.id);
+  const run = await (await drill.POST(post('/api/drill', { secret: 'drill-secret', scenario: 'tokyo-quake' }))).json();
+  assert.equal(run.smsLimited, 2);
+  assert.equal(run.smsBudgetErrors, 0);
+  assert.equal(run.deliveries.every(row => row.status === 'error' && !('error' in row)), true);
+  assert.equal(bodies.length, 0);
+  const events = ['ScalePrompt', 'DetailScale'].flatMap(type => fromP2P(P2P_QUAKE(type)));
+  const live = () => ingest.POST(post('/api/ingest', {events}, {'Authorization':'Bearer ingest-secret'})).then(r => r.json());
+  const first = await live();
+  assert.equal(first.sent, 2);
+  assert.equal(first.smsLimited, 0);
+  assert.ok(bodies.every(body => body.includes(signed.unsubToken)));
+  assert.ok(bodies[1].includes('/go?'));
+  process.env.SMS_LIVE_DAILY_SEGMENTS = '100';
+  _memoryStore._reset();
+  await subscribe.POST(post('/api/subscribe', { channel: 'sms', contact: '+819000000000', lang: 'ja', pref: '13', drill: true }));
+  const unavailable = await live();
+  assert.equal(unavailable.smsBudgetErrors, 2);
+  assert.equal(unavailable.failed, 2);
+  assert.equal(bodies.length, 2);
+});
