@@ -3,6 +3,7 @@
 import { randomUUID } from 'node:crypto';
 import hakoneSample from './jma-hakone-sample.json' with { type: 'json' };
 import landslideTimelines from './jma-landslide-sample.json' with { type: 'json' };
+import rainTimelines from './jma-rain-timelines.json' with { type: 'json' };
 import rainSample from './jma-rain-sample.json' with { type: 'json' };
 import { replayRainSample } from './jma-rain-drill.js';
 import { fromP2P, isAlertable } from './hazards.js';
@@ -18,12 +19,12 @@ function quakeMsgs(points, hypocenter, maxScale, domesticTsunami = 'None') {
   ];
 }
 
-export const SCENARIOS = {
-  'jma-yokohama-landslide': {
-    label: 'Preview JMA’s Kanagawa landslide exercise',
+function municipalExercise(label, hazard, hazardLabel, timelines) {
+  return {
+    label,
     defaultArea: '1410011',
-    municipalTimelines: landslideTimelines,
-    bulletins: landslideTimelines.flatMap(({ areas, bulletins }) =>
+    municipalTimelines: timelines,
+    bulletins: timelines.flatMap(({ areas, bulletins }) =>
       areas.flatMap(municipality => bulletins.map(b => ({ ...b, municipality })))),
 
     build: (bulletin) => {
@@ -31,14 +32,21 @@ export const SCENARIOS = {
       const { municipality, level, issuedAt, id } = bulletin;
       const areaName = municipality.code === '1410011' ? 'Northern Yokohama' : municipality.name;
       const area = { prefCode: municipality.code.slice(0, 2), municipality, level,
-        scopeLabel: { en: `${areaName} · landslide level ${level}`, ja: `${municipality.name}・土砂災害レベル${level}` } };
-      if (!isAlertable('landslide', area)) return [];
+        scopeLabel: { en: `${areaName} · ${hazardLabel.en} level ${level}`, ja: `${municipality.name}・${hazardLabel.ja}レベル${level}` } };
+      if (!isAlertable(hazard, area)) return [];
       return [1, 2].map(stage => ({
-        id: 'jma-landslide-' + id, source: 'drill', hazard: 'landslide', issuedAt, stage,
+        id: `jma-${hazard}-${id}`, source: 'drill', hazard, issuedAt, stage,
         areas: [area], facts: { kind: 'JMA published exercise sample', bulletin },
       }));
     },
-  },
+  };
+}
+
+export const SCENARIOS = {
+  'jma-yokohama-landslide': municipalExercise('Preview JMA’s Kanagawa landslide exercise',
+    'landslide', { en: 'landslide', ja: '土砂災害' }, landslideTimelines),
+  'jma-kanagawa-municipal-rain': municipalExercise('Preview JMA’s Kanagawa municipal heavy-rain exercise',
+    'rain', { en: 'heavy rain', ja: '大雨' }, rainTimelines),
   'jma-hakone-volcano': {
     label: 'Preview JMA’s Hakone Town level 5 volcano exercise',
     build: () => [1, 2].map((stage) => ({ ...hakoneSample, stage })),

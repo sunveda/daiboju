@@ -1,14 +1,11 @@
 """Project Kanagawa's seven VPWW56 bulletins from JMA's exercise ZIP."""
 import argparse
-import hashlib
-import io
 import json
 import sys
 import zipfile
-import xml.etree.ElementTree as ET
 from pathlib import Path
 
-from inspect_jma import MUNICIPAL_GROUP, inspect_document
+from jma_exercise_timelines import municipal_timelines
 
 SOURCE_DIGESTS = {
     "dosha_yokohama/VPWW56_JPTF_170922.xml": "89af82adbbe01e8db66adc4bfaa063f40cfe4c800b8bb8b36d40ced2c3ae66e9",
@@ -24,38 +21,7 @@ LEVELS = {"29": 2, "09": 3, "49": 4, "39": 5}
 
 
 def build_timelines(data):
-    histories = {}
-    with zipfile.ZipFile(io.BytesIO(data)) as archive:
-        names = [name for name in archive.namelist()
-                 if name.startswith("dosha_yokohama/VPWW56_") and name.endswith(".xml")]
-        if sorted(names) != sorted(SOURCE_DIGESTS):
-            raise ValueError("Expected all seven published VPWW56 reports exactly once")
-        for name in sorted(names):
-            xml = archive.read(name)
-            if hashlib.sha256(xml).hexdigest() != SOURCE_DIGESTS[name]:
-                raise ValueError(f"Unexpected JMA exercise contents in {name}")
-            report = inspect_document(ET.fromstring(xml), warning_details=True)
-            municipal, = (g for g in report["warningGroups"] if g["type"] == MUNICIPAL_GROUP)
-            for item in municipal["details"]:
-                area, = item["areas"]
-                kind, = item["kinds"]
-                previous = [LEVELS[k["code"]] for k in kind["lastKinds"]]
-                histories.setdefault((area["code"], area["name"]), []).append({
-                    "id": Path(name).name, "issuedAt": report["reportedAt"],
-                    "warning": kind["name"], "code": kind["code"], "status": kind["status"],
-                    "level": None if kind["status"] == "解除" else LEVELS[kind["code"]],
-                    "previousLevel": previous[0] if previous else None,
-                })
-
-    # Areas with the same seven published transitions can share a timeline in the console.
-    groups = []
-    for (code, name), bulletins in sorted(histories.items()):
-        group = next((g for g in groups if g["bulletins"] == bulletins), None)
-        if group is None:
-            group = {"areas": [], "bulletins": bulletins}
-            groups.append(group)
-        group["areas"].append({"code": code, "name": name})
-    return groups
+    return municipal_timelines(data, "dosha_yokohama/VPWW56_", SOURCE_DIGESTS, LEVELS)
 
 
 def build_sample(data):
