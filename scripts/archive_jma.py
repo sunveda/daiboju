@@ -13,7 +13,7 @@ from pathlib import Path
 from urllib.error import HTTPError
 from urllib.request import HTTPRedirectHandler, Request, build_opener
 
-from inspect_jma import ATOM, inspect_document
+from inspect_jma import ATOM, inspect_document, municipal_history
 
 BASE = "https://www.data.jma.go.jp/developer/xml"
 FEEDS = {"weather": f"{BASE}/feed/extra.xml", "volcano": f"{BASE}/feed/eqvol.xml"}
@@ -209,13 +209,32 @@ def main():
     ls.add_argument("database")
     ls.add_argument("feed", choices=FEEDS)
     ls.add_argument("title")
+    history = commands.add_parser("municipal-history", help="replay an area’s warnings in archived weather reports")
+    history.add_argument("database")
+    history.add_argument("title", help="exact Atom entry title")
+    history.add_argument("area_code", help="seven-digit municipal area code")
     args = parser.parse_args()
-    if args.command in ("read", "list"):
+    if args.command in ("read", "list", "municipal-history"):
         with closing(
             sqlite3.connect(
                 Path(args.database).resolve().as_uri() + "?mode=ro", uri=True
             )
         ) as db:
+            if args.command == "municipal-history":
+                # Read the pending count and the saved bodies from the same capture snapshot.
+                db.execute("BEGIN")
+                pending, = db.execute(
+                    """SELECT count(*) FROM entries e LEFT JOIN reports r ON e.url=r.url
+                       WHERE e.feed='weather' AND e.title=? AND r.url IS NULL""", (args.title,)
+                ).fetchone()
+                rows = db.execute(
+                    """SELECT e.url, r.body FROM entries e JOIN reports r ON e.url=r.url
+                       WHERE e.feed='weather' AND e.title=?""", (args.title,)
+                )
+                result = municipal_history(rows, args.area_code)
+                result["pendingDownloads"] = pending
+                print(json.dumps(result, ensure_ascii=False, indent=2))
+                return 0
             if args.command == "list":
                 for (url,) in db.execute(
                     """SELECT e.url FROM entries e JOIN reports r ON e.url=r.url
@@ -240,5 +259,5 @@ if __name__ == "__main__":
         sys.exit(main())
     except KeyboardInterrupt:
         sys.exit(130)
-    except (OSError, sqlite3.Error) as exc:
+    except (OSError, ValueError, sqlite3.Error) as exc:
         sys.exit(str(exc))

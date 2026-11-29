@@ -4,6 +4,8 @@ import json
 import sys
 import xml.etree.ElementTree as ET
 from collections import Counter
+from datetime import datetime
+from pathlib import Path
 
 
 ATOM = "{http://www.w3.org/2005/Atom}"
@@ -72,19 +74,72 @@ def inspect_document(root, *, warning_details=False):
     }
 
 
+MUNICIPAL_GROUP = "気象警報・注意報（市町村等）"
+
+
+def municipal_history(documents, area_code):
+    """Replay the municipal entries actually reported, including explicit gaps."""
+    if len(area_code) != 7 or not area_code.isascii() or not area_code.isdigit():
+        raise ValueError("Expected a seven-digit JMA municipal area code")
+    timeline = []
+    for source, xml in documents:
+        try:
+            report = inspect_document(ET.fromstring(xml), warning_details=True)
+            if not report["reportedAt"]:
+                raise ValueError("Missing ReportDateTime")
+            instant = datetime.fromisoformat(report["reportedAt"].replace("Z", "+00:00"))
+            if instant.utcoffset() is None:
+                raise ValueError("ReportDateTime is missing its time zone")
+        except (ValueError, ET.ParseError) as exc:
+            raise ValueError(f"{source}: {exc}") from exc
+        groups = [group for group in report.pop("warningGroups") if group["type"] == MUNICIPAL_GROUP]
+        matches = []
+        for group in groups:
+            for item in group["details"]:
+                areas = [area for area in item["areas"] if area["code"] == area_code]
+                if areas:
+                    matches.append({**item, "areas": areas})
+        if matches:
+            coverage = "listed"
+        elif groups:
+            coverage = "area-unlisted"
+        else:
+            coverage = "municipal-group-absent"
+        row = {**report, "source": source, "coverage": coverage, "items": matches}
+        timeline.append((instant, source, row))
+    timeline.sort(key=lambda row: (row[0], row[1]))
+    return {"areaCode": area_code, "group": MUNICIPAL_GROUP, "reports": [row[2] for row in timeline]}
+
+
+def read_documents(names):
+    for name in names or ["-"]:
+        if name == "-":
+            yield "<stdin>", sys.stdin.buffer.read()
+        else:
+            yield name, Path(name).read_bytes()
+
+
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument(
-        "file", nargs="?", type=argparse.FileType("rb"), default=sys.stdin.buffer,
-        help="saved XML file (default: standard input)",
-    )
-    parser.add_argument(
+    parser.add_argument("files", nargs="*", help="saved XML files (default: standard input)")
+    modes = parser.add_mutually_exclusive_group()
+    modes.add_argument(
         "--warning-details", action="store_true",
         help="include the original area, kind and status fields of each meteorological warning item",
     )
+    modes.add_argument(
+        "--municipal-history", metavar="AREA_CODE",
+        help="order reports by issue time and show the exact municipal area's warning items",
+    )
     args = parser.parse_args()
+    if args.municipal_history is None and len(args.files) > 1:
+        parser.error("multiple files require --municipal-history")
     try:
-        result = inspect_document(ET.parse(args.file).getroot(), warning_details=args.warning_details)
+        if args.municipal_history is not None:
+            result = municipal_history(read_documents(args.files), args.municipal_history)
+        else:
+            source = args.files[0] if args.files and args.files[0] != "-" else sys.stdin.buffer
+            result = inspect_document(ET.parse(source).getroot(), warning_details=args.warning_details)
     except (ET.ParseError, ValueError, OSError) as error:
         parser.exit(1, f"Cannot inspect XML: {error}\n")
     print(json.dumps(result, ensure_ascii=False, indent=2))
