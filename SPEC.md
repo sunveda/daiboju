@@ -333,7 +333,7 @@ python3 scripts/archive_jma.py capture "$archive" weather "$title" --backfill --
 
 Both feeds share the download queue and the per-poll report limit. A regular capture can finish downloading older entries after the backfill run exits. Each feed keeps its own validator, and overlapping report URLs are saved once. Backfill writes to the local replay archive.
 
-On 2026-11-29 this procedure saved an [R06 heavy-rain report](https://www.data.jma.go.jp/developer/xml/data/20261129010554_0_VPWW55_260000.xml) with information-kind version `1.5_0`. The four groups contained 1, 2, 7 and 26 items. The saved bytes had SHA-256 `244d2caca088ff95a9e155befa4a1109ce6104021cc23efa69d24a52ffc5bf74`. These are properties of that specific report. The collector runs locally, independently of the listener. The Kanagawa exercise below covers one version and one issuance state. Broader version-specific mapping and live routing remain open.
+On 2026-11-29 this procedure saved an [R06 heavy-rain report](https://www.data.jma.go.jp/developer/xml/data/20261129010554_0_VPWW55_260000.xml) with information-kind version `1.5_0`. The four groups contained 1, 2, 7 and 26 items. The saved bytes had SHA-256 `244d2caca088ff95a9e155befa4a1109ce6104021cc23efa69d24a52ffc5bf74`. These are properties of that specific report. The collector runs locally, independently of the listener. The Kanagawa exercises below cover one version of the heavy-rain format. Broader version-specific mapping and live routing remain open.
 
 ## 13. Sources
 
@@ -368,6 +368,14 @@ python3 scripts/build_jma_rain_drill.py /tmp/VPWW55_JPTF_170925.xml | diff - api
 ```
 
 The generator verifies the original XML's SHA-256 before projecting its fields. The drill decoder accepts the documented whole-prefecture issuance. Partial-area warnings, different versions, updates and cancellations still require their own geographic and lifecycle mappings before a live weather adapter can use them. The normalized live ingest path drops exercise events.
+
+Choose **Preview JMA’s Kanagawa municipal heavy-rain exercise** to inspect any of the 35 municipal forecast areas across eight VPWW55 bulletins. At 09:28 JST, northern Yokohama rises to level 4 while Miura and Manazuru continue at level 3. All areas reach level 5 at 09:30 and return to their respective earlier levels at 09:32. The original Japanese warning and status accompany each preview. Levels 3 through 5 produce English and Japanese previews of both drill stages. Level 2 and the 09:38 cancellation produce zero stages. Municipal previews deliver zero messages, including to subscribers enrolled in prefecture-wide drills.
+
+The municipal generator verifies each source XML against its pinned SHA-256. To reproduce all 280 area and bulletin combinations from the same official ZIP, run
+
+```sh
+python3 scripts/build_jma_rain_drill.py --municipal-timelines 20260323_sample_timeline_heavyrain.zip | diff - api/_lib/jma-rain-timelines.json
+```
 
 ### Replay municipal warning history
 

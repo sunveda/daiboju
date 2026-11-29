@@ -103,6 +103,9 @@ for (const [key, label] of Object.entries(scenarios)) {
     $('scen').append(group);
   } else if (bulletins[key]) {
     const group = Object.assign(document.createElement('div'), { className: 'bulletin-choice' });
+    b.id = key + '-preview';
+    group.setAttribute('role', 'group');
+    group.setAttribute('aria-labelledby', b.id);
     const select = Object.assign(document.createElement('select'), { id: key + '-bulletin' });
     const groups = municipalTimelines[key];
     const label = Object.assign(document.createElement('label'), { htmlFor: select.id, textContent: 'Exercise bulletin · 17 February 2026 (JST)' });

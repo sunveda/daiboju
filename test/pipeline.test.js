@@ -534,3 +534,46 @@ test('the protected typhoon forecast uses the selected area and never dispatches
   assert.deepEqual(daito.forecast.area.cumulative, [100, 100, 100, 100, 100]);
   assert.deepEqual(daito.events, []);
 });
+
+test('municipal heavy-rain previews follow each area through escalation, downgrade and cancellation', async () => {
+  const scenario = 'jma-kanagawa-municipal-rain';
+  const catalog = await drill.GET().json();
+  const groups = catalog.municipalTimelines[scenario];
+  assert.equal(new Set(groups.flatMap(g => g.areas.map(a => a.code))).size, 35);
+  const signup = await subscribe.POST(post('/api/subscribe', {
+    channel: 'email', contact: 'rain-drill@example.com', lang: 'en', pref: '14', drill: true,
+  }));
+  assert.equal(signup.ok, true);
+  const run = (bulletinId, areaCode) =>
+    drill.POST(post('/api/drill', { secret: 'drill-secret', scenario, bulletinId, areaCode }));
+  const bulletins = catalog.bulletins[scenario];
+  assert.deepEqual(bulletins.map(b => [b.previousLevel, b.level]), [
+    [null, 2], [2, 3], [3, 4], [4, 5], [5, 4], [4, 3], [3, 2], [2, null],
+  ]);
+  for (const bulletin of bulletins) {
+    const result = await (await run(bulletin.id)).json();
+    assert.deepEqual(result.bulletin, bulletin);
+    assert.equal(bulletin.municipality.code, '1410011');
+    assert.deepEqual(result.deliveries, []);
+    if (bulletin.level === null || bulletin.level < 3) {
+      assert.deepEqual([result.events, result.previews], [[], []]);
+    } else {
+      assert.deepEqual(result.events.map(e => [e.hazard, e.stage, e.drill]), [['rain', 1, true], ['rain', 2, true]]);
+      assert.deepEqual(result.previews.map(p => [p.stage, p.lang]), [[1, 'en'], [1, 'ja'], [2, 'en'], [2, 'ja']]);
+      assert.match(result.previews[0].text, /Northern Yokohama · heavy rain/);
+    }
+  }
+  const escalated = 'VPWW55_JPTF_170928.xml';
+  for (const code of ['1421000', '1438300']) {
+    const result = await (await run(escalated, code)).json();
+    assert.deepEqual([result.bulletin.level, result.bulletin.status], [3, '継続']);
+    const followup = result.previews.find(p => p.stage === 2 && p.lang === 'en');
+    assert.equal(followup.action, 'prepare');
+    const saved = await (await guidance.GET(get('/api/guidance?' + new URL(followup.link).searchParams))).json();
+    assert.equal(saved.area.municipality.code, code);
+    assert.deepEqual(result.deliveries, []);
+  }
+  assert.equal(bulletins.at(-1).status, '解除');
+  assert.equal((await run('VPWW56_JPTF_170928.xml', '1410011')).status, 400);
+  assert.equal((await run(escalated, '14')).status, 400);
+});
