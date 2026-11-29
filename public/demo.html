@@ -91,6 +91,7 @@ const { scenarios, bulletins = {}, municipalTimelines = {}, forecastAreas = {}, 
   $('status').textContent = `The Daiboju API is not reachable (${err.message}). Drills need a deployed API.`;
   return { scenarios: {} };
 });
+let activeFollowedReplay = null;
 if (municipalFollow) {
   const select = $('follow-bulletin');
   const summary = $('follow-status');
@@ -99,6 +100,12 @@ if (municipalFollow) {
   $('follow-archive').hidden = false;
   $('follow-heading').textContent = `Following saved ${municipalFollow.hazard} bulletins · ${municipalFollow.areaCode}`;
   summary.textContent = 'Reading the local archive…';
+  function invalidateReplay() {
+    if (activeFollowedReplay) {
+      clearResults();
+      $('status').textContent = 'The previously selected bulletin is no longer available to replay.';
+    }
+  }
   async function refresh() {
     if (loading) return;
     loading = true;
@@ -117,10 +124,12 @@ if (municipalFollow) {
         }
         select.value = rows.some(row => row.id === previous) ? previous : '';
       }
+      if (activeFollowedReplay && !rows.some(row => row.id === activeFollowedReplay.id)) invalidateReplay();
       displayedIds = ids;
       $('follow-choices').hidden = !rows.length;
       summary.textContent = `${data.municipality ?? data.areaCode} · ${data.start} to ${data.end} JST · ${rows.length} saved for this area · ${data.pendingDownloads} pending for this product · checked ${formatJst(Date.now())} JST`;
     } catch {
+      invalidateReplay();
       displayedIds = '';
       select.replaceChildren();
       $('follow-choices').hidden = true;
@@ -234,6 +243,7 @@ for (const [key, label] of Object.entries(scenarios)) {
 }
 
 function clearResults() {
+  activeFollowedReplay = null;
   $('forecast-origin').hidden = true;
   $('forecast').hidden = true;
   $('forecast-periods').open = false;
@@ -276,10 +286,13 @@ function showForecast(forecast) {
 async function run(scenario, button, selection = {}) {
   document.querySelectorAll('.scen button, .scen select').forEach((b) => (b.disabled = true));
   clearResults();
+  const followedReplay = scenario === 'jma-follow-municipality' ? { id: selection.bulletinId } : null;
+  activeFollowedReplay = followedReplay;
   $('status').textContent = `Running “${button.textContent}”…`;
   try {
     const res = await fetch(API + '/api/drill', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ secret: $('secret').value, scenario, ...selection }), signal: AbortSignal.timeout(90000) });
     const r = await res.json();
+    if (followedReplay && activeFollowedReplay !== followedReplay) return;
     if (!res.ok) throw new Error(r.error);
     if (r.forecastNotice) {
       const f = r.forecastNotice;
@@ -315,6 +328,7 @@ async function run(scenario, button, selection = {}) {
         <br><a class="small" href="${esc(safeLink(p.link))}" target="_blank" rel="noopener">Open the link they receive →</a></div>`);
     }
   } catch (err) {
+    if (followedReplay && activeFollowedReplay !== followedReplay) return;
     $('status').textContent = `Error: ${err.message}`;
   } finally {
     document.querySelectorAll('.scen button, .scen select').forEach((b) => (b.disabled = false));
