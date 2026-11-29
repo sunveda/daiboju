@@ -77,6 +77,16 @@ def inspect_document(root, *, warning_details=False):
 MUNICIPAL_GROUP = "気象警報・注意報（市町村等）"
 
 
+def report_instant(report):
+    issued = report["reportedAt"]
+    if not issued:
+        raise ValueError("Expected a ReportDateTime with a time zone")
+    instant = datetime.fromisoformat(issued.replace("Z", "+00:00"))
+    if instant.utcoffset() is None:
+        raise ValueError("Expected a ReportDateTime with a time zone")
+    return instant
+
+
 def municipal_history(documents, area_code):
     """Replay the municipal entries actually reported, including explicit gaps."""
     if len(area_code) != 7 or not area_code.isascii() or not area_code.isdigit():

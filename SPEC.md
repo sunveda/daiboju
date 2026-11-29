@@ -473,3 +473,16 @@ To replay another municipality from saved normal R06 heavy-rain bulletins, run `
 Choose **Replay archived JMA landslide history · 名護市 (4720900)** in the drill console. The 11 Okinawa Meteorological Observatory reports cover 27–28 November 2026. On the 27th at 03:42 JST, Nago went directly from a level 2 advisory to a level 4 landslide warning. Selecting this issuance previews both alert stages. The 13:47 downgrade and the following day’s 16:02 cancellation show the source status with zero stages. All selections produce zero deliveries. [JMA issuance](https://www.data.jma.go.jp/developer/xml/data/20261126184245_0_VPWW56_471000.xml) · [Downgrade](https://www.data.jma.go.jp/developer/xml/data/20261127044733_0_VPWW56_471000.xml) · [Cancellation](https://www.data.jma.go.jp/developer/xml/data/20261128070213_0_VPWW56_471000.xml)
 
 For another area, run `npm run dev -- --landslide-history AREA_CODE REPORT.xml [REPORT.xml ...]` with saved VPWW56 reports, then select the locally loaded history in the console. Each file must explicitly list the municipality. The November fixture contains the original XML files, with each filename matching its JMA distribution URL. [JMA XML feed guide](https://xml.kishou.go.jp/xmlpull.html)
+
+### Inspect prefectural weather flashes and record rainfall
+
+Capture the two weather feed titles below, then query the archive by Japan Standard Time issue date. The optional second date includes reports through the end of that day. Each result keeps its original XML URL, publication type, headline, area codes, and observations. Pending counts cover all dates for each product because a pending XML file has no verified issue date.
+
+```sh
+python3 scripts/archive_jma.py capture "$archive" weather 府県気象防災速報 記録的短時間大雨情報 --backfill --limit 10
+python3 scripts/archive_jma.py weather-flashes "$archive" 2026-11-27
+```
+
+The 27 November 2026 Okinawa reports show why the headline tag matters. At 03:48 JST, JMA reported a rainband forecast for northern Okinawa Main Island (471020). At 04:08 it reported rainband formation in that area. Both appear under the same feed title. The archive displays each report in issue order and preserves the event time from its body. [Forecast XML](https://www.data.jma.go.jp/developer/xml/data/20261126184841_0_VPBS50_471000.xml) · [Formation XML](https://www.data.jma.go.jp/developer/xml/data/20261126190843_0_VPBS50_471000.xml)
+
+For record rain, the Bihoro sample includes an estimated one-hour total near the municipality (about 100 mm) and a station measurement (93 mm). Each retains its source, time, unit and qualifier. Older VPOA50 bulletins carry the amounts in Japanese headline text. The command also displays snowfall measurements and keeps the original headline for products without a recognized observation field. This is a read-only view of archived bulletins. Live weather alert delivery remains open in §12.1. [JMA sample archive](https://xml.kishou.go.jp/jmaxml_20261118_Samples.zip)
