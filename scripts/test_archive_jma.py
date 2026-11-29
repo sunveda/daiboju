@@ -101,6 +101,93 @@ class ArchiveTests(unittest.TestCase):
             self.assertEqual(calls, [(FEEDS["weather"], "fixture-mtime"), (LONG_FEEDS["weather"], "history")])
             self.assertEqual(self.downloads, [R1, R2])
 
+    def test_current_reports_precede_backfill_after_restart_and_304(self):
+        third, fourth = BASE + "/data/C.xml", BASE + "/data/D.xml"
+        fast, long_feed = FEEDS["weather"], LONG_FEEDS["weather"]
+        snapshot = []
+        version = "fast-1"
+
+        def request(url, modified=None):
+            if url == fast:
+                return (None if modified == version else atom(snapshot)), version
+            if url == long_feed:
+                return atom([(TITLE, R1), (TITLE, R2), (TITLE, third)]), "long-1"
+            return self.request(url, modified)
+
+        capture(self.db, "weather", TITLE, request=request, backfill=True)
+        # A newer report and a URL already queued from backfill both enter the fast feed.
+        snapshot.extend([(TITLE, fourth), (TITLE, third)])
+        version = "fast-2"
+        result = capture(self.db, "weather", TITLE, request=request)
+        self.assertIn(result["saved"][0], (third, fourth))
+        with closing(open_archive(self.path)) as reopened:
+            capture(reopened, "weather", TITLE, request=request)
+            capture(reopened, "weather", TITLE, request=request)
+        self.assertEqual(self.downloads[0], R1)
+        self.assertCountEqual(self.downloads[1:3], [third, fourth])
+        self.assertEqual(self.downloads[3:], [R2])
+
+    def test_rotated_and_failed_fast_reports_leave_room_for_other_work(self):
+        third = BASE + "/data/C.xml"
+        capture(self.db, "weather", TITLE, request=self.request)
+        self.feed = atom([(TITLE, third)])
+        attempts = []
+
+        def interrupted(url, modified=None):
+            if url == third:
+                attempts.append(url)
+                raise OSError("interrupted")
+            return self.request(url, modified)
+
+        # R2 has left the fast feed but is still queued. C receives the next slot.
+        result = capture(self.db, "weather", TITLE, request=interrupted)
+        self.assertEqual(result["errors"], [{"url": third, "message": "interrupted"}])
+        self.assertEqual(result["pending"], 2)
+        self.feed = None
+        self.assertEqual(capture(self.db, "weather", TITLE, request=interrupted)["saved"], [R2])
+        self.assertEqual(attempts, [third])
+        self.assertEqual(capture(self.db, "weather", TITLE, request=self.request)["saved"], [third])
+
+    def test_refreshing_one_title_preserves_other_titles_fast_snapshots(self):
+        third, fourth = BASE + "/data/C.xml", BASE + "/data/D.xml"
+        self.feed = atom([(TITLE, R1), (LANDSLIDE, third)])
+        # Backfill was queued before either live URL.
+        with self.db:
+            self.db.executemany("INSERT INTO entries(feed,title,url) VALUES(?,?,?)",
+                                [("weather", TITLE, R2), ("weather", TITLE, fourth)])
+        both = [TITLE, LANDSLIDE]
+        self.assertEqual(capture(self.db, "weather", both, request=self.request)["saved"], [R1])
+        self.assertEqual(capture(self.db, "weather", TITLE, request=self.request)["saved"], [R2])
+        # Both titles have the same validator. A 304 must retain LANDSLIDE's fast URL.
+        self.feed = None
+        self.assertEqual(capture(self.db, "weather", both, request=self.request)["saved"], [third])
+
+    def test_pre_snapshot_archive_refreshes_fast_feed_once_and_keeps_backlog(self):
+        third = BASE + "/data/C.xml"
+        with self.db:
+            self.db.execute("DROP TABLE fast_entries")
+            self.db.executemany("INSERT INTO feeds VALUES(?,?,?)",
+                                [("weather", TITLE, "old-fast"), (LONG_FEEDS["weather"], TITLE, "old-long")])
+            self.db.executemany("INSERT INTO entries(feed,title,url) VALUES(?,?,?)",
+                                [("weather", TITLE, R1), ("weather", TITLE, R2)])
+            self.db.execute("INSERT INTO reports VALUES(?,?)", (R1, REPORT))
+        seen = []
+
+        def request(url, modified=None):
+            if url in (FEEDS["weather"], LONG_FEEDS["weather"]):
+                seen.append((url, modified))
+                if modified:
+                    return None, modified
+                return atom([(TITLE, third)]), "fast-with-snapshot"
+            return self.request(url, modified)
+
+        with closing(open_archive(self.path)) as reopened:
+            self.assertEqual(capture(reopened, "weather", TITLE, request=request, backfill=True)["saved"], [third])
+            self.assertEqual(capture(reopened, "weather", TITLE, request=request)["saved"], [R2])
+        self.assertEqual(seen, [(FEEDS["weather"], None), (LONG_FEEDS["weather"], "old-long"),
+                                (FEEDS["weather"], "fast-with-snapshot")])
+        self.assertEqual(self.downloads, [third, R2])
+
     def test_multiple_titles_share_one_refresh_limit_and_report_queue(self):
         third = BASE + "/data/landslide.xml"
         self.feed = atom([(TITLE, R1), (LANDSLIDE, R1), (LANDSLIDE, third),
