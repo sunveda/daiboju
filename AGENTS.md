@@ -15,7 +15,8 @@ Read `SPEC.md` first. The work queue is in SPEC.md §12.
 8. **Translations** of safety text need a native-speaker review before launch; mark machine-made ones with `// TODO(review)`.
 
 ## Commands
-- `npm test` · run the suite
+- `npm test` · run the Node 22 application tests
+- `python3 -m unittest discover -s scripts -p 'test_*.py' -v` · run the offline JMA inspector tests
 - `npm run dev` · local server on :3000 (the production server with in-memory store and dry-run channels)
 - `./scripts/deploy-cloudrun.sh` · deploy to Cloud Run from Cloud Shell (see DEPLOY.md)
 - `npm run keys` · generate secrets
