@@ -168,18 +168,21 @@ async function initializeSignup() {
     typeof window.Notification?.requestPermission === 'function';
   const showInstallHelp = needsHomeScreen && Boolean(cfg.vapidPublicKey) && (cfg.channels.webpush || cfg.dryRun);
   $('iosPushHelp').hidden = !showInstallHelp;
-  let first = true;
-  for (const [key, c] of Object.entries(CH)) {
-    // Browser push cannot even be simulated without the server's VAPID key (the browser needs it to
-    // subscribe), and LINE sign-up is a dead end without the account's add-friend link.
-    const needs = { webpush: pushOk && Boolean(cfg.vapidPublicKey), line: Boolean(cfg.lineAddUrl) };
-    const available = (cfg.channels[key] || cfg.dryRun) && (needs[key] ?? true);
-    const id = `ch-${key}`;
-    const unavailable = key === 'webpush' && showInstallHelp ? 'install' : 'soon';
-    $('channels').insertAdjacentHTML('beforeend',
-      `<input type="radio" name="ch" id="${id}" value="${key}" ${available ? '' : 'disabled'} ${available && first ? 'checked' : ''}>
-       <label for="${id}"><svg class="i" aria-hidden="true"><use href="icons.svg#${c.icon}"/></svg>${c.text ? `<span data-text="${c.text}"></span>` : c.label}${available ? '' : `<small data-text="${unavailable}"></small>`}</label>`);
-    if (available) first = false;
+  function renderChannels(previous) {
+    $('channels').replaceChildren();
+    let first = true;
+    for (const [key, c] of Object.entries(CH)) {
+      // Browser push cannot even be simulated without the server's VAPID key (the browser needs it to
+      // subscribe), and LINE sign-up is a dead end without the account's add-friend link.
+      const needs = { whatsapp: cfg.dryRun || cfg.whatsappLanguages?.includes(language) === true, webpush: pushOk && Boolean(cfg.vapidPublicKey), line: Boolean(cfg.lineAddUrl) };
+      const available = (cfg.channels[key] || cfg.dryRun) && (needs[key] ?? true);
+      const id = `ch-${key}`;
+      const unavailable = key === 'webpush' && showInstallHelp ? 'install' : 'soon';
+      $('channels').insertAdjacentHTML('beforeend',
+        `<input type="radio" name="ch" required id="${id}" value="${key}" ${available ? '' : 'disabled'} ${available && (previous ? key === previous : first) ? 'checked' : ''}>
+         <label for="${id}"><svg class="i" aria-hidden="true"><use href="icons.svg#${c.icon}"/></svg>${c.text ? `<span data-text="${c.text}"></span>` : c.label}${available ? '' : `<small data-text="${unavailable}"></small>`}</label>`);
+      if (available) first = false;
+    }
   }
   const channel = () => document.querySelector('input[name=ch]:checked')?.value;
   function syncContact() {
@@ -196,6 +199,7 @@ async function initializeSignup() {
   let renderResult;
   function syncLanguage() {
     language = $('lang').value || language;
+    renderChannels(channel());
     translatePage();
     $('pref').options[0].text = words.choose;
     syncContact();
