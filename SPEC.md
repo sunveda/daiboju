@@ -283,7 +283,7 @@ In priority order. Each item lists where to work and how to know it's done.
 9. **Scale the fan-out.** Sending is done inside one function call; fine for thousands. Beyond that, enqueue per-chunk jobs (Upstash QStash or Cloud Tasks) and keep stage 1 first.
 10. **WhatsApp templates** (see §8) and SMS cost controls.
 11. **Legal:** privacy policy page (APPI), terms, a clear "not an official warning service" statement, and contact.
-12. **Observability:** log delivery counts and Argon latency per event; alert the team if the service's `/health` shows `connected:false` for more than 2 minutes.
+12. **Observability:** Each processed stage writes an `alert_stage` JSON log with delivery counts and Argon timings. Alerting the team when the listener has been disconnected for over two minutes remains open. [Reading the stage metrics](DEPLOY.md#alert-stage-metrics)
 
 ---
 

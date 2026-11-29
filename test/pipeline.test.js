@@ -1,6 +1,6 @@
 import { test, beforeEach } from 'node:test';
 import assert from 'node:assert/strict';
-import { createHmac } from 'node:crypto';
+import { createHash, createHmac } from 'node:crypto';
 
 process.env.CHANNELS_DRY_RUN = '1';
 process.env.SIGNUP_OPEN = '1';
@@ -165,6 +165,51 @@ test('Argon: request shape, privacy, and fallback on bad output', async () => {
     globalThis.fetch = real;
     delete process.env.GEMINI_API_KEY;
   }
+});
+
+test('each stage logs its own delivery outcomes and model attempts using aggregate fields', async (t) => {
+  const { handleEvents } = await import('../api/_lib/pipeline.js');
+  const records = [];
+  t.mock.method(console, 'info', (line) => records.push(JSON.parse(line)));
+  const base = { id: 'internal-fixture', hazard: 'rain', drill: true, facts: {}, areas: [{ prefCode: '43', level: 4 }] };
+  for (const [contact, lang] of [['one@example.test', 'en'], ['two@example.test', 'ja'], ['three@example.test', 'ja']]) {
+    await subscribe.POST(post('/api/subscribe', { channel: 'email', contact, lang, pref: '43', drill: true }));
+  }
+  const priorKey = process.env.GEMINI_API_KEY;
+  process.env.GEMINI_API_KEY = 'offline-test';
+  t.after(() => {
+    if (priorKey === undefined) delete process.env.GEMINI_API_KEY;
+    else process.env.GEMINI_API_KEY = priorKey;
+  });
+  const output = { title: 'Fixture', argonError: 'extraneous model field', summary: 'Synthetic example', steps: ['One', 'Two'], avoid: [], sms: 'Fixture' };
+  const fetchCalls = t.mock.method(globalThis, 'fetch', async (_, options) => {
+    const input = JSON.parse(JSON.parse(options.body).contents[0].parts[0].text);
+    if (input.LANGUAGE.endsWith('(ja)')) return Response.json({ error: { message: 'fixture-error' } }, { status: 503 });
+    return Response.json({ candidates: [{ content: { parts: [{ text: JSON.stringify(output) }] } }] });
+  });
+  await handleEvents([1, 2, 2].map((stage) => ({ ...base, stage })));
+  assert.equal(fetchCalls.mock.callCount(), 2);
+  assert.equal(records.length, 3);
+  const empty = { attempts: 0, succeeded: 0, failed: 0, templateOnly: 0, totalMs: 0, maxMs: null };
+  const key = createHash('sha256').update(base.id).digest('hex');
+  assert.deepEqual(records[0], { metric: 'alert_stage', eventKey: key, hazard: 'rain', stage: 1, drill: true,
+    areas: 1, deliveries: { sent: 0, simulated: 3, gone: 0, error: 0 }, argon: empty });
+  const second = records[1];
+  assert.equal(second.eventKey, key);
+  assert.equal(second.stage, 2);
+  assert.deepEqual(second.deliveries, records[0].deliveries);
+  assert.equal(second.argon.attempts, 2);
+  assert.equal(second.argon.succeeded, 1);
+  assert.equal(second.argon.failed, 1);
+  assert.equal(second.argon.templateOnly, 0);
+  assert.ok(Number.isInteger(second.argon.maxMs) && second.argon.maxMs >= 0);
+  assert.ok(second.argon.totalMs >= second.argon.maxMs);
+  assert.deepEqual(records[2], { ...records[0], stage: 2, areas: 0,
+    deliveries: { sent: 0, simulated: 0, gone: 0, error: 0 } });
+  delete process.env.GEMINI_API_KEY;
+  await handleEvents([{ ...base, id: 'another', stage: 2 }]);
+  assert.deepEqual(records[3].argon, { ...empty, templateOnly: 2 });
+  assert.doesNotMatch(JSON.stringify(records), /@|internal-fixture|fixture-error|Fixture|unsubscribe/);
 });
 
 test('LINE: signature check, code linking, STOP deletes', async () => {

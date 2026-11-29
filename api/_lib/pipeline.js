@@ -3,6 +3,7 @@
 //   Stage 2 (once severity is known): rules decide the action, Argon explains it in each
 //            language, and the message links to /go for the route to the nearest safe place.
 // Guidance is generated once per (event, prefecture, language), never per person.
+import { createHash } from 'node:crypto';
 import { store } from './store.js';
 import { prefByCode } from './areas.js';
 import { decideAction, isAlertable, scaleLabel } from './hazards.js';
@@ -17,10 +18,38 @@ export async function handleEvents(events, { baseUrl = '', publicUrl = process.e
   publicUrl = publicUrl.replace(/\/$/, '');
   const report = { events: [], deliveries: [], previews: [] };
   for (const event of events) {
+    const firstDelivery = report.deliveries.length;
+    const firstPreview = report.previews.length;
     const r = event.stage === 1 ? await stage1(event, baseUrl, report) : await stage2(event, baseUrl, publicUrl, report);
     report.events.push({ id: event.id, hazard: event.hazard, stage: event.stage, drill: Boolean(event.drill), ...r });
+    logStage(event, r.areas, report.deliveries.slice(firstDelivery), report.previews.slice(firstPreview));
   }
   return report;
+}
+
+// Write only aggregate values. Provider errors, contacts, message text and links stay out of the metrics.
+function logStage(event, areas, deliveries, previews) {
+  const counts = { sent: 0, simulated: 0, gone: 0, error: 0 };
+  for (const delivery of deliveries) counts[delivery.status]++;
+  const argon = { attempts: 0, succeeded: 0, failed: 0, templateOnly: 0, totalMs: 0, maxMs: null };
+  for (const { stage, guidance } of previews) {
+    if (stage !== 2) continue;
+    if (!Number.isFinite(guidance.ms)) {
+      argon.templateOnly++;
+      continue;
+    }
+    argon.attempts++;
+    if (Object.hasOwn(guidance, 'argonError')) argon.failed++;
+    else argon.succeeded++;
+    argon.totalMs += guidance.ms;
+    argon.maxMs = Math.max(argon.maxMs ?? 0, guidance.ms);
+  }
+  console.info(JSON.stringify({
+    metric: 'alert_stage',
+    eventKey: createHash('sha256').update(String(event.id)).digest('hex'),
+    hazard: event.hazard, stage: event.stage === 1 ? 1 : 2, drill: Boolean(event.drill),
+    areas, deliveries: counts, argon,
+  }));
 }
 
 async function stage1(event, baseUrl, report) {

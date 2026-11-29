@@ -54,7 +54,8 @@ export async function argonGuidance(ctx) {
   if (!apiKey) return fallback();
 
   const model = process.env.GEMINI_MODEL || 'gemini-4-argon';
-  const started = Date.now();
+  const started = performance.now();
+  const elapsedMs = () => Math.round(performance.now() - started);
   try {
     const res = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent`, {
       method: 'POST',
@@ -79,9 +80,10 @@ export async function argonGuidance(ctx) {
       .join('');
     const g = JSON.parse(text);
     if (!validGuidance(g)) throw new Error('invalid guidance shape');
-    return { ...g, action: ctx.action, by: model, ms: Date.now() - started };
+    const { title, summary, steps, avoid, sms } = g;
+    return { title, summary, steps, avoid, sms, action: ctx.action, by: model, ms: elapsedMs() };
   } catch (err) {
     console.warn(`[argon] fallback for ${ctx.event.id}/${ctx.pref.code}/${ctx.lang}: ${err.message}`);
-    return { ...fallback(), argonError: err.message };
+    return { ...fallback(), argonError: err.message, ms: elapsedMs() };
   }
 }
