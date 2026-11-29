@@ -4,17 +4,41 @@
 import { baseUrl, checkSecret, json, readJson } from './_lib/http.js';
 import { buildDrill, SCENARIOS } from './_lib/drills.js';
 import { handleEvents } from './_lib/pipeline.js';
+import typhoon from './_lib/jma-typhoon-sample.json' with { type: 'json' };
+
+const windScenario = 'jma-typhoon-wind-probability';
+const { areas: windAreas, ...windBulletin } = typhoon;
 
 export function GET() {
   const bulletins = Object.fromEntries(Object.entries(SCENARIOS).filter(([, s]) => s.bulletins)
     .map(([key, s]) => [key, s.bulletins]));
-  return json({ bulletins, scenarios: { ...Object.fromEntries(Object.entries(SCENARIOS).map(([k, v]) => [k, v.label])), 'p2p-latest': 'Replay the latest real earthquake report' } });
+  return json({
+    bulletins,
+    forecastAreas: { [windScenario]: windAreas.map(({code, name, district, districtCode}) =>
+      ({ code, name, district, districtCode })) },
+    scenarios: {
+      [windScenario]: 'Preview JMA’s typhoon wind probabilities',
+      ...Object.fromEntries(Object.entries(SCENARIOS).map(([key, scenario]) => [key, scenario.label])),
+      'p2p-latest': 'Replay the latest real earthquake report',
+    },
+  });
 }
 
 export async function POST(request) {
   const body = await readJson(request);
   if (!checkSecret(body?.secret, 'DRILL_SECRET')) return json({ error: 'Wrong drill secret' }, 401);
   if (typeof body.scenario !== 'string') return json({ error: 'Unknown scenario' }, 400);
+  if (body.scenario === windScenario) {
+    const area = windAreas.find(a => a.code === body.areaCode);
+    if (!area || Object.hasOwn(body, 'bulletinId')) return json({ error: 'Choose an area from the typhoon forecast' }, 400);
+    // VPTA50 contains forecast probabilities. It supplies no warning level for the alert pipeline.
+    return json({
+      ok: true,
+      forecast: { ...windBulletin, area, cumulativeHours: [24, 48, 72, 96, 120], intervalHours: 3 },
+      events: [], previews: [], deliveries: [],
+    });
+  }
+  if (Object.hasOwn(body, 'areaCode')) return json({ error: 'This scenario has no forecast area selector' }, 400);
   const choices = Object.hasOwn(SCENARIOS, body.scenario) && SCENARIOS[body.scenario].bulletins;
   const bulletin = choices ? choices.find(b => b.id === body.bulletinId) : undefined;
   if ((choices || Object.hasOwn(body, 'bulletinId')) && !bulletin) return json({ error: 'Choose a bulletin from this exercise' }, 400);

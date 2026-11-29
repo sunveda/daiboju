@@ -478,3 +478,33 @@ test('Yokohama landslide replay follows each published update through cancellati
   }
   assert.equal(bulletins.at(-1).status, '解除');
 });
+
+test('the protected typhoon forecast uses the selected area and never dispatches a warning', async () => {
+  const scenario = 'jma-typhoon-wind-probability';
+  const catalog = await drill.GET().json();
+  assert.equal(catalog.forecastAreas[scenario].length, 375);
+  const tanegashima = catalog.forecastAreas[scenario].find(a => a.code === '460031');
+  assert.equal(tanegashima.name, '種子島地方');
+  assert.ok(tanegashima.district);
+  const run = (args) => drill.POST(post('/api/drill', { secret: 'drill-secret', scenario, ...args }));
+  for (const args of [{}, { areaCode: '46' }, { areaCode: 460031 }, { areaCode: '460031', bulletinId: 'unrelated' },
+    { scenario: 'okinawa-typhoon', areaCode: '460031' }]) {
+    assert.equal((await run(args)).status, 400);
+  }
+  assert.equal((await run({ areaCode: '460031', secret: 'wrong' })).status, 401);
+  const signup = await subscribe.POST(post('/api/subscribe', {
+    channel: 'email', contact: 'wind-drill@example.com', lang: 'en', pref: '46', drill: true,
+  }));
+  assert.equal(signup.ok, true);
+  const { forecast, events, deliveries, previews } = await (await run({ areaCode: '460031' })).json();
+  assert.deepEqual([events, deliveries, previews], [[], [], []]);
+  assert.equal(forecast.storm, 'DAMREY');
+  assert.equal(forecast.area.name, '種子島地方');
+  assert.deepEqual(forecast.cumulativeHours, [24, 48, 72, 96, 120]);
+  assert.deepEqual(forecast.area.cumulative, [0, 93, 99, 99, 99]);
+  assert.equal(forecast.intervalHours, 3);
+  assert.deepEqual(forecast.area.threeHourly.slice(8, 13), [0, 5, 29, 60, 79]);
+  const daito = await (await run({ areaCode: '472000' })).json();
+  assert.deepEqual(daito.forecast.area.cumulative, [100, 100, 100, 100, 100]);
+  assert.deepEqual(daito.events, []);
+});
