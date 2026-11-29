@@ -3,7 +3,7 @@ import argparse
 import hashlib
 import json
 import re
-from datetime import datetime
+from datetime import datetime, timedelta, timezone
 import sys
 import zipfile
 import xml.etree.ElementTree as ET
@@ -64,15 +64,29 @@ DOWNGRADES = {"警報から注意報": (3, 2), "危険警報から警報": (4, 3
 OTHER_STATUSES = {"継続", "解除", "発表警報・注意報はなし"} | DOWNGRADES.keys()
 
 
-def archived_items(xml, hazard="rain"):
-    report = inspect_document(ET.fromstring(xml), warning_details=True)
+def outside_prefecture(report, municipalities, area_code):
+    # Only a known municipality group corroborated by an explicit prefectural scope
+    # can exclude a correction. Missing geography must not hide a relevant revision.
+    groups = [g for g in report["warningGroups"] if g["type"] == PREFECTURAL_GROUP]
+    if len(groups) != 1 or not groups[0]["details"]:
+        return False
+    prefixes = set()
+    for item in groups[0]["details"]:
+        if not item["areas"]:
+            return False
+        for area in item["areas"]:
+            code = area["code"]
+            if not re.fullmatch(r"[0-9]{6}", code or ""):
+                return False
+            prefixes.add(code[:2])
+    return area_code[:2] not in prefixes and all(code[:2] in prefixes for code in municipalities)
+
+
+def archived_items(report, hazard, archive_area=None):
     expected = {"title": PRODUCTS[hazard][0], "infoKind": "気象警報・注意報",
-                "infoKindVersion": "1.5_0", "infoType": "発表", "status": "通常"}
+                "infoKindVersion": "1.5_0"}
     if any(report.get(k) != v for k, v in expected.items()):
         raise ValueError(f"Expected a normally issued R06 {hazard} report (version 1.5_0)")
-    issued = report["reportedAt"]
-    if not issued or datetime.fromisoformat(issued.replace("Z", "+00:00")).utcoffset() is None:
-        raise ValueError("Expected a ReportDateTime with a time zone")
     groups = [g for g in report["warningGroups"] if g["type"] == MUNICIPAL_GROUP]
     if len(groups) != 1 or not groups[0]["details"]:
         raise ValueError("Expected one nonempty municipal warning group")
@@ -86,11 +100,27 @@ def archived_items(xml, hazard="rain"):
                 or not area["name"] or code in items):
             raise ValueError("Invalid or repeated municipal area")
         items[code] = (area, kind)
-    return issued, items
+    if report["infoType"] != "発表" or report["status"] != "通常":
+        if not archive_area or not outside_prefecture(report, items, archive_area):
+            raise ValueError(f"Expected a normally issued R06 {hazard} report (version 1.5_0)")
+    return items
+
+
+def report_instant(report):
+    issued = report["reportedAt"]
+    if not issued:
+        raise ValueError("Expected a ReportDateTime with a time zone")
+    instant = datetime.fromisoformat(issued.replace("Z", "+00:00"))
+    if instant.utcoffset() is None:
+        raise ValueError("Expected a ReportDateTime with a time zone")
+    return instant
 
 
 def archived_warnings(xml):
-    issued, items = archived_items(xml)
+    report = inspect_document(ET.fromstring(xml), warning_details=True)
+    report_instant(report)
+    issued = report["reportedAt"]
+    items = archived_items(report, "rain")
     warnings = []
     for code, (area, kind) in items.items():
         if kind["status"] in OTHER_STATUSES:
@@ -112,11 +142,26 @@ def warning_level(kind, hazard):
 
 def archived_timeline(documents, area_code, hazard="rain"):
     """Preserve each selected report's stated current and previous kind for one area."""
+    return project_timeline(((None, xml) for xml in documents), area_code, hazard)
+
+
+def project_timeline(documents, area_code, hazard, jst_dates=None):
+    """An archive window may include bulletins for other municipalities."""
     rows = {}
     municipality = None
-    for xml in documents:
-        issued, items = archived_items(xml, hazard)
+    jst = timezone(timedelta(hours=9))
+    unlisted = 0
+    for source, xml in documents:
+        report = inspect_document(ET.fromstring(xml), warning_details=True)
+        instant = report_instant(report)
+        if jst_dates and not jst_dates[0] <= instant.astimezone(jst).date() <= jst_dates[1]:
+            continue
+        issued = report["reportedAt"]
+        items = archived_items(report, hazard, area_code if jst_dates else None)
         if area_code not in items:
+            if jst_dates:
+                unlisted += 1
+                continue
             raise ValueError(f"Area {area_code} is absent from report at {issued}")
         area, kind = items[area_code]
         if municipality and area != municipality:
@@ -141,15 +186,23 @@ def archived_timeline(documents, area_code, hazard="rain"):
                     raise ValueError("Warning kinds conflict with the reported downgrade")
             level = None if status == "解除" else reported_level
         digest = hashlib.sha256(xml).hexdigest()
-        instant = datetime.fromisoformat(issued.replace("Z", "+00:00"))
-        if instant in rows and rows[instant]["id"] != digest:
-            raise ValueError(f"Conflicting municipal reports at {issued}")
+        if instant in rows:
+            if rows[instant]["id"] != digest:
+                raise ValueError(f"Conflicting municipal reports at {issued}")
+            continue
         rows[instant] = {"id": digest, "sourceSha256": digest, "issuedAt": issued,
                          "warning": kind["name"], "code": kind["code"], "status": status,
                          "level": level, "previousLevel": previous}
+        if source:
+            rows[instant]["sourceUrl"] = source
     if not rows:
+        if jst_dates:
+            raise ValueError(f"No saved {hazard} report lists {area_code} in the selected JST dates")
         raise ValueError("Provide one or more archived municipal reports")
-    return {"municipality": municipality, "bulletins": [rows[t] for t in sorted(rows)]}
+    history = {"municipality": municipality, "bulletins": [rows[t] for t in sorted(rows)]}
+    if jst_dates:
+        history["unlistedReports"] = unlisted
+    return history
 
 
 if __name__ == "__main__":
