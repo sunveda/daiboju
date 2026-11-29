@@ -62,6 +62,7 @@ if (new URLSearchParams(location.search).has('drill')) {
       <span class="num" aria-hidden="true">3</span>
       <legend data-text="delivery" class="label" style="float:left;padding:0">How to reach you</legend>
       <div class="channels" id="channels"></div>
+      <p class="small" id="channelNotice" role="status" hidden></p>
     </fieldset>
 
     <details id="iosPushHelp" class="small" hidden>
@@ -196,17 +197,27 @@ async function initializeSignup() {
     $('contact').placeholder = [words[field], example].filter(Boolean).join(' · ');
     $('contactLabel').textContent = words[field];
   }
+  let preferredChannel;
   let renderResult;
   function syncLanguage() {
     language = $('lang').value || language;
-    renderChannels(channel());
+    renderChannels(preferredChannel);
+    preferredChannel ??= channel();
     translatePage();
+    const notice = $('channelNotice');
+    notice.hidden = Boolean(channel());
+    notice.textContent = notice.hidden ? '' : preferredChannel === 'whatsapp' ? words.whatsappUnavailable : words.noChannel;
     $('pref').options[0].text = words.choose;
     syncContact();
     renderResult?.();
   }
   $('lang').addEventListener('change', syncLanguage);
-  $('channels').addEventListener('change', syncContact);
+  $('channels').addEventListener('change', () => {
+    preferredChannel = channel();
+    $('channelNotice').hidden = true;
+    $('channelNotice').textContent = '';
+    syncContact();
+  });
   syncLanguage();
   if (params.has('drill')) { $('drillBox').hidden = false; $('drill').checked = true; $('drill').disabled = drillOnly; }
 
@@ -261,6 +272,7 @@ async function initializeSignup() {
       if (!res.ok) {
         if (res.status === 429) failure = 'limited';
         else if (res.status === 403) failure = 'closed';
+        else if (data.error === 'WhatsApp unavailable for this language') failure = 'whatsappUnavailable';
         else if (data.error === 'Invalid contact for this channel') failure = 'invalid';
         throw new Error();
       }
