@@ -1,4 +1,5 @@
 // Shared by POST /api/ingest (remote listener) and the in-process listener in server.mjs.
+import { smsBudgetCounts } from './sms-budget.js';
 import { fromP2P, HAZARDS } from './hazards.js';
 import { handleEvents } from './pipeline.js';
 import { store } from './store.js';
@@ -22,6 +23,7 @@ export async function ingest(body, { baseUrl }) {
   return {
     ok: true,
     events: report.events,
+    ...smsBudgetCounts(report.deliveries),
     sent: report.deliveries.filter((d) => d.status === 'sent').length,
     simulated: report.deliveries.filter((d) => d.status === 'simulated').length,
     failed: report.deliveries.filter((d) => d.status === 'error').length,

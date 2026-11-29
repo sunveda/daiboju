@@ -64,6 +64,18 @@ function upstashStore(url, token) {
   }
   return {
     kind: 'upstash',
+    async reserveDailySegments(key, segments, limit) {
+      // One atomic check and reservation for all instances. Dated keys survive until after UTC rollover.
+      const result = await cmd('EVAL', `
+        local used = tonumber(redis.call('GET', KEYS[1]) or '0')
+        local amount = tonumber(ARGV[1])
+        if used + amount > tonumber(ARGV[2]) then return 0 end
+        redis.call('INCRBY', KEYS[1], amount)
+        redis.call('EXPIRE', KEYS[1], 172800)
+        return 1`, 1, key, segments, limit);
+      if (result !== 0 && result !== 1) throw new Error('Invalid SMS counter response');
+      return result === 1;
+    },
     get: (k) => cmd('GET', k),
     async set(k, v, { ex, nx } = {}) {
       const args = ['SET', k, v];
