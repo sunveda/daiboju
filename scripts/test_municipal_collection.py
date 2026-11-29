@@ -61,7 +61,9 @@ OpenerDirector.open = open_fixture
 """)
                 database = directory / "municipal archive.sqlite"
                 env = {**os.environ, "PYTHONPATH": folder, "PORT": "0", "CHANNELS_DRY_RUN": "1",
-                       "DRILL_SECRET": "test-municipal", "GEMINI_API_KEY": ""}
+                       "DRILL_SECRET": "test-municipal", "GEMINI_API_KEY": "",
+                       "UPSTASH_REDIS_REST_URL": "", "UPSTASH_REDIS_REST_TOKEN": "",
+                       "KV_REST_API_URL": "", "KV_REST_API_TOKEN": ""}
                 command = ["node", "scripts/dev.mjs", "--collect-and-follow", str(database),
                            hazard, "4720900", "2026-11-27"]
                 log = directory / "console.log"
