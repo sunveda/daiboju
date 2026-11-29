@@ -88,6 +88,8 @@ def remember_feed(db, feed, titles, url, request):
         if root.tag != ATOM + "feed":
             raise ValueError("Expected a JMA Atom feed")
         if fast:
+            db.executemany("DELETE FROM feeds WHERE feed=? AND title=?",
+                           ((feed, title) for title in titles))
             db.executemany("DELETE FROM fast_entries WHERE feed=? AND title=?",
                            ((feed, title) for title in titles))
         for entry in root.findall(ATOM + "entry"):
@@ -143,7 +145,9 @@ def capture(db, feed, title, limit=1, request=fetch, *, backfill=False):
     urls = db.execute(
         f"""SELECT e.url FROM entries e LEFT JOIN fast_entries f USING(feed,title,url)
             {pending} GROUP BY e.url
-            ORDER BY MAX(e.attempted), MAX(f.url IS NOT NULL) DESC, MIN(e.rowid) LIMIT ?""",
+            ORDER BY MAX(e.attempted),
+                     CASE WHEN MAX(e.attempted)=0 THEN MAX(f.url IS NOT NULL) ELSE 0 END DESC,
+                     MIN(e.rowid) LIMIT ?""",
         (*params, limit),
     ).fetchall()
     for (url,) in urls:

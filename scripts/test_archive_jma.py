@@ -167,7 +167,8 @@ class ArchiveTests(unittest.TestCase):
         with self.db:
             self.db.execute("DROP TABLE fast_entries")
             self.db.executemany("INSERT INTO feeds VALUES(?,?,?)",
-                                [("weather", TITLE, "old-fast"), (LONG_FEEDS["weather"], TITLE, "old-long")])
+                                [("weather", TITLE, "old-fast"), ("weather", LANDSLIDE, "untouched"),
+                                 (LONG_FEEDS["weather"], TITLE, "old-long")])
             self.db.executemany("INSERT INTO entries(feed,title,url) VALUES(?,?,?)",
                                 [("weather", TITLE, R1), ("weather", TITLE, R2)])
             self.db.execute("INSERT INTO reports VALUES(?,?)", (R1, REPORT))
@@ -184,9 +185,18 @@ class ArchiveTests(unittest.TestCase):
         with closing(open_archive(self.path)) as reopened:
             self.assertEqual(capture(reopened, "weather", TITLE, request=request, backfill=True)["saved"], [third])
             self.assertEqual(capture(reopened, "weather", TITLE, request=request)["saved"], [R2])
+            self.assertEqual(reopened.execute("SELECT title,modified FROM feeds WHERE feed='weather'").fetchall(),
+                             [(LANDSLIDE, "untouched")])
         self.assertEqual(seen, [(FEEDS["weather"], None), (LONG_FEEDS["weather"], "old-long"),
                                 (FEEDS["weather"], "fast-with-snapshot")])
         self.assertEqual(self.downloads, [third, R2])
+
+    def test_tied_retries_keep_queue_order_even_if_only_the_second_is_current(self):
+        self.feed = atom([(TITLE, R2)])
+        with self.db:
+            self.db.executemany("INSERT INTO entries(feed,title,url,attempted) VALUES(?,?,?,?)",
+                                [("weather", TITLE, R1, 42), ("weather", TITLE, R2, 42)])
+        self.assertEqual(capture(self.db, "weather", TITLE, request=self.request)["saved"], [R1])
 
     def test_multiple_titles_share_one_refresh_limit_and_report_queue(self):
         third = BASE + "/data/landslide.xml"
