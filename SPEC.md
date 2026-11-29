@@ -225,7 +225,7 @@ Changing this table is a **safety decision**: get it reviewed by someone with di
 3. Rank by straight-line distance, show the top 3 with a **Google Maps walking-directions link** (`https://www.google.com/maps/dir/?api=1&destination=lat,lng&travelmode=walking`; no API key needed).
 4. Fallback: Google Maps search for 避難場所.
 
-**Verify:** that GSI tiles allow cross-origin requests from the deployed domain, and the exact property names for the site name and address (the code tries `name`, `名称`, `施設・場所名` and `address`, `住所`, `所在地`). The build environment could not reach GSI.
+**Checked 2026-11-29.** A Chromium page at `https://sunveda.tech/app/daiboju/` fetched the fixed [Tokyo earthquake tile](https://cyberjapandata.gsi.go.jp/xyz/skhb04/10/909/403.geojson) as a CORS response with HTTP 200. All 1,233 points in that response had `name` and `address` properties. The [GSI catalogue](https://maps.gsi.go.jp/development/ichiran.html#skhb) documents zoom 10 and the hazard-specific layers. This check covers client access and property names for that tile. Current availability of a particular site depends on local conditions.
 
 ---
 
@@ -272,8 +272,8 @@ The same files are served at **https://sunveda.tech/app/daiboju/** (GitHub Pages
 
 In priority order. Each item lists where to work and how to know it's done.
 
-1. **JMA weather adapter (typhoon, heavy rain, landslide, volcano).** Today only drills produce non-earthquake events. Poll the JMA XML feed `https://www.data.jma.go.jp/developer/xml/feed/extra.xml` (Atom; 随時 feed) from the listener every 60 s, fetch new 気象警報・注意報 / 土砂災害警戒情報 / 記録的短時間大雨情報 / 噴火警報 entries, and convert to internal events (§5) with a 警戒レベル: 大雨特別警報 → 5, 土砂災害警戒情報 → 4, 大雨警報・洪水警報 → 3. Post `{events:[…]}` to `/api/ingest`. Done when a real warning produces stage 1 + 2 in the drill console. *Verify the feed URL and XML structure first.*
-2. **Verify the external assumptions** in §7 and §9 (thinking level spelling, GSI CORS and property names). Verified 2026-11-12 on Cloud Run: the P2P WebSocket `wss://api.p2pquake.net/v2/ws` connects.
+1. **JMA adapter for typhoon, heavy rain, landslide and volcano bulletins.** Poll the [随時 feed](https://www.data.jma.go.jp/developer/xml/feed/extra.xml) for weather warnings and the [地震火山 feed](https://www.data.jma.go.jp/developer/xml/feed/eqvol.xml) for volcanic warnings. Track new entries across polls and fetch each new report once. Select the supported report version and verify the area, warning level and issue/update/cancellation semantics against its JMA documentation before converting it to an internal event (§5). Acceptance requires replaying an official bulletin through both stages in the drill console. See the source inspection below.
+2. **Verify the external assumptions** in §7 and §9 (thinking level spelling still open, GSI CORS and property names checked in §9). Verified 2026-11-12 on Cloud Run: the P2P WebSocket `wss://api.p2pquake.net/v2/ws` connects.
 3. **Web push on real phones**, including iOS (requires "Add to Home Screen"). Show a short how-to on iOS.
 4. **Cancellation and updates.** When P2P sends `cancelled: true` (EEW or tsunami), send a short "cancelled / 解除" message to the same prefectures. When a tsunami warning is downgraded, send the new action.
 5. **Translate the sign-up page** (`index.html`) into the 7 template languages; the `/go` page is already done.
@@ -286,6 +286,12 @@ In priority order. Each item lists where to work and how to know it's done.
 12. **Observability:** log delivery counts and Argon latency per event; alert the team if the service's `/health` shows `connected:false` for more than 2 minutes.
 
 ---
+
+### Inspect weather bulletins locally
+
+Save a copy of the official [随時 Atom feed](https://www.data.jma.go.jp/developer/xml/feed/extra.xml) and inspect it with `python3 scripts/inspect_jma.py extra.xml`. The output lists exact titles and counts. For a linked report, run the same command with the saved report XML to see its publication status, information type, schema version and warning groups. The tool reads files or stdin and needs only Python 3. Run its offline fixtures with `python3 -m unittest discover -s scripts -p 'test_inspect_jma.py'`.
+
+On 2026-11-29 the feed contained H27, R06 and other warning formats at the same time. A [Niigata H27 bulletin](https://www.data.jma.go.jp/developer/xml/data/20261129014820_0_VPWW54_150000.xml) reported information-kind version `1.2_2` and separate warning groups for prefectural, subdivision and municipal areas. The listener still needs a supported-format and geographic matching policy, update/cancellation handling and deduplication before live delivery. JMA publishes volcanic bulletins in the earthquake/volcano feed. [JMA feed guide](https://xml.kishou.go.jp/xmlpull.html)
 
 ## 13. Sources
 
