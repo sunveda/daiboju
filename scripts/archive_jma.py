@@ -13,6 +13,7 @@ from contextlib import closing
 from datetime import date
 from http.client import HTTPException
 from pathlib import Path
+from tempfile import TemporaryDirectory
 from threading import Event, Thread
 from urllib.error import HTTPError
 from urllib.request import HTTPRedirectHandler, Request, build_opener
@@ -167,6 +168,31 @@ def validate_report(body):
         raise ValueError("Unknown XML encoding") from exc
     if kind != "report":
         raise ValueError("Expected a JMA report")
+
+
+def backup_archive(db, destination):
+    destination = Path(destination)
+    sidecars = ("-wal", "-shm", "-journal")
+    if destination.name.lower().endswith(sidecars):
+        raise ValueError("Choose a backup name other than a SQLite sidecar")
+    if os.path.lexists(destination):
+        raise FileExistsError(f"Backup destination already exists: {destination}")
+    for suffix in sidecars:
+        if os.path.lexists(str(destination) + suffix):
+            raise FileExistsError(f"Backup destination has a SQLite sidecar: {destination}{suffix}")
+    tables = {name for (name,) in db.execute("SELECT name FROM sqlite_schema WHERE type='table'")}
+    if not {"feeds", "entries", "reports"}.issubset(tables):
+        raise ValueError("Source is not a JMA collector archive")
+
+    with TemporaryDirectory(dir=destination.parent) as staging:
+        snapshot = Path(staging) / "archive.sqlite"
+        snapshot.touch(mode=0o600)
+        with closing(sqlite3.connect(snapshot)) as target:
+            db.backup(target, pages=256)
+            # Publish one self-contained file even when the collector uses WAL.
+            target.execute("PRAGMA journal_mode=DELETE").fetchone()
+        # An exclusive hard link also protects against another backup winning the race.
+        os.link(snapshot, destination)
 
 
 def verify_reports(db, *, sha256=False):
@@ -367,6 +393,9 @@ def main():
     )
     read.add_argument("database")
     read.add_argument("url")
+    backup = commands.add_parser("backup", help="copy a consistent collector snapshot to a new file offline")
+    backup.add_argument("database")
+    backup.add_argument("destination")
     verify = commands.add_parser("verify", help="check the XML of each saved report offline")
     verify.add_argument("database")
     verify.add_argument("--sha256", action="store_true", help="include SHA-256 hashes of valid report bytes by URL")
@@ -409,12 +438,15 @@ def main():
             result = download_pending(db, args.feed, args.title, args.limit, fetch, retries_only=args.command == "retry")
         print(json.dumps(result, ensure_ascii=False))
         return int(bool(result["errors"]))
-    if args.command in ("verify", "pending", "inventory", "read", "list", "municipal-history", "drill-history", "drill-areas", "weather-flashes", "typhoon-history"):
+    if args.command in ("backup", "verify", "pending", "inventory", "read", "list", "municipal-history", "drill-history", "drill-areas", "weather-flashes", "typhoon-history"):
         with closing(
             sqlite3.connect(
                 Path(args.database).resolve().as_uri() + "?mode=ro", uri=True
             )
         ) as db:
+            if args.command == "backup":
+                backup_archive(db, args.destination)
+                return 0
             if args.command == "verify":
                 result = verify_reports(db, sha256=args.sha256)
                 print(json.dumps(result, ensure_ascii=False, indent=2 if args.sha256 else None))
