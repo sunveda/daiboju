@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { browserAlertSetup } from '../public/browser-alerts.js';
+import { browserAlertSetup, requestAlertPermission } from '../public/browser-alerts.js';
 
 const config = { vapidPublicKey: 'test-key', channels: { webpush: true } };
 function browser(userAgent, installed = false) {
@@ -31,4 +31,19 @@ test('requires configured delivery and push APIs for installed and desktop brows
   assert.equal(browserAlertSetup(disabled, browser('iPhone'), false), 'unavailable');
   assert.equal(browserAlertSetup({ ...disabled, dryRun: true }, browser('iPhone'), false), 'install');
   assert.equal(browserAlertSetup({ ...config, vapidPublicKey: null }, browser('iPhone'), false), 'unavailable');
+});
+
+test('uses an existing notification decision without prompting again', async () => {
+  const requestPermission = () => assert.fail('unexpected permission prompt');
+  await requestAlertPermission({ permission: 'granted', requestPermission });
+  await assert.rejects(requestAlertPermission({ permission: 'denied', requestPermission }), /settings/);
+});
+
+test('distinguishes an unanswered prompt from a denial and permits a later retry', async () => {
+  const decisions = ['default', 'denied', 'granted'];
+  const notifications = { permission: 'default', requestPermission: async () => decisions.shift() };
+  await assert.rejects(requestAlertPermission(notifications), /try again/);
+  await assert.rejects(requestAlertPermission(notifications), /settings/);
+  await requestAlertPermission(notifications);
+  assert.equal(decisions.length, 0);
 });
