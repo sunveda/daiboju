@@ -315,6 +315,14 @@ python3 scripts/archive_jma.py capture "$archive" weather \
 
 Each poll requests the fast feed once and checks the long-term feed when backfill is due. The download limit and pending count cover unique report URLs across the selection. A report listed under two selected titles is downloaded once and can be found with either title using `list`. Adding a new title or combining titles last seen at different feed revisions triggers an unconditional refresh of that feed. Single-title commands and existing archives continue to work.
 
+To inspect the archive between runs, list its local products and download counts:
+
+```sh
+python3 scripts/archive_jma.py inventory "$archive"
+```
+
+Each product is identified by its feed and exact Atom title. `saved` counts downloaded report URLs. `pending` counts discovered URLs without a saved report, including the `retryPending` subset with a recorded failed download for that product. The totals count each URL once even when multiple products reference it. A successfully polled selection with no discovered entries appears with zero counts. This command opens the database read-only and works offline. These counts describe the local archive only.
+
 To follow one bulletin type, use the same archive and title.
 
 ```sh

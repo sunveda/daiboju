@@ -50,6 +50,44 @@ class ArchiveTests(unittest.TestCase):
         self.downloads.append(url)
         return REPORT, None
 
+    def test_inventory_counts_unique_urls_and_keeps_empty_product_selections(self):
+        script = Path(__file__).with_name("archive_jma.py")
+
+        def inventory():
+            return json.loads(subprocess.check_output([sys.executable, script, "inventory", self.path]))
+
+        empty = {"saved": 0, "pending": 0, "retryPending": 0}
+        self.assertEqual(inventory(), {"products": [], "totals": empty})
+        with self.db:
+            self.db.executemany("INSERT INTO feeds VALUES (?, ?, NULL)", [
+                ("weather", TITLE), (LONG_FEEDS["weather"], TITLE), (LONG_FEEDS["volcano"], "火山"),
+            ])
+            self.db.executemany("INSERT INTO entries VALUES (?, ?, ?, ?)", [
+                ("weather", TITLE, R1, 10), ("weather", TITLE, R2, 0),
+                ("weather", TITLE, BASE + "/data/20260103_C.xml", 0),
+                ("weather", "雨", R1, 0), ("weather", "雨", R2, 20),
+            ])
+            self.db.execute("INSERT INTO reports VALUES (?, ?)", (R1, REPORT))
+        original = self.path.read_bytes()
+        self.assertEqual(inventory(), {
+            "products": [
+                {"feed": "volcano", "title": "火山", **empty},
+                {"feed": "weather", "title": TITLE, "saved": 1, "pending": 2, "retryPending": 0},
+                {"feed": "weather", "title": "雨", "saved": 1, "pending": 1, "retryPending": 1},
+            ],
+            "totals": {"saved": 1, "pending": 2, "retryPending": 1},
+        })
+        self.assertEqual(self.path.read_bytes(), original)
+        with self.db:
+            self.db.execute("INSERT INTO reports VALUES (?, ?)", (R2, REPORT))
+            self.assertEqual(inventory()["totals"], {"saved": 1, "pending": 2, "retryPending": 1})
+        self.assertEqual(inventory()["totals"], {"saved": 2, "pending": 1, "retryPending": 0})
+
+        missing = self.path.with_name("missing #1?.sqlite")
+        result = subprocess.run([sys.executable, script, "inventory", missing], capture_output=True)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertFalse(missing.exists())
+
     def test_repeat_poll_drains_queue_without_refetching_saved_reports(self):
         first = capture(self.db, "weather", TITLE, request=self.request)
         self.assertEqual((first["saved"], first["pending"]), ([R1], 1))
