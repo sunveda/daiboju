@@ -11,6 +11,7 @@ import sys
 import tempfile
 import time
 import unittest
+from contextlib import closing
 from pathlib import Path
 from urllib.request import Request, urlopen
 from zipfile import ZipFile
@@ -114,7 +115,7 @@ OpenerDirector.open = open_fixture
                         if server.poll() is None:
                             server.terminate()
                             server.wait(timeout=5)
-                with sqlite3.connect(database) as saved:
+                with closing(sqlite3.connect(database)) as saved:
                     self.assertEqual([(DATA + name, report)], saved.execute("SELECT url, body FROM reports").fetchall())
 
 
