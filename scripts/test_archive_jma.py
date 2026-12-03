@@ -88,6 +88,33 @@ class ArchiveTests(unittest.TestCase):
         self.assertNotEqual(result.returncode, 0)
         self.assertFalse(missing.exists())
 
+    def test_pending_previews_the_collectors_next_downloads_without_writing(self):
+        script = Path(__file__).with_name("archive_jma.py")
+        fresh = BASE + "/data/fresh.xml"
+        saved = BASE + "/data/saved.xml"
+        with self.db:
+            self.db.executemany("INSERT INTO entries VALUES (?, ?, ?, ?)", [
+                ("weather", TITLE, R1, 12.5), ("weather", LANDSLIDE, R1, 0),
+                ("weather", TITLE, R2, 3), ("weather", TITLE, fresh, 0),
+                ("weather", TITLE, saved, 0), ("volcano", TITLE, BASE + "/data/other.xml", 0),
+            ])
+            self.db.execute("INSERT INTO reports VALUES (?, ?)", (saved, REPORT))
+
+        command = [sys.executable, script, "pending", self.path, "weather", TITLE, LANDSLIDE]
+        before = self.path.read_bytes()
+        expected = [
+            {"url": fresh, "lastAttemptUnix": None},
+            {"url": R2, "lastAttemptUnix": 3},
+            {"url": R1, "lastAttemptUnix": 12.5},
+        ]
+        self.assertEqual(json.loads(subprocess.check_output(command)), expected[:1])
+        self.assertEqual(json.loads(subprocess.check_output(command + ["--limit", "20"])), expected)
+        self.assertEqual(self.path.read_bytes(), before)
+        self.feed = atom([])
+        result = capture(self.db, "weather", [TITLE, LANDSLIDE], limit=3, request=self.request)
+        self.assertEqual(result["saved"], [entry["url"] for entry in expected])
+        self.assertEqual(json.loads(subprocess.check_output(command)), [])
+
     def test_repeat_poll_drains_queue_without_refetching_saved_reports(self):
         first = capture(self.db, "weather", TITLE, request=self.request)
         self.assertEqual((first["saved"], first["pending"]), ([R1], 1))

@@ -323,6 +323,14 @@ python3 scripts/archive_jma.py inventory "$archive"
 
 Each product is identified by its feed and exact Atom title. `saved` counts downloaded report URLs. `pending` counts discovered URLs without a saved report, including the `retryPending` subset with a recorded failed download for that product. The totals count each URL once even when multiple products reference it. A successfully polled selection with no discovered entries appears with zero counts. This command opens the database read-only and works offline. These counts describe the local archive only.
 
+Use `pending` to see which URLs the next capture would try from the current archive. Pass the same feed, exact titles and download limit as the capture command.
+
+```sh
+python3 scripts/archive_jma.py pending "$archive" weather "$title" --limit 5
+```
+
+The read-only preview lists each URL once. `lastAttemptUnix` is null for an untried download or the most recent failure time in Unix seconds across the selected products. Untried URLs come first, followed by retries in oldest-attempt order. A feed refresh or another collector can change the queue before a download starts.
+
 To follow one bulletin type, use the same archive and title.
 
 ```sh

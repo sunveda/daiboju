@@ -117,6 +117,24 @@ def remember_feed(db, feed, titles, url, request):
     return errors
 
 
+def selected_products(titles):
+    placeholders = ",".join("?" for _ in titles)
+    return f"feed=? AND title IN ({placeholders})"
+
+
+def pending_entries(titles):
+    return f"""FROM entries e WHERE {selected_products(titles)} AND NOT EXISTS
+               (SELECT 1 FROM reports r WHERE r.url=e.url)"""
+
+
+def next_downloads(db, feed, titles, limit):
+    return db.execute(
+        "SELECT e.url, NULLIF(MAX(attempted), 0) " + pending_entries(titles)
+        + " GROUP BY e.url ORDER BY MAX(attempted), MIN(e.rowid) LIMIT ?",
+        (feed, *titles, limit),
+    ).fetchall()
+
+
 def capture(db, feed, title, limit=1, request=fetch, *, backfill=False):
     titles = frozenset([title] if isinstance(title, str) else title)
     if not titles or not all(isinstance(item, str) and item.strip() for item in titles):
@@ -131,16 +149,8 @@ def capture(db, feed, title, limit=1, request=fetch, *, backfill=False):
         except (OSError, HTTPException, ValueError, ET.ParseError) as exc:
             errors.append({"url": url, "message": str(exc)})
 
-    placeholders = ",".join("?" for _ in titles)
-    selection = f"feed=? AND title IN ({placeholders})"
-    pending = f"""FROM entries e WHERE {selection} AND NOT EXISTS
-                 (SELECT 1 FROM reports r WHERE r.url=e.url)"""
     params = (feed, *titles)
-    urls = db.execute(
-        "SELECT e.url " + pending + " GROUP BY e.url ORDER BY MAX(attempted), MIN(e.rowid) LIMIT ?",
-        (*params, limit),
-    ).fetchall()
-    for (url,) in urls:
+    for url, _ in next_downloads(db, feed, titles, limit):
         with db:
             db.execute("BEGIN IMMEDIATE")
             if db.execute("SELECT 1 FROM reports WHERE url=?", (url,)).fetchone():
@@ -155,13 +165,13 @@ def capture(db, feed, title, limit=1, request=fetch, *, backfill=False):
             except (OSError, HTTPException, ValueError, ET.ParseError) as exc:
                 errors.append({"url": url, "message": str(exc)})
                 db.execute(
-                    f"UPDATE entries SET attempted=? WHERE {selection} AND url=?",
+                    f"UPDATE entries SET attempted=? WHERE {selected_products(titles)} AND url=?",
                     (time.time(), *params, url),
                 )
                 continue
             db.execute("INSERT INTO reports VALUES(?,?)", (url, body))
             saved.append(url)
-    remaining = db.execute("SELECT count(DISTINCT e.url) " + pending, params).fetchone()[0]
+    remaining = db.execute("SELECT count(DISTINCT e.url) " + pending_entries(titles), params).fetchone()[0]
     return {"saved": saved, "pending": remaining, "errors": errors}
 
 
@@ -287,12 +297,12 @@ def main():
         "--backfill", action="store_true",
         help="also discover retained reports from the long-term feed (hourly in watch mode)",
     )
-    poll.add_argument("database")
-    poll.add_argument("feed", choices=FEEDS)
-    poll.add_argument("title", nargs="+", help="one or more exact Atom entry titles from inspect_jma.py")
-    poll.add_argument(
-        "--limit", type=int, default=1, choices=range(1, 21), metavar="1..20"
-    )
+    pending = commands.add_parser("pending", help="preview the next queued downloads from the local archive")
+    for command in (poll, pending):
+        command.add_argument("database")
+        command.add_argument("feed", choices=FEEDS)
+        command.add_argument("title", nargs="+", help="one or more exact Atom entry titles from inspect_jma.py")
+        command.add_argument("--limit", type=int, default=1, choices=range(1, 21), metavar="1..20")
     municipal = commands.add_parser("watch-municipal", help="collect one municipal warning product for the drill console")
     municipal.add_argument("--parent-pipe", action="store_true", help="stop after the owning console closes stdin")
     municipal.add_argument("database")
@@ -336,12 +346,16 @@ def main():
         drill.add_argument("start", type=date.fromisoformat, help="first JST date (YYYY-MM-DD)")
         drill.add_argument("end", type=date.fromisoformat, nargs="?", help="last JST date (inclusive, defaults to first)")
     args = parser.parse_args()
-    if args.command in ("inventory", "read", "list", "municipal-history", "drill-history", "drill-areas", "weather-flashes", "typhoon-history"):
+    if args.command in ("pending", "inventory", "read", "list", "municipal-history", "drill-history", "drill-areas", "weather-flashes", "typhoon-history"):
         with closing(
             sqlite3.connect(
                 Path(args.database).resolve().as_uri() + "?mode=ro", uri=True
             )
         ) as db:
+            if args.command == "pending":
+                queue = next_downloads(db, args.feed, args.title, args.limit)
+                print(json.dumps([{"url": url, "lastAttemptUnix": attempt} for url, attempt in queue], indent=2))
+                return 0
             if args.command == "inventory":
                 print(json.dumps(archive_inventory(db), ensure_ascii=False, indent=2))
                 return 0
