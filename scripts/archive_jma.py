@@ -155,6 +155,37 @@ def capture(db, feed, title, limit=1, request=fetch, *, backfill=False):
     return result
 
 
+def validate_report(body):
+    if not isinstance(body, bytes) or not body:
+        raise ValueError("Expected JMA report bytes")
+    if len(body) > MAX_BYTES:
+        raise ValueError("XML exceeds archive input limit")
+    try:
+        kind = inspect_document(ET.fromstring(body))["kind"]
+    except LookupError as exc:
+        raise ValueError("Unknown XML encoding") from exc
+    if kind != "report":
+        raise ValueError("Expected a JMA report")
+
+
+def verify_reports(db):
+    # Reports are immutable. Release the snapshot before parsing so capture can commit.
+    urls = [url for (url,) in db.execute("SELECT url FROM reports ORDER BY url")]
+    errors = []
+    for url in urls:
+        try:
+            if not isinstance(url, str) or not REPORT_URL.fullmatch(url):
+                raise ValueError("Expected an official JMA report URL")
+            row = db.execute(
+                "SELECT CASE WHEN typeof(body)='blob' THEN substr(body, 1, ?) END FROM reports WHERE url=?",
+                (MAX_BYTES + 1, url),
+            ).fetchone()
+            validate_report(row[0] if row else None)
+        except (ValueError, ET.ParseError) as exc:
+            errors.append({"url": url if isinstance(url, str) else None, "message": str(exc)})
+    return {"checked": len(urls), "errors": errors}
+
+
 def download_pending(db, feed, titles, limit, request, *, retries_only=False):
     errors, saved = [], []
     params = (feed, *titles)
@@ -174,11 +205,7 @@ def download_pending(db, feed, titles, limit, request, *, retries_only=False):
                 if not REPORT_URL.fullmatch(url):
                     raise ValueError("Expected an official JMA report URL")
                 body, _ = request(url)
-                if (
-                    body is None
-                    or inspect_document(ET.fromstring(body))["kind"] != "report"
-                ):
-                    raise ValueError("Expected a JMA report")
+                validate_report(body)
             except (OSError, HTTPException, ValueError, ET.ParseError) as exc:
                 errors.append({"url": url, "message": str(exc)})
                 db.execute(
@@ -332,6 +359,8 @@ def main():
     )
     read.add_argument("database")
     read.add_argument("url")
+    verify = commands.add_parser("verify", help="check the XML of each saved report offline")
+    verify.add_argument("database")
     inventory = commands.add_parser("inventory", help="inspect saved and pending downloads for every archived product")
     inventory.add_argument("database")
     ls = commands.add_parser(
@@ -371,12 +400,16 @@ def main():
             result = download_pending(db, args.feed, args.title, args.limit, fetch, retries_only=args.command == "retry")
         print(json.dumps(result, ensure_ascii=False))
         return int(bool(result["errors"]))
-    if args.command in ("pending", "inventory", "read", "list", "municipal-history", "drill-history", "drill-areas", "weather-flashes", "typhoon-history"):
+    if args.command in ("verify", "pending", "inventory", "read", "list", "municipal-history", "drill-history", "drill-areas", "weather-flashes", "typhoon-history"):
         with closing(
             sqlite3.connect(
                 Path(args.database).resolve().as_uri() + "?mode=ro", uri=True
             )
         ) as db:
+            if args.command == "verify":
+                result = verify_reports(db)
+                print(json.dumps(result, ensure_ascii=False))
+                return int(bool(result["errors"]))
             if args.command == "pending":
                 queue = next_downloads(db, args.feed, args.title, args.limit, retries_only=args.retries_only)
                 print(json.dumps([{"url": url, "lastAttemptUnix": attempt} for url, attempt in queue], indent=2))
