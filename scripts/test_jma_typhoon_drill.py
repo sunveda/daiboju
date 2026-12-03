@@ -1,3 +1,4 @@
+from contextlib import closing
 import json
 import unittest
 import zipfile
@@ -51,7 +52,7 @@ class TyphoonForecastTests(unittest.TestCase):
         head.find("{*}ReportDateTime").text = "2020-09-29T14:59:59Z"
         previous_day = ET.tostring(root)
         day = date(2020, 9, 30)
-        with open_archive(":memory:") as db:
+        with closing(open_archive(":memory:")) as db, db:
             for url, raw in (("a.xml", source), ("b.xml", cancellation), ("c.xml", previous_day), ("d.xml", None)):
                 db.execute("INSERT INTO entries(feed,title,url) VALUES ('weather',?,?)", (TITLE, url))
                 if raw:
