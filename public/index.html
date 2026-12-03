@@ -166,6 +166,7 @@ $('form').addEventListener('submit', async (e) => {
   const submittedPrefecture = $('pref').selectedOptions[0].text;
   const submittedLanguage = $('lang').selectedOptions[0].text;
   $('submit').disabled = true;
+  show(ch === 'line' ? 'Requesting your LINE code…' : 'Saving your alert preferences…');
   try {
     if (ch === 'webpush') {
       await navigator.serviceWorker.register('sw.js');
@@ -195,7 +196,7 @@ $('form').addEventListener('submit', async (e) => {
       } catch { /* renewal is best-effort */ }
     }
     if (ch === 'line') {
-      show(`<strong>One more step.</strong> Send this code to Daiboju on LINE within 15 minutes:
+      show(`<strong>One more step.</strong> To receive alerts for ${esc(submittedPrefecture)}, in ${esc(submittedLanguage)}, send this code to Daiboju on LINE within 15 minutes:
         <div class="code">${esc(data.code)}</div>
         ${httpsUrl(data.lineAddUrl) ? `<a class="btn safe" href="${esc(httpsUrl(data.lineAddUrl))}" target="_blank" rel="noopener">Open LINE · LINEを開く</a>` : '<span class="small muted">(LINE account link not configured yet)</span>'}`);
     } else {
