@@ -90,6 +90,55 @@ class ArchiveTests(unittest.TestCase):
         self.assertNotEqual(result.returncode, 0)
         self.assertFalse(missing.exists())
 
+    def test_backup_includes_committed_wal_and_excludes_uncommitted_capture(self):
+        self.db.execute("PRAGMA journal_mode=WAL")
+        self.db.execute("PRAGMA wal_autocheckpoint=0")
+        with self.db:
+            self.db.execute("INSERT INTO feeds VALUES (?, ?, ?)", ("weather", TITLE, "saved-validator"))
+            self.db.execute("INSERT INTO entries VALUES (?, ?, ?, ?)", ("weather", TITLE, R2, 12.5))
+            self.db.execute("INSERT INTO reports VALUES (?, ?)", (R1, REPORT))
+        self.db.execute("INSERT INTO reports VALUES (?, ?)", (R2, REPORT))
+        copy = self.path.with_name("snapshot #1.sqlite")
+        command = [sys.executable, archive_jma.__file__, "backup", self.path, copy]
+        subprocess.run(command, check=True, capture_output=True, timeout=10)
+        self.db.commit()
+        with closing(sqlite3.connect(copy.as_uri() + "?mode=ro", uri=True)) as snapshot:
+            self.assertEqual(snapshot.execute("SELECT * FROM reports").fetchall(), [(R1, REPORT)])
+            self.assertEqual(snapshot.execute("SELECT * FROM entries").fetchall(), [("weather", TITLE, R2, 12.5)])
+            self.assertEqual(snapshot.execute("SELECT * FROM feeds").fetchall(), [("weather", TITLE, "saved-validator")])
+            self.assertEqual(snapshot.execute("PRAGMA journal_mode").fetchone(), ("delete",))
+        before = copy.read_bytes()
+        self.assertNotEqual(subprocess.run(command, capture_output=True).returncode, 0)
+        self.assertEqual(copy.read_bytes(), before)
+
+    def test_simultaneous_backups_publish_one_snapshot_and_preserve_existing_sidecars(self):
+        copy = self.path.with_name("snapshot.sqlite")
+        command = [sys.executable, archive_jma.__file__, "backup", self.path, copy]
+        sidecar = Path(str(copy) + "-wal")
+        sidecar.write_bytes(b"existing")
+        self.assertNotEqual(subprocess.run(command, capture_output=True).returncode, 0)
+        self.assertEqual(sidecar.read_bytes(), b"existing")
+        self.assertFalse(copy.exists())
+        sidecar.unlink()
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            attempts = [pool.submit(subprocess.run, command, capture_output=True, timeout=10) for _ in range(2)]
+            codes = [attempt.result().returncode for attempt in attempts]
+        self.assertEqual(sorted(codes), [0, 1])
+        with closing(sqlite3.connect(copy.as_uri() + "?mode=ro", uri=True)) as snapshot:
+            self.assertEqual(snapshot.execute("PRAGMA integrity_check").fetchone(), ("ok",))
+            self.assertEqual(snapshot.execute("SELECT count(*) FROM reports").fetchone(), (0,))
+
+    def test_backup_fails_without_publishing_when_source_is_missing_or_unrelated(self):
+        copy = self.path.with_name("snapshot.sqlite")
+        source = self.path.with_name("wrong.sqlite")
+        command = [sys.executable, archive_jma.__file__, "backup", source, copy]
+        self.assertNotEqual(subprocess.run(command, capture_output=True).returncode, 0)
+        self.assertFalse(source.exists())
+        with closing(sqlite3.connect(source)) as db:
+            db.execute("CREATE TABLE unrelated (id TEXT)")
+        self.assertNotEqual(subprocess.run(command, capture_output=True).returncode, 0)
+        self.assertFalse(copy.exists())
+
     def test_verify_reads_saved_reports_once_and_lists_all_invalid_rows_without_writes(self):
         script = Path(__file__).with_name("archive_jma.py")
         command = [sys.executable, script, "verify", self.path]
