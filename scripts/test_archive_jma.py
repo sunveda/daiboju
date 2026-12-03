@@ -12,7 +12,7 @@ from threading import Barrier
 from unittest.mock import patch
 from xml.etree import ElementTree as ET
 
-from archive_jma import main, ATOM, BASE, FEEDS, LONG_FEEDS, capture, open_archive, run_capture
+from archive_jma import main, ATOM, BASE, FEEDS, LONG_FEEDS, capture, download_pending, next_downloads, open_archive, run_capture
 
 TITLE = "気象警報・注意報（Ｈ２７）"
 LANDSLIDE = "気象警報・注意報（Ｒ０６）（土砂）"
@@ -159,6 +159,40 @@ class ArchiveTests(unittest.TestCase):
         missing = self.path.with_name("missing archive.db")
         self.assertNotEqual(subprocess.run([sys.executable, script, "retry", missing, "weather", TITLE], capture_output=True).returncode, 0)
         self.assertFalse(missing.exists())
+
+    def test_concurrent_collectors_do_not_repeat_a_download_that_just_failed(self):
+        titles = (TITLE, LANDSLIDE)
+        for attempted in (0, 123):
+            with self.subTest(attempted=attempted):
+                with self.db:
+                    self.db.executemany("INSERT OR REPLACE INTO entries VALUES (?, ?, ?, ?)", [
+                        ("weather", TITLE, R1, attempted), ("weather", LANDSLIDE, R1, 0),
+                    ])
+                chosen = Barrier(2)
+                def snapshot(*args, **kwargs):
+                    rows = next_downloads(*args, **kwargs)
+                    chosen.wait(timeout=5)
+                    return rows
+
+                def run_worker():
+                    with closing(sqlite3.connect(self.path)) as db:
+                        return download_pending(db, "weather", titles, 1, fail, retries_only=bool(attempted))
+
+                calls = []
+                def fail(url):
+                    calls.append(url)
+                    raise OSError("offline fixture")
+
+                with patch("archive_jma.next_downloads", side_effect=snapshot), ThreadPoolExecutor(2) as pool:
+                    workers = [pool.submit(run_worker) for _ in range(2)]
+                    results = [worker.result() for worker in workers]
+                self.assertEqual(calls, [R1])
+                self.assertEqual(sorted(len(result["errors"]) for result in results), [0, 1])
+                self.assertTrue(all(result["pending"] == 1 for result in results))
+                later = download_pending(self.db, "weather", titles, 1, self.request, retries_only=True)
+                self.assertEqual(later, {"saved": [R1], "pending": 0, "errors": []})
+                with self.db:
+                    self.db.execute("DELETE FROM reports WHERE url=?", (R1,))
 
     def test_repeat_poll_drains_queue_without_refetching_saved_reports(self):
         first = capture(self.db, "weather", TITLE, request=self.request)

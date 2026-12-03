@@ -158,10 +158,17 @@ def capture(db, feed, title, limit=1, request=fetch, *, backfill=False):
 def download_pending(db, feed, titles, limit, request, *, retries_only=False):
     errors, saved = [], []
     params = (feed, *titles)
-    for url, _ in next_downloads(db, feed, titles, limit, retries_only=retries_only):
+    batch = next_downloads(db, feed, titles, limit, retries_only=retries_only)
+    for url, last_attempt in batch:
         with db:
             db.execute("BEGIN IMMEDIATE")
-            if db.execute("SELECT 1 FROM reports WHERE url=?", (url,)).fetchone():
+            # A different collector can finish this attempt after we select the batch.
+            eligible = db.execute(
+                "SELECT 1 " + pending_entries(titles)
+                + " AND e.url=? GROUP BY e.url HAVING MAX(attempted)=?",
+                (*params, url, last_attempt if last_attempt is not None else 0),
+            ).fetchone()
+            if eligible is None:
                 continue
             try:
                 if not REPORT_URL.fullmatch(url):
