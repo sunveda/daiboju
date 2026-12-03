@@ -163,6 +163,8 @@ $('form').addEventListener('submit', async (e) => {
   const body = { channel: ch, lang: $('lang').value, pref: $('pref').value, drill: $('drill').checked };
   if (!body.pref) return show('Please choose your prefecture. · 地域を選択してください。', true);
   if (!ch) return show('No delivery method is available yet.', true);
+  const submittedPrefecture = $('pref').selectedOptions[0].text;
+  const submittedLanguage = $('lang').selectedOptions[0].text;
   $('submit').disabled = true;
   try {
     if (ch === 'webpush') {
@@ -197,7 +199,7 @@ $('form').addEventListener('submit', async (e) => {
         <div class="code">${esc(data.code)}</div>
         ${httpsUrl(data.lineAddUrl) ? `<a class="btn safe" href="${esc(httpsUrl(data.lineAddUrl))}" target="_blank" rel="noopener">Open LINE · LINEを開く</a>` : '<span class="small muted">(LINE account link not configured yet)</span>'}`);
     } else {
-      show(`<strong>You're set.</strong> Alerts for ${esc($('pref').selectedOptions[0].text)}, in ${esc($('lang').selectedOptions[0].text)}.
+      show(`<strong>You're set.</strong> Alerts for ${esc(submittedPrefecture)}, in ${esc(submittedLanguage)}.
         <br><a class="small" href="${esc(API)}/api/unsubscribe?id=${encodeURIComponent(data.id)}&t=${encodeURIComponent(data.unsubToken)}">Delete my data</a>`);
     }
   } catch (err) {
