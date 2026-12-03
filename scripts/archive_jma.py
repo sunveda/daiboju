@@ -215,6 +215,38 @@ def weather_snapshot(db, title):
     return documents(), urls.count(None)
 
 
+def archive_inventory(db):
+    # Backfill validators use a feed URL while current-feed validators use the short name.
+    feed_keys = [(feed, LONG_FEEDS[feed]) for feed in FEEDS]
+    placeholders = ", ".join("(?, ?)" for _ in feed_keys)
+    counts = """count(DISTINCT saved_url),
+                count(DISTINCT CASE WHEN saved_url IS NULL THEN url END),
+                count(DISTINCT CASE WHEN saved_url IS NULL AND attempted > 0 THEN url END)"""
+    # One read snapshot for both the per-title and unique archive-wide counts.
+    rows = db.execute(f"""
+        WITH known_feeds(feed, backfill) AS (VALUES {placeholders}),
+        products(feed, title) AS (
+            SELECT k.feed, f.title FROM feeds f JOIN known_feeds k ON f.feed IN (k.feed, k.backfill)
+            UNION SELECT feed, title FROM entries
+        ), inventory AS (
+            SELECT p.feed, p.title, e.url, e.attempted, r.url AS saved_url
+            FROM products p LEFT JOIN entries e ON e.feed=p.feed AND e.title=p.title
+            LEFT JOIN reports r ON r.url=e.url
+        )
+        SELECT feed, title, {counts} FROM inventory GROUP BY feed, title
+        UNION ALL SELECT NULL, NULL, {counts} FROM inventory
+        ORDER BY 1, 2
+    """, [value for pair in feed_keys for value in pair])
+    products = []
+    for feed, title, saved, pending, retry in rows:
+        summary = {"saved": saved, "pending": pending, "retryPending": retry}
+        if feed is None:
+            totals = summary
+        else:
+            products.append({"feed": feed, "title": title, **summary})
+    return {"products": products, "totals": totals}
+
+
 def archived_municipal_history(db, title, area_code):
     documents, pending = weather_snapshot(db, title)
     result = municipal_history(documents, area_code)
@@ -270,6 +302,8 @@ def main():
     )
     read.add_argument("database")
     read.add_argument("url")
+    inventory = commands.add_parser("inventory", help="inspect saved and pending downloads for every archived product")
+    inventory.add_argument("database")
     ls = commands.add_parser(
         "list", help="list saved report URLs for an exact feed and title"
     )
@@ -302,12 +336,15 @@ def main():
         drill.add_argument("start", type=date.fromisoformat, help="first JST date (YYYY-MM-DD)")
         drill.add_argument("end", type=date.fromisoformat, nargs="?", help="last JST date (inclusive, defaults to first)")
     args = parser.parse_args()
-    if args.command in ("read", "list", "municipal-history", "drill-history", "drill-areas", "weather-flashes", "typhoon-history"):
+    if args.command in ("inventory", "read", "list", "municipal-history", "drill-history", "drill-areas", "weather-flashes", "typhoon-history"):
         with closing(
             sqlite3.connect(
                 Path(args.database).resolve().as_uri() + "?mode=ro", uri=True
             )
         ) as db:
+            if args.command == "inventory":
+                print(json.dumps(archive_inventory(db), ensure_ascii=False, indent=2))
+                return 0
             if args.command == "typhoon-history":
                 docs, pending = weather_snapshot(db, WIND_TITLE)
                 reports = forecast_history(docs, args.area, args.start, args.end or args.start)
