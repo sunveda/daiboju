@@ -1,6 +1,7 @@
 """Capture official JMA reports for local replay. No connection to alert delivery."""
 
 import argparse
+import hashlib
 import json
 import os
 import re
@@ -168,10 +169,11 @@ def validate_report(body):
         raise ValueError("Expected a JMA report")
 
 
-def verify_reports(db):
+def verify_reports(db, *, sha256=False):
     # Reports are immutable. Release the snapshot before parsing so capture can commit.
     urls = [url for (url,) in db.execute("SELECT url FROM reports ORDER BY url")]
     errors = []
+    checksums = {}
     for url in urls:
         try:
             if not isinstance(url, str) or not REPORT_URL.fullmatch(url):
@@ -180,10 +182,16 @@ def verify_reports(db):
                 "SELECT CASE WHEN typeof(body)='blob' THEN substr(body, 1, ?) END FROM reports WHERE url=?",
                 (MAX_BYTES + 1, url),
             ).fetchone()
-            validate_report(row[0] if row else None)
+            body = row[0] if row else None
+            validate_report(body)
+            if sha256:
+                checksums[url] = hashlib.sha256(body).hexdigest()
         except (ValueError, ET.ParseError) as exc:
             errors.append({"url": url if isinstance(url, str) else None, "message": str(exc)})
-    return {"checked": len(urls), "errors": errors}
+    result = {"checked": len(urls), "errors": errors}
+    if sha256:
+        result["sha256ByUrl"] = checksums
+    return result
 
 
 def download_pending(db, feed, titles, limit, request, *, retries_only=False):
@@ -361,6 +369,7 @@ def main():
     read.add_argument("url")
     verify = commands.add_parser("verify", help="check the XML of each saved report offline")
     verify.add_argument("database")
+    verify.add_argument("--sha256", action="store_true", help="include SHA-256 hashes of valid report bytes by URL")
     inventory = commands.add_parser("inventory", help="inspect saved and pending downloads for every archived product")
     inventory.add_argument("database")
     ls = commands.add_parser(
@@ -407,8 +416,8 @@ def main():
             )
         ) as db:
             if args.command == "verify":
-                result = verify_reports(db)
-                print(json.dumps(result, ensure_ascii=False))
+                result = verify_reports(db, sha256=args.sha256)
+                print(json.dumps(result, ensure_ascii=False, indent=2 if args.sha256 else None))
                 return int(bool(result["errors"]))
             if args.command == "pending":
                 queue = next_downloads(db, args.feed, args.title, args.limit, retries_only=args.retries_only)

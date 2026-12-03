@@ -1,3 +1,4 @@
+import hashlib
 import io
 import archive_jma
 import json
@@ -119,6 +120,32 @@ class ArchiveTests(unittest.TestCase):
         missing = self.path.with_name("missing.db")
         self.assertNotEqual(subprocess.run([*command[:-1], missing], capture_output=True).returncode, 0)
         self.assertFalse(missing.exists())
+
+    def test_verify_sha256_compares_valid_report_bytes_by_url(self):
+        script = Path(__file__).with_name("archive_jma.py")
+        command = [sys.executable, script, "verify", self.path, "--sha256"]
+        def run(status=0):
+            result = subprocess.run(command, capture_output=True, text=True)
+            self.assertEqual(result.returncode, status, result.stderr)
+            return json.loads(result.stdout)
+
+        self.assertEqual(run()["sha256ByUrl"], {})
+        lf = REPORT.replace(b"\r\n", b"\n")
+        with self.db:
+            self.db.executemany("INSERT INTO reports VALUES (?,?)", [(R2, lf), (R1, REPORT)])
+        original = run()
+        hashes = original["sha256ByUrl"]
+        self.assertEqual(list(hashes), [R1, R2])
+        self.assertEqual(hashes, {R1: hashlib.sha256(REPORT).hexdigest(), R2: hashlib.sha256(lf).hexdigest()})
+        self.assertNotEqual(hashes[R1], hashes[R2])
+        with self.db:
+            self.db.execute("UPDATE reports SET body=? WHERE url=?", (lf, R1))
+        self.assertNotEqual(run(), original)
+        with self.db:
+            self.db.execute("UPDATE reports SET body=? WHERE url=?", (b"<broken", R2))
+        damaged = run(1)
+        self.assertEqual(damaged["sha256ByUrl"], {R1: hashes[R2]})
+        self.assertEqual([error["url"] for error in damaged["errors"]], [R2])
 
     def test_verify_allows_capture_to_append_during_the_check(self):
         with self.db:
