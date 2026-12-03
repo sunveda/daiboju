@@ -308,9 +308,10 @@ def main():
         help="also discover retained reports from the long-term feed (hourly in watch mode)",
     )
     pending = commands.add_parser("pending", help="preview the next queued downloads from the local archive")
+    download = commands.add_parser("download", help="fetch a batch of queued reports without polling the feed")
     retry = commands.add_parser("retry", help="retry earlier failed downloads from an existing archive")
     pending.add_argument("--retries-only", action="store_true", help="preview only earlier failed downloads")
-    for command in (poll, pending, retry):
+    for command in (poll, pending, download, retry):
         command.add_argument("database")
         command.add_argument("feed", choices=FEEDS)
         command.add_argument("title", nargs="+", help="one or more exact Atom entry titles from inspect_jma.py")
@@ -358,9 +359,9 @@ def main():
         drill.add_argument("start", type=date.fromisoformat, help="first JST date (YYYY-MM-DD)")
         drill.add_argument("end", type=date.fromisoformat, nargs="?", help="last JST date (inclusive, defaults to first)")
     args = parser.parse_args()
-    if args.command == "retry":
+    if args.command in ("retry", "download"):
         with closing(sqlite3.connect(Path(args.database).resolve().as_uri() + "?mode=rw", uri=True, timeout=30)) as db:
-            result = download_pending(db, args.feed, args.title, args.limit, fetch, retries_only=True)
+            result = download_pending(db, args.feed, args.title, args.limit, fetch, retries_only=args.command == "retry")
         print(json.dumps(result, ensure_ascii=False))
         return int(bool(result["errors"]))
     if args.command in ("pending", "inventory", "read", "list", "municipal-history", "drill-history", "drill-areas", "weather-flashes", "typhoon-history"):

@@ -115,6 +115,23 @@ class ArchiveTests(unittest.TestCase):
         self.assertEqual(result["saved"], [entry["url"] for entry in expected])
         self.assertEqual(json.loads(subprocess.check_output(command)), [])
 
+    def test_download_fetches_discovered_reports_in_preview_order_without_a_feed_request(self):
+        script = Path(__file__).with_name("archive_jma.py")
+        with self.db:
+            self.db.executemany("INSERT INTO entries VALUES (?, ?, ?, ?)", [
+                ("weather", TITLE, R1, 123), ("weather", TITLE, R2, 0),
+                ("weather", LANDSLIDE, R2, 0), ("volcano", TITLE, BASE + "/data/vol.xml", 0),
+            ])
+        args = [str(self.path), "weather", TITLE, LANDSLIDE, "--limit", "2"]
+        preview = json.loads(subprocess.check_output([sys.executable, script, "pending", *args]))
+        for expected in [[R2, R1], []]:
+            output = io.StringIO()
+            with patch.object(sys, "argv", [str(script), "download", *args]), patch("archive_jma.fetch", return_value=(REPORT, None)) as fetch_report, redirect_stdout(output):
+                self.assertEqual(main(), 0)
+            self.assertEqual([call.args[0] for call in fetch_report.call_args_list], expected)
+            self.assertEqual(json.loads(output.getvalue()), {"saved": expected, "pending": 0, "errors": []})
+        self.assertEqual([item["url"] for item in preview], [R2, R1])
+
     def test_retry_only_revisits_prior_failures_and_preserves_new_work(self):
         script = Path(__file__).with_name("archive_jma.py")
         fresh = BASE + "/data/fresh.xml"
