@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { browserAlertSetup, requestAlertPermission } from '../public/browser-alerts.js';
+import { browserAlertSetup, readyAlertWorker, requestAlertPermission } from '../public/browser-alerts.js';
 
 const config = { vapidPublicKey: 'test-key', channels: { webpush: true } };
 function browser(userAgent, installed = false) {
@@ -46,4 +46,26 @@ test('distinguishes an unanswered prompt from a denial and permits a later retry
   await assert.rejects(requestAlertPermission(notifications), /settings/);
   await requestAlertPermission(notifications);
   assert.equal(decisions.length, 0);
+});
+
+test('waits for the active worker and reports a registration failure', async () => {
+  const ready = { pushManager: {} };
+  const serviceWorker = { register: async path => assert.equal(path, 'sw.js'), ready };
+  assert.equal(await readyAlertWorker(serviceWorker), ready);
+  serviceWorker.register = async () => { throw new Error('registration failed'); };
+  await assert.rejects(readyAlertWorker(serviceWorker), /registration failed/);
+});
+
+test('a stalled registration or activation can time out and be retried', async () => {
+  const stalled = new Promise(() => {});
+  for (const worker of [
+    { register: () => stalled, ready: {} },
+    { register: async () => {}, ready: stalled },
+  ]) {
+    await assert.rejects(readyAlertWorker(worker, 5), /timed out.*try again/);
+    const active = { pushManager: {} };
+    worker.register = async () => {};
+    worker.ready = Promise.resolve(active);
+    assert.equal(await readyAlertWorker(worker), active);
+  }
 });
