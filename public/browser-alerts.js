@@ -9,3 +9,13 @@ export function browserAlertSetup(config, { navigator, window }, drillOnly) {
   return 'serviceWorker' in navigator && 'PushManager' in window && 'Notification' in window
     ? 'ready' : 'unavailable';
 }
+
+export async function requestAlertPermission(notifications) {
+  let permission = notifications.permission;
+  if (permission === 'default') permission = await notifications.requestPermission();
+  if (permission === 'granted') return;
+  if (permission === 'denied') {
+    throw new Error('Notifications are blocked. Allow notifications for Daiboju in your browser or device settings, or choose another available delivery method.');
+  }
+  throw new Error('Notifications are still off. Tap Turn on alerts to try again, or choose another available delivery method.');
+}

@@ -95,7 +95,7 @@
 </main>
 
 <script type="module">
-import { browserAlertSetup } from './browser-alerts.js';
+import { browserAlertSetup, requestAlertPermission } from './browser-alerts.js';
 const $ = (id) => document.getElementById(id);
 const API = window.DAIBOJU_API || '';
 const params = new URLSearchParams(location.search);
@@ -179,7 +179,7 @@ $('form').addEventListener('submit', async (e) => {
   try {
     if (ch === 'webpush') {
       // Request permission inside the submit gesture, before registration can consume it.
-      if ((await Notification.requestPermission()) !== 'granted') throw new Error('Notifications are blocked in this browser.');
+      await requestAlertPermission(Notification);
       await navigator.serviceWorker.register('sw.js');
       // A first-time registration may not be active yet; subscribing then fails.
       const reg = await navigator.serviceWorker.ready;
