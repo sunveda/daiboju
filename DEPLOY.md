@@ -77,9 +77,11 @@ The same `api/` handlers also run on Vercel (`vercel.json`). There, the listener
 
 ## Alert stage metrics
 
-Filter application logs for JSON records whose `metric` is `alert_stage`. The server emits one after each completed stage, for both authenticated ingest and the drill console. Match stages using `eventKey` when they have the same source event ID. It is the SHA-256 of that ID. Early warnings and later bulletins with different IDs have different keys.
+Filter application logs for JSON records whose `metric` is `alert_stage`. The server emits one when a stage completes or throws an error, for both authenticated ingest and the drill console. Match stages using `eventKey` when they have the same source event ID. It is the SHA-256 of that ID. Early warnings and later bulletins with different IDs have different keys.
 
 - `drill`, `hazard`, `stage` and `areas` identify the exercise or live stage and the number of prefectures processed after filtering and deduplication.
+- `durationMs` measures elapsed pipeline time for this stage, including storage, guidance and channel work. It excludes time before the server began processing the event.
+- `outcome` is `completed` on success, including deduplication. An `interrupted` stage has `areas: null` and reports only the delivery and guidance results recorded before the error. Some deliveries can already have taken place. Historical records omit `outcome` and `durationMs` and were emitted only on completion.
 - `deliveries` counts channel sends accepted by a provider, simulated sends, expired destinations (`gone`) and errors. Provider acceptance does not confirm that a person received the alert.
 - `argon` counts successful and failed model attempts and language/prefecture pairs served directly by a fixed template. A failed attempt includes time spent waiting before fallback. `totalMs` is the sum of attempt durations, including parallel attempts. `maxMs` is the longest single attempt and is null when none ran.
 

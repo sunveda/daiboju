@@ -20,15 +20,21 @@ export async function handleEvents(events, { baseUrl = '', publicUrl = process.e
   for (const event of events) {
     const firstDelivery = report.deliveries.length;
     const firstPreview = report.previews.length;
-    const r = event.stage === 1 ? await stage1(event, baseUrl, report) : await stage2(event, baseUrl, publicUrl, report);
-    report.events.push({ id: event.id, hazard: event.hazard, stage: event.stage, drill: Boolean(event.drill), ...r });
-    logStage(event, r.areas, report.deliveries.slice(firstDelivery), report.previews.slice(firstPreview));
+    const started = performance.now();
+    let result;
+    try {
+      result = event.stage === 1 ? await stage1(event, baseUrl, report) : await stage2(event, baseUrl, publicUrl, report);
+      report.events.push({ id: event.id, hazard: event.hazard, stage: event.stage, drill: Boolean(event.drill), ...result });
+    } finally {
+      const durationMs = Math.round(performance.now() - started);
+      logStage(event, result?.areas ?? null, durationMs, report.deliveries.slice(firstDelivery), report.previews.slice(firstPreview));
+    }
   }
   return report;
 }
 
 // Write only aggregate values. Provider errors, contacts, message text and links stay out of the metrics.
-function logStage(event, areas, deliveries, previews) {
+function logStage(event, areas, durationMs, deliveries, previews) {
   const counts = { sent: 0, simulated: 0, gone: 0, error: 0 };
   for (const delivery of deliveries) counts[delivery.status]++;
   const argon = { attempts: 0, succeeded: 0, failed: 0, templateOnly: 0, totalMs: 0, maxMs: null };
@@ -48,7 +54,7 @@ function logStage(event, areas, deliveries, previews) {
     metric: 'alert_stage',
     eventKey: createHash('sha256').update(String(event.id)).digest('hex'),
     hazard: event.hazard, stage: event.stage === 1 ? 1 : 2, drill: Boolean(event.drill),
-    areas, deliveries: counts, argon,
+    outcome: areas === null ? 'interrupted' : 'completed', durationMs, areas, deliveries: counts, argon,
   }));
 }
 
