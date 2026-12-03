@@ -331,7 +331,7 @@ python3 scripts/archive_jma.py pending "$archive" weather "$title" --limit 5
 
 The read-only preview lists each URL once. `lastAttemptUnix` is null for an untried download or the most recent failure time in Unix seconds across the selected products. Untried URLs come first, followed by retries in oldest-attempt order. A feed refresh or another collector can change the queue before a download starts.
 
-To fetch a batch from the existing queue without refreshing either Atom feed, run the same selection with `download`. The batch gives unattempted reports priority over previous failures. A report already saved by another collector is skipped. The command prints the saved URLs, the remaining count for the selection and any download errors.
+To fetch a batch from the existing queue without refreshing either Atom feed, run the same selection with `download`. The batch gives unattempted reports priority over previous failures. Before each request the collector checks whether the report was saved or a newer failure was recorded for the selected feed and titles. Either change skips that entry in the current batch. A later batch can retry a failed URL. The command prints the saved URLs, the remaining count for the selection and any download errors.
 
 ```sh
 python3 scripts/archive_jma.py download "$archive" weather "$title" --limit 5
