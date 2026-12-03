@@ -192,7 +192,11 @@ test('each stage logs its own delivery outcomes and model attempts using aggrega
   assert.equal(records.length, 3);
   const empty = { attempts: 0, succeeded: 0, failed: 0, templateOnly: 0, totalMs: 0, maxMs: null };
   const key = createHash('sha256').update(base.id).digest('hex');
-  assert.deepEqual(records[0], { metric: 'alert_stage', eventKey: key, hazard: 'rain', stage: 1, drill: true,
+  for (const record of records) {
+    assert.ok(Number.isInteger(record.durationMs) && record.durationMs >= 0);
+    assert.equal(record.outcome, 'completed');
+  }
+  assert.deepEqual(records[0], { durationMs: records[0].durationMs, outcome:'completed', metric: 'alert_stage', eventKey: key, hazard: 'rain', stage: 1, drill: true,
     areas: 1, deliveries: { sent: 0, simulated: 3, gone: 0, error: 0 }, argon: empty });
   const second = records[1];
   assert.equal(second.eventKey, key);
@@ -204,12 +208,40 @@ test('each stage logs its own delivery outcomes and model attempts using aggrega
   assert.equal(second.argon.templateOnly, 0);
   assert.ok(Number.isInteger(second.argon.maxMs) && second.argon.maxMs >= 0);
   assert.ok(second.argon.totalMs >= second.argon.maxMs);
-  assert.deepEqual(records[2], { ...records[0], stage: 2, areas: 0,
+  assert.deepEqual(records[2], { ...records[0], durationMs: records[2].durationMs, stage: 2, areas: 0,
     deliveries: { sent: 0, simulated: 0, gone: 0, error: 0 } });
   delete process.env.GEMINI_API_KEY;
   await handleEvents([{ ...base, id: 'another', stage: 2 }]);
   assert.deepEqual(records[3].argon, { ...empty, templateOnly: 2 });
   assert.doesNotMatch(JSON.stringify(records), /@|internal-fixture|fixture-error|Fixture|unsubscribe/);
+});
+
+test('a later region outage logs only this stage’s completed work and propagates the error', async (t) => {
+  const { handleEvents } = await import('../api/_lib/pipeline.js');
+  const records = [];
+  t.mock.method(console, 'info', line => records.push(JSON.parse(line)));
+  await subscribe.POST(post('/api/subscribe', {
+    channel: 'email', contact: 'driller@example.test', lang: 'ja', pref: '43', drill: true,
+  }));
+  const originalSet = _memoryStore.set.bind(_memoryStore);
+  const failure = new Error('private backend error detail');
+  t.mock.method(_memoryStore, 'set', async (key, ...args) => {
+    if (key === 's2:incident:44') throw failure;
+    return originalSet(key, ...args);
+  });
+  const base = { id: 'incident', hazard: 'rain', facts: {}, drill: true,
+    areas: [{ prefCode: '43', level: 4 }, { prefCode: '44', level: 4 }] };
+  await assert.rejects(handleEvents([{ ...base, stage: 1 }, { ...base, stage: 2 }]), err => err === failure);
+  assert.equal(records.length, 2);
+  assert.equal(records[0].outcome, 'completed');
+  assert.equal(records[1].outcome, 'interrupted');
+  assert.equal(records[1].areas, null);
+  assert.equal(records[1].stage, 2);
+  assert.equal(records[1].eventKey, records[0].eventKey);
+  assert.deepEqual(records[1].deliveries, { sent: 0, simulated: 1, gone: 0, error: 0 });
+  assert.equal(records[1].argon.templateOnly, 1);
+  assert.ok(Number.isInteger(records[1].durationMs) && records[1].durationMs >= 0);
+  assert.doesNotMatch(JSON.stringify(records), /private backend|driller@/);
 });
 
 test('LINE: signature check, code linking, STOP deletes', async () => {
