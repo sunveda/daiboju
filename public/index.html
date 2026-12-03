@@ -195,12 +195,14 @@ $('form').addEventListener('submit', async (e) => {
         await cache.put('push-registration', new Response(JSON.stringify({ api: new URL(API || '.', location.href).href.replace(/\/$/, ''), lang: body.lang, pref: body.pref, drill: body.drill })));
       } catch { /* renewal is best-effort */ }
     }
+    const drillSummary = body.drill ? 'Drill messages included.' : 'Drill messages off.';
     if (ch === 'line') {
       show(`<strong>One more step.</strong> To receive alerts for ${esc(submittedPrefecture)}, in ${esc(submittedLanguage)}, send this code to Daiboju on LINE within 15 minutes:
         <div class="code">${esc(data.code)}</div>
+        <p>${drillSummary}</p>
         ${httpsUrl(data.lineAddUrl) ? `<a class="btn safe" href="${esc(httpsUrl(data.lineAddUrl))}" target="_blank" rel="noopener">Open LINE · LINEを開く</a>` : '<span class="small muted">(LINE account link not configured yet)</span>'}`);
     } else {
-      show(`<strong>You're set.</strong> Alerts for ${esc(submittedPrefecture)}, in ${esc(submittedLanguage)}.
+      show(`<strong>You're set.</strong> Alerts for ${esc(submittedPrefecture)}, in ${esc(submittedLanguage)}. ${drillSummary}
         <br><a class="small" href="${esc(API)}/api/unsubscribe?id=${encodeURIComponent(data.id)}&t=${encodeURIComponent(data.unsubToken)}">Delete my data</a>`);
     }
   } catch (err) {
