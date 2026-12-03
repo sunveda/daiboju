@@ -12,7 +12,7 @@ from threading import Barrier
 from unittest.mock import patch
 from xml.etree import ElementTree as ET
 
-from archive_jma import ATOM, BASE, FEEDS, LONG_FEEDS, capture, open_archive, run_capture
+from archive_jma import main, ATOM, BASE, FEEDS, LONG_FEEDS, capture, open_archive, run_capture
 
 TITLE = "気象警報・注意報（Ｈ２７）"
 LANDSLIDE = "気象警報・注意報（Ｒ０６）（土砂）"
@@ -114,6 +114,34 @@ class ArchiveTests(unittest.TestCase):
         result = capture(self.db, "weather", [TITLE, LANDSLIDE], limit=3, request=self.request)
         self.assertEqual(result["saved"], [entry["url"] for entry in expected])
         self.assertEqual(json.loads(subprocess.check_output(command)), [])
+
+    def test_retry_only_revisits_prior_failures_and_preserves_new_work(self):
+        script = Path(__file__).with_name("archive_jma.py")
+        fresh = BASE + "/data/fresh.xml"
+        with self.db:
+            self.db.executemany("INSERT INTO entries VALUES (?, ?, ?, ?)", [
+                ("weather", TITLE, fresh, 0), ("weather", TITLE, R1, 2),
+                ("weather", LANDSLIDE, R1, 0), ("weather", LANDSLIDE, R2, 1),
+            ])
+        selection = [str(self.path), "weather", TITLE, LANDSLIDE]
+        preview = json.loads(subprocess.check_output(
+            [sys.executable, script, "pending", *selection, "--retries-only", "--limit", "2"]))
+        self.assertEqual([item["url"] for item in preview], [R2, R1])
+
+        def run_retry(fetcher):
+            output = io.StringIO()
+            with patch.object(sys, "argv", [str(script), "retry", *selection]), patch("archive_jma.fetch", side_effect=fetcher) as request, redirect_stdout(output):
+                status = main()
+            return status, json.loads(output.getvalue()), [call.args[0] for call in request.call_args_list]
+
+        failed, receipt, urls = run_retry(OSError("offline"))
+        self.assertEqual((failed, receipt["pending"], urls), (1, 3, [R2]))
+        for expected, remaining in [(R1, 2), (R2, 1)]:
+            self.assertEqual(run_retry(lambda url: (REPORT, None)), (0, {"saved": [expected], "pending": remaining, "errors": []}, [expected]))
+        self.assertEqual(run_retry(lambda url: self.fail(url)), (0, {"saved": [], "pending": 1, "errors": []}, []))
+        missing = self.path.with_name("missing archive.db")
+        self.assertNotEqual(subprocess.run([sys.executable, script, "retry", missing, "weather", TITLE], capture_output=True).returncode, 0)
+        self.assertFalse(missing.exists())
 
     def test_repeat_poll_drains_queue_without_refetching_saved_reports(self):
         first = capture(self.db, "weather", TITLE, request=self.request)

@@ -127,10 +127,11 @@ def pending_entries(titles):
                (SELECT 1 FROM reports r WHERE r.url=e.url)"""
 
 
-def next_downloads(db, feed, titles, limit):
+def next_downloads(db, feed, titles, limit, *, retries_only=False):
+    retry_filter = " HAVING MAX(attempted) > 0" if retries_only else ""
     return db.execute(
         "SELECT e.url, NULLIF(MAX(attempted), 0) " + pending_entries(titles)
-        + " GROUP BY e.url ORDER BY MAX(attempted), MIN(e.rowid) LIMIT ?",
+        + " GROUP BY e.url" + retry_filter + " ORDER BY MAX(attempted), MIN(e.rowid) LIMIT ?",
         (feed, *titles, limit),
     ).fetchall()
 
@@ -139,7 +140,7 @@ def capture(db, feed, title, limit=1, request=fetch, *, backfill=False):
     titles = frozenset([title] if isinstance(title, str) else title)
     if not titles or not all(isinstance(item, str) and item.strip() for item in titles):
         raise ValueError("Provide at least one nonempty Atom entry title")
-    errors, saved = [], []
+    errors = []
     feed_urls = [FEEDS[feed]]
     if backfill:
         feed_urls.append(LONG_FEEDS[feed])
@@ -149,13 +150,22 @@ def capture(db, feed, title, limit=1, request=fetch, *, backfill=False):
         except (OSError, HTTPException, ValueError, ET.ParseError) as exc:
             errors.append({"url": url, "message": str(exc)})
 
+    result = download_pending(db, feed, titles, limit, request)
+    result["errors"] = errors + result["errors"]
+    return result
+
+
+def download_pending(db, feed, titles, limit, request, *, retries_only=False):
+    errors, saved = [], []
     params = (feed, *titles)
-    for url, _ in next_downloads(db, feed, titles, limit):
+    for url, _ in next_downloads(db, feed, titles, limit, retries_only=retries_only):
         with db:
             db.execute("BEGIN IMMEDIATE")
             if db.execute("SELECT 1 FROM reports WHERE url=?", (url,)).fetchone():
                 continue
             try:
+                if not REPORT_URL.fullmatch(url):
+                    raise ValueError("Expected an official JMA report URL")
                 body, _ = request(url)
                 if (
                     body is None
@@ -298,7 +308,9 @@ def main():
         help="also discover retained reports from the long-term feed (hourly in watch mode)",
     )
     pending = commands.add_parser("pending", help="preview the next queued downloads from the local archive")
-    for command in (poll, pending):
+    retry = commands.add_parser("retry", help="retry earlier failed downloads from an existing archive")
+    pending.add_argument("--retries-only", action="store_true", help="preview only earlier failed downloads")
+    for command in (poll, pending, retry):
         command.add_argument("database")
         command.add_argument("feed", choices=FEEDS)
         command.add_argument("title", nargs="+", help="one or more exact Atom entry titles from inspect_jma.py")
@@ -346,6 +358,11 @@ def main():
         drill.add_argument("start", type=date.fromisoformat, help="first JST date (YYYY-MM-DD)")
         drill.add_argument("end", type=date.fromisoformat, nargs="?", help="last JST date (inclusive, defaults to first)")
     args = parser.parse_args()
+    if args.command == "retry":
+        with closing(sqlite3.connect(Path(args.database).resolve().as_uri() + "?mode=rw", uri=True, timeout=30)) as db:
+            result = download_pending(db, args.feed, args.title, args.limit, fetch, retries_only=True)
+        print(json.dumps(result, ensure_ascii=False))
+        return int(bool(result["errors"]))
     if args.command in ("pending", "inventory", "read", "list", "municipal-history", "drill-history", "drill-areas", "weather-flashes", "typhoon-history"):
         with closing(
             sqlite3.connect(
@@ -353,7 +370,7 @@ def main():
             )
         ) as db:
             if args.command == "pending":
-                queue = next_downloads(db, args.feed, args.title, args.limit)
+                queue = next_downloads(db, args.feed, args.title, args.limit, retries_only=args.retries_only)
                 print(json.dumps([{"url": url, "lastAttemptUnix": attempt} for url, attempt in queue], indent=2))
                 return 0
             if args.command == "inventory":

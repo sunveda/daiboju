@@ -331,6 +331,15 @@ python3 scripts/archive_jma.py pending "$archive" weather "$title" --limit 5
 
 The read-only preview lists each URL once. `lastAttemptUnix` is null for an untried download or the most recent failure time in Unix seconds across the selected products. Untried URLs come first, followed by retries in oldest-attempt order. A feed refresh or another collector can change the queue before a download starts.
 
+After a download failure, preview the retry queue and retry a batch from the existing archive. These commands use the same selection and order. The retry requests only previously failed report URLs, oldest attempt first, and leaves the feed validators and untried backlog in place.
+
+```sh
+python3 scripts/archive_jma.py pending "$archive" weather "$title" --retries-only --limit 5
+python3 scripts/archive_jma.py retry "$archive" weather "$title" --limit 5
+```
+
+The receipt lists newly saved URLs and errors. Its pending count includes untried URLs. A repeated failure moves that URL behind older retries. A subsequent successful download makes the same URL available under all titles that reference it.
+
 To follow one bulletin type, use the same archive and title.
 
 ```sh
