@@ -1,4 +1,5 @@
 import io
+import archive_jma
 import json
 import sqlite3
 import subprocess
@@ -87,6 +88,49 @@ class ArchiveTests(unittest.TestCase):
         result = subprocess.run([sys.executable, script, "inventory", missing], capture_output=True)
         self.assertNotEqual(result.returncode, 0)
         self.assertFalse(missing.exists())
+
+    def test_verify_reads_saved_reports_once_and_lists_all_invalid_rows_without_writes(self):
+        script = Path(__file__).with_name("archive_jma.py")
+        command = [sys.executable, script, "verify", self.path]
+        def verify():
+            run = subprocess.run(command, capture_output=True, text=True)
+            return run.returncode, json.loads(run.stdout)
+
+        self.assertEqual(verify(), (0, {"checked": 0, "errors": []}))
+        bad_rows = [
+            (R2, b"<broken"), (BASE + "/data/feed.xml", atom([])),
+            (BASE + "/data/encoding.xml", b'<?xml version="1.0" encoding="unknown-charset"?><r/>'),
+            (BASE + "/data/text.xml", REPORT.decode()),
+            (BASE + "/data/large.xml", b" " * (archive_jma.MAX_BYTES + 1)),
+            ("local-fixture", REPORT),
+        ]
+        with self.db:
+            self.db.executemany("INSERT INTO entries(feed,title,url) VALUES ('weather',?,?)", [
+                (TITLE, R1), (LANDSLIDE, R1), (TITLE, BASE + "/data/pending.xml"),
+            ])
+            self.db.executemany("INSERT INTO reports VALUES (?,?)", [(R1, REPORT), *bad_rows])
+        before = self.path.read_bytes()
+        status, result = verify()
+        self.assertEqual(status, 1)
+        self.assertEqual(result["checked"], 1 + len(bad_rows))
+        self.assertEqual([e["url"] for e in result["errors"]], sorted(url for url, _ in bad_rows))
+        self.assertTrue(all(err["message"] for err in result["errors"]))
+        self.assertEqual(self.path.read_bytes(), before)
+        missing = self.path.with_name("missing.db")
+        self.assertNotEqual(subprocess.run([*command[:-1], missing], capture_output=True).returncode, 0)
+        self.assertFalse(missing.exists())
+
+    def test_verify_allows_capture_to_append_during_the_check(self):
+        with self.db:
+            self.db.execute("INSERT INTO reports VALUES (?,?)", (R1, REPORT))
+        validate = archive_jma.validate_report
+        def append_then_validate(body):
+            with closing(sqlite3.connect(self.path, timeout=0)) as writer, writer:
+                writer.execute("INSERT INTO reports VALUES (?,?)", (R2, REPORT))
+            validate(body)
+        with patch("archive_jma.validate_report", side_effect=append_then_validate):
+            self.assertEqual(archive_jma.verify_reports(self.db), {"checked": 1, "errors": []})
+        self.assertEqual(archive_jma.verify_reports(self.db), {"checked": 2, "errors": []})
 
     def test_pending_previews_the_collectors_next_downloads_without_writing(self):
         script = Path(__file__).with_name("archive_jma.py")

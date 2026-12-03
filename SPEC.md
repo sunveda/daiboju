@@ -323,6 +323,14 @@ python3 scripts/archive_jma.py inventory "$archive"
 
 Each product is identified by its feed and exact Atom title. `saved` counts downloaded report URLs. `pending` counts discovered URLs without a saved report, including the `retryPending` subset with a recorded failed download for that product. The totals count each URL once even when multiple products reference it. A successfully polled selection with no discovered entries appears with zero counts. This command opens the database read-only and works offline. These counts describe the local archive only.
 
+After copying or restoring an archive, check its saved reports before replaying them.
+
+```sh
+python3 scripts/archive_jma.py verify "$archive"
+```
+
+This read-only command takes a snapshot of saved URLs and checks each report locally against the collector’s official URL pattern, byte limit and JMA XML structure. It prints the number checked and an error for each invalid entry, and exits with status 1 if any fail. Pending downloads are outside the snapshot. A passing structural check cannot establish that the bytes match JMA’s original publication.
+
 Use `pending` to see which URLs the next capture would try from the current archive. Pass the same feed, exact titles and download limit as the capture command.
 
 ```sh
