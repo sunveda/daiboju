@@ -10,3 +10,11 @@ export function lineCodeExpiresAt(receipt, requestedAt) {
   if (!Number.isSafeInteger(seconds) || seconds <= 0) return requestedAt;
   return requestedAt + Math.min(seconds, maxSeconds) * 1000;
 }
+
+export function pushTestOutcome(httpStatus, body) {
+  if (httpStatus === 403 || httpStatus === 410) return 'pushTestUnavailable';
+  if (httpStatus === 429) return 'limited';
+  if (httpStatus === 202 && body?.status === 'accepted') return 'pushAccepted';
+  if (httpStatus === 200 && body?.status === 'simulated') return 'pushSimulated';
+  return 'pushFailed';
+}

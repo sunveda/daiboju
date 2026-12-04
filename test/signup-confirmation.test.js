@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { confirmsSignup, lineCodeExpiresAt } from '../public/signup-confirmation.js';
+import { confirmsSignup, lineCodeExpiresAt, pushTestOutcome } from '../public/signup-confirmation.js';
 
 test('a LINE confirmation has a six-digit code for the requested channel', () => {
   const receipt = { ok: true, channel: 'line', code: '012345' };
@@ -34,4 +34,20 @@ test('LINE code lifetime starts at the request and is bounded by the pending rec
   for (const expiresInSec of [0, -1, null, '900', 0.5]) {
     assert.equal(lineCodeExpiresAt({ expiresInSec }, start), start);
   }
+});
+
+test('a browser test distinguishes a retired receipt from a temporary failure', () => {
+  for (const status of [403, 410]) {
+    assert.equal(pushTestOutcome(status, null), 'pushTestUnavailable');
+  }
+  assert.equal(pushTestOutcome(429, null), 'limited');
+  assert.equal(pushTestOutcome(503, null), 'pushFailed');
+});
+
+test('a browser test confirms only a matching status and delivery result', () => {
+  assert.equal(pushTestOutcome(202, { status: 'accepted' }), 'pushAccepted');
+  assert.equal(pushTestOutcome(200, { status: 'simulated' }), 'pushSimulated');
+  assert.equal(pushTestOutcome(200, { status: 'accepted' }), 'pushFailed');
+  assert.equal(pushTestOutcome(202, { status: 'simulated' }), 'pushFailed');
+  assert.equal(pushTestOutcome(202, null), 'pushFailed');
 });

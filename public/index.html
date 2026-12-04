@@ -105,7 +105,7 @@ if (new URLSearchParams(location.search).has('drill')) {
 
 <script type="module">
 import { browserAlertSetup, readyAlertWorker, requestAlertPermission, subscribeToBrowserAlerts } from './browser-alerts.js';
-import { confirmsSignup, lineCodeExpiresAt } from './signup-confirmation.js';
+import { confirmsSignup, lineCodeExpiresAt, pushTestOutcome } from './signup-confirmation.js';
 import { signupText, signupLanguage, tourNavigationHref } from './signup-text.js';
 const $ = (id) => document.getElementById(id);
 const API = window.DAIBOJU_API || '';
@@ -209,16 +209,12 @@ async function initializeSignup() {
         method: 'POST', headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(receipt), signal: AbortSignal.timeout(15000),
       });
-      if (response.ok) {
-        const result = await response.json();
-        if (result.status === 'accepted') status = 'pushAccepted';
-        if (result.status === 'simulated') status = 'pushSimulated';
-      } else if (response.status === 429) status = 'limited';
+      status = pushTestOutcome(response.status, response.ok ? await response.json() : null);
     } catch { /* Keep the registration receipt available after a failed test. */ }
     if (testReceipt !== receipt) return;
     testStatus = status;
     $('pushTestStatus').textContent = words[status];
-    $('pushTest').disabled = status === 'pushAccepted' || status === 'pushSimulated';
+    $('pushTest').disabled = status === 'pushAccepted' || status === 'pushSimulated' || status === 'pushTestUnavailable';
   });
   function syncLanguage() {
     language = $('lang').value || language;
