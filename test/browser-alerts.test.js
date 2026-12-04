@@ -48,6 +48,26 @@ test('distinguishes an unanswered prompt from a denial and permits a later retry
   assert.equal(decisions.length, 0);
 });
 
+test('a pending native prompt releases signup and a late grant cannot finish the old attempt', async () => {
+  let finishPrompt;
+  let submissions = 0;
+  const notifications = {
+    permission: 'default',
+    requestPermission: () => new Promise(resolve => { finishPrompt = resolve; }),
+  };
+  const submit = async () => {
+    await requestAlertPermission(notifications, 5);
+    submissions++;
+  };
+  await assert.rejects(submit(), /timed out.*another available delivery method/);
+  assert.equal(submissions, 0);
+  notifications.permission = 'granted';
+  await submit();
+  finishPrompt('granted');
+  await Promise.resolve();
+  assert.equal(submissions, 1);
+});
+
 test('waits for the active worker and reports a registration failure', async () => {
   const ready = { pushManager: {} };
   const serviceWorker = { register: async path => assert.equal(path, 'sw.js'), ready };

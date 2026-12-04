@@ -10,9 +10,12 @@ export function browserAlertSetup(config, { navigator, window }, drillOnly) {
     ? 'ready' : 'unavailable';
 }
 
-export async function requestAlertPermission(notifications) {
+export async function requestAlertPermission(notifications, timeoutMs = 60000) {
   let permission = notifications.permission;
-  if (permission === 'default') permission = await notifications.requestPermission();
+  if (permission === 'default') {
+    // Start the native prompt within the submit gesture. Some browsers leave it pending.
+    permission = await waitForSetup(notifications.requestPermission(), timeoutMs);
+  }
   if (permission === 'granted') return;
   if (permission === 'denied') {
     throw new Error('Notifications are blocked. Allow notifications for Daiboju in your browser or device settings, or choose another available delivery method.');
