@@ -112,7 +112,7 @@ Runtime: Node 22, ES modules, **one dependency** (`web-push`, loaded lazily only
 | `sub:{id}` | JSON `{id, ch, c, lk, lang, pref, drill, t}` | none | Subscriber. `c` = AES-GCM encrypted contact. |
 | `area:{prefCode}` | set of subscriber ids | none | Fan-out index. |
 | `lookup:{ch}:{hmac}` | subscriber id | none | Find by contact without storing it in clear (re-subscribe replaces, LINE STOP). |
-| `pending:{6-digit code}` | JSON `{lang, pref, drill}` | 15 min | LINE linking. |
+| `pending:{6-digit code}` | JSON `{lang, pref, drill}` | 15 min | LINE linking. Signup reserves an unused code before returning it. |
 | `evt:{eventId}` | internal event JSON | 3 days | For `/go`. |
 | `guide:{eventId}:{pref}:{lang}` | guidance JSON | 3 days | What Argon (or the fallback) wrote. |
 | `s1:{hazard}:{pref}` | event id | 10 min | One first alert per hazard per prefecture (EEW + intensity report = one quake). |
@@ -207,7 +207,7 @@ Changing this table is a **safety decision**: get it reviewed by someone with di
 | Channel | Provider | Stored contact | Setup | Notes |
 |---|---|---|---|---|
 | Web Push | browser + `web-push` | PushSubscription | `npm run keys` → VAPID keys | Most private. iOS needs the site added to Home Screen. |
-| LINE | Messaging API | LINE userId | official account; webhook `/api/line-webhook`; channel secret + access token; `LINE_ADD_URL` | Sign-up shows a 6-digit code to send to the bot. Free plan has a monthly push limit: check before launch. |
+| LINE | Messaging API | LINE userId | official account; webhook `/api/line-webhook`; channel secret + access token; `LINE_ADD_URL` | Sign-up shows a 6-digit code and its deadline. When the code expires, the page removes it and explains how to request another. Free plan has a monthly push limit: check before launch. |
 | Email | Resend | email | API key + verified sending domain | |
 | SMS | Twilio | +E.164 | account SID, token, Japanese-capable sender | Most reliable when data networks are congested; costs per message. |
 | WhatsApp | Twilio | +E.164 | WhatsApp sender | **Business-initiated messages need pre-approved templates.** Plain text works only within 24 h of the user's last message. Needs template work before launch (§12). |
@@ -232,8 +232,8 @@ Changing this table is a **safety decision**: get it reviewed by someone with di
 ## 10. Running it
 
 ```bash
-npm install            # only web-push
-npm test               # 10 tests, no network
+npm ci                 # install the locked dependencies
+npm test               # run the offline Node suite
 npm run keys           # prints secrets + VAPID pair → .env.local and Vercel
 npm run dev            # http://localhost:3000   (drill secret defaults to "drill")
 ```

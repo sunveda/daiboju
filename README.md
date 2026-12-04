@@ -24,13 +24,15 @@ One always-on service in Tokyo serves the pages, the API and the live earthquake
 ## Quick start
 
 ```bash
-npm install
+npm ci
 npm test
 npm run dev        # http://localhost:3000
 ```
 
 - Sign up: http://localhost:3000/?drill=1
 - Drill console: http://localhost:3000/demo (drill secret: `drill`)
+
+GitHub Actions runs the Node suite and discovers Python script tests on pull requests and pushes to `main`. The job also starts the production container with external networking disabled and checks that `/health` reports the listener off. It loads the confirmation module served by the signup page and checks sample LINE receipts. The container and CI install the versions in `package-lock.json`.
 
 ## How it works
 
