@@ -182,6 +182,25 @@ class ArchiveTests(unittest.TestCase):
         self.assertEqual(result["sha256ByUrl"], json.loads(manifest.read_bytes())["sha256ByUrl"])
         subprocess.run(command + ["verify", copy, "--against", manifest], check=True, capture_output=True)
 
+    def test_backup_treats_an_empty_trusted_manifest_as_an_exact_baseline(self):
+        manifest = self.path.with_suffix(".json")
+        copy = self.path.with_name("empty-baseline.sqlite")
+        cli = [sys.executable, archive_jma.__file__]
+        manifest.write_bytes(subprocess.check_output(cli + ["verify", self.path, "--sha256"]))
+        backup = cli + ["backup", self.path, copy, "--against", manifest]
+        with self.db:
+            self.db.execute("INSERT INTO reports VALUES (?, ?)", (R1, REPORT))
+        added = subprocess.run(backup, capture_output=True, text=True, timeout=10)
+        self.assertEqual(added.returncode, 1, added.stderr)
+        self.assertEqual(json.loads(added.stdout)["comparison"]["added"], [R1])
+        self.assertFalse(copy.exists())
+        with self.db:
+            self.db.execute("DELETE FROM reports WHERE url=?", (R1,))
+        result = json.loads(subprocess.check_output(backup, timeout=10))
+        self.assertTrue(result["published"])
+        self.assertEqual(result["checked"], 0)
+        self.assertEqual(result["sha256ByUrl"], {})
+
     def test_backup_fails_without_publishing_when_source_is_missing_or_unrelated(self):
         copy = self.path.with_name("snapshot.sqlite")
         source = self.path.with_name("wrong.sqlite")
