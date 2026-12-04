@@ -62,7 +62,7 @@
 </head>
 <body>
 <main>
-  <a class="brand" href="./"><img class="brand-mark" src="icon.svg" alt="" width="36" height="36">Daiboju</a>
+  <a id="signupLink" class="brand" href="./"><img class="brand-mark" src="icon.svg" alt="" width="36" height="36">Daiboju</a>
 
   <div class="intro">
     <h1>See how it works</h1>
@@ -103,7 +103,8 @@
   </footer>
 </main>
 
-<script>
+<script type="module">
+import { signupLanguage, tourNavigationHref } from './signup-text.js';
 (() => {
   const D = window.DAIBOJU_DEMO;
   const $ = (id) => document.getElementById(id);
@@ -112,8 +113,10 @@
   const reduce = matchMedia('(prefers-reduced-motion: reduce)').matches;
   let scenario = 'quake', timers = [];
 
-  const guess = (navigator.language || 'en').slice(0, 2);
-  for (const [code, name] of Object.entries(D.languages)) $('lang').add(new Option(name, code, false, code === (D.languages[guess] ? guess : 'en')));
+  const params = new URLSearchParams(location.search);
+  const browserLanguages = navigator.languages?.length ? navigator.languages : [navigator.language || 'en'];
+  const language = signupLanguage([params.get('l') || '', ...browserLanguages], D.languages);
+  for (const [code, name] of Object.entries(D.languages)) $('lang').add(new Option(name, code, false, code === language));
 
   const now = new Date();
   $('clock').textContent = now.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
@@ -128,6 +131,7 @@
   $('play').addEventListener('click', play);
 
   function reset() {
+    $('signupLink').href = tourNavigationHref('./', $('lang').value, params.has('drill'));
     timers.forEach(clearTimeout); timers = [];
     document.querySelectorAll('#pipeline li').forEach((li) => li.classList.remove('on'));
     ['s1', 's2', 's3', 's4'].forEach((id) => ($(id).hidden = true));

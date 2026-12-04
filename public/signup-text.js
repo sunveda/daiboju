@@ -436,3 +436,10 @@ export function signupLanguage(preferences, offered = signupText) {
   }
   return Object.hasOwn(offered, 'en') ? 'en' : Object.keys(signupText).find((key) => Object.hasOwn(offered, key)) ?? 'en';
 }
+
+// Build relative links for both the standalone service and subdirectory hosting.
+export function tourNavigationHref(path, language, drill) {
+  const query = new URLSearchParams({ l: language });
+  if (drill) query.set('drill', '1');
+  return path + '?' + query;
+}
