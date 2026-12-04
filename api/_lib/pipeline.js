@@ -107,7 +107,7 @@ async function deliver(subs, build, { event, area, stage, baseUrl, report }) {
     const r = await send(sub.ch, contactOf(sub), msg);
     // The address expired. A browser may still renew a push subscription, so keep a short-lived,
     // contact-free renewal note for it (an explicit unsubscribe leaves none).
-    if (r.status === 'gone') await deleteSubscriber(sub.id, { renewable: sub.ch === 'webpush' });
+    if (r.status === 'gone') await deleteSubscriber(sub.id, { renewable: sub.ch === 'webpush', deliveredContact: sub.c });
     return { ch: sub.ch, lang: sub.lang, pref: area.prefCode, stage, status: r.status, error: r.error };
   }));
   for (const r of results) report.deliveries.push(r.status === 'fulfilled' ? r.value : { status: 'error', error: String(r.reason) });

@@ -35,6 +35,10 @@ test('CORS only for sunveda.tech on browser endpoints', async () => {
   assert.equal(other.headers.get('access-control-allow-origin'), null);
   const pre = await fetch(`${base}/api/subscribe`, { method: 'OPTIONS', headers: { Origin: 'https://sunveda.tech' } });
   assert.equal(pre.status, 204);
+  const pushTest = await fetch(base + '/api/push-test', { method: 'OPTIONS', headers: { Origin: 'https://sunveda.tech' } });
+  assert.equal(pushTest.status, 204);
+  assert.equal(pushTest.headers.get('access-control-allow-origin'), 'https://sunveda.tech');
+  assert.equal((await fetch(base + '/api/push-test')).status, 405);
   const ingest = await fetch(`${base}/api/ingest`, { method: 'POST', headers: { Origin: 'https://sunveda.tech' }, body: '{}' });
   assert.equal(ingest.headers.get('access-control-allow-origin'), null, 'server-to-server endpoints get no CORS');
 });
