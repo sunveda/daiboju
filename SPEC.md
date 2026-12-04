@@ -327,9 +327,10 @@ To copy an active collector, choose a new local filename and run SQLite’s onli
 
 ```sh
 snapshot=.jma-replay/snapshot.sqlite
-python3 scripts/archive_jma.py backup "$archive" "$snapshot" &&
-  python3 scripts/archive_jma.py verify "$snapshot" --sha256
+python3 scripts/archive_jma.py backup "$archive" "$snapshot" --verify
 ```
+
+With `--verify`, the collector checks the saved report URLs and XML in the staged copy and prints a JSON checksum manifest. A valid snapshot appears at the destination with `published: true`. If a saved report fails validation, the command lists the affected URLs, returns status 1 with `published: false`, and leaves the destination available for a later retry. Pending downloads remain in the snapshot. Plain `backup` remains available to preserve a damaged archive for investigation.
 
 After copying or restoring an archive, check its saved reports before replaying them.
 
