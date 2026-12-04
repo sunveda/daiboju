@@ -45,6 +45,16 @@ const memoryStore = {
   async smembers(key) {
     return [...(mem.sets.get(key) || [])];
   },
+  async commitIfCurrent(expected, changes) {
+    for (const [key, value] of expected) {
+      memExpired(key);
+      if ((mem.kv.get(key)?.v ?? null) !== value) return false;
+    }
+    // Each memory command mutates synchronously before returning its promise.
+    await Promise.all(changes.map(([op, key, value, , ttl]) =>
+      op === 'SET' ? this.set(key, value, { ex: ttl }) : this[op.toLowerCase()](key, value)));
+    return true;
+  },
   _reset() {
     mem.kv.clear();
     mem.sets.clear();
@@ -64,6 +74,23 @@ function upstashStore(url, token) {
   }
   return {
     kind: 'upstash',
+    async commitIfCurrent(expected, changes) {
+      const keys = [...new Set([...expected.map(([key]) => key), ...changes.map(([, key]) => key)])];
+      const position = (key) => keys.indexOf(key) + 1;
+      const checks = expected.map(([key, value]) => [position(key), value ?? false]);
+      const writes = changes.map(([op, key, ...args]) => [op, position(key), ...args]);
+      const committed = await cmd('EVAL', `
+        for _, check in ipairs(cjson.decode(ARGV[1])) do
+          if redis.call('GET', KEYS[check[1]]) ~= check[2] then return 0 end
+        end
+        for _, change in ipairs(cjson.decode(ARGV[2])) do
+          change[2] = KEYS[change[2]]
+          redis.call(unpack(change))
+        end
+        return 1`, keys.length, ...keys, JSON.stringify(checks), JSON.stringify(writes));
+      if (committed !== 0 && committed !== 1) throw new Error('Invalid subscriber transaction response');
+      return committed === 1;
+    },
     get: (k) => cmd('GET', k),
     async set(k, v, { ex, nx } = {}) {
       const args = ['SET', k, v];

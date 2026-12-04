@@ -6,7 +6,8 @@ import { store } from './_lib/store.js';
 import { prefByCode } from './_lib/areas.js';
 import { LANGUAGES } from './_lib/templates.js';
 import { CHANNELS, validContact } from './_lib/channels.js';
-import { upsertSubscriber, unsubToken, takeRenewable, dropRenewalNote, deleteSubscriber } from './_lib/subscribers.js';
+import { upsertSubscriber, unsubToken, renewPush } from './_lib/subscribers.js';
+import { pushTestToken, testablePushEndpoint } from './_lib/push-test.js';
 import { randomCode } from './_lib/crypto.js';
 
 export const signupOpen = () => process.env.SIGNUP_OPEN === '1';
@@ -22,20 +23,18 @@ export async function POST(request) {
   // who deleted their data is never re-subscribed. The new record replaces the old one.
   if (renews !== undefined) {
     if (channel !== 'webpush' || typeof renews !== 'string' || !validContact('webpush', contact)) return json({ error: 'Invalid renewal' }, 400);
-    // A record that expired before the browser renewed it left a short-lived note; an unsubscribe left none.
-    const old = await takeRenewable('webpush', { endpoint: renews });
-    if (!old) return json({ error: 'Subscription no longer exists' }, 410);
-    await upsertSubscriber({ ch: 'webpush', contact, lang: old.lang, pref: old.pref, drill: old.drill });
-    await dropRenewalNote(old.noteKey); // only after the new record exists, so a failed renewal can retry
-    if (old.id) await deleteSubscriber(old.id);
+    const status = await renewPush(renews, contact);
+    if (status === 410) return json({ error: 'Subscription no longer exists' }, 410);
+    if (status === 409) return json({ error: 'Endpoint already registered' }, 409);
     return json({ ok: true, channel, renewed: true });
   }
+  if (drill !== undefined && typeof drill !== 'boolean') return json({ error: 'Invalid drill preference' }, 400);
   // Launch gate, enforced here and not only in the page: until SIGNUP_OPEN=1 (set once the
   // privacy policy covers alert contacts) only drill opt-ins are accepted.
   if (!drill && !signupOpen()) return json({ error: 'Sign-up is not open yet' }, 403);
 
   if (!CHANNELS.includes(channel)) return json({ error: 'Unknown channel' }, 400);
-  if (!LANGUAGES[lang]) return json({ error: 'Unsupported language' }, 400);
+  if (typeof lang !== 'string' || !Object.hasOwn(LANGUAGES, lang)) return json({ error: 'Unsupported language' }, 400);
   if (!prefByCode(pref)) return json({ error: 'Unknown prefecture' }, 400);
 
   if (channel === 'line') {
@@ -54,7 +53,10 @@ export async function POST(request) {
   if (!validContact(channel, value)) return json({ error: 'Invalid contact for this channel' }, 400);
 
   const sub = await upsertSubscriber({ ch: channel, contact: value, lang, pref: prefByCode(pref).code, drill });
-  return json({ ok: true, channel, id: sub.id, unsubToken: unsubToken(sub.id) });
+  const receipt = { ok: true, channel, id: sub.id, unsubToken: unsubToken(sub.id) };
+  if (channel === 'webpush' && sub.drill && testablePushEndpoint(value.endpoint))
+    receipt.pushTestToken = pushTestToken(sub.id);
+  return json(receipt);
 }
 
 // CORS preflight for the pages hosted at sunveda.tech/app/daiboju (headers come from vercel.json).

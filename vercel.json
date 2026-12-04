@@ -8,7 +8,7 @@
   },
   "headers": [
     {
-      "source": "/api/(config|subscribe|unsubscribe|guidance|drill)",
+      "source": "/api/(config|subscribe|push-test|unsubscribe|guidance|drill)",
       "headers": [
         {
           "key": "Access-Control-Allow-Origin",

@@ -14,9 +14,9 @@ import { pathToFileURL, fileURLToPath } from 'node:url';
 
 const root = fileURLToPath(new URL('.', import.meta.url));
 const PUBLIC = join(root, 'public');
-const API_ROUTES = new Set(['config', 'subscribe', 'unsubscribe', 'ingest', 'drill', 'guidance', 'line-webhook']);
+const API_ROUTES = new Set(['config', 'subscribe', 'push-test', 'unsubscribe', 'ingest', 'drill', 'guidance', 'line-webhook']);
 // Endpoints the browser calls, possibly from the copy of the pages at sunveda.tech/app/daiboju/.
-const CORS_ROUTES = new Set(['config', 'subscribe', 'unsubscribe', 'guidance', 'drill']);
+const CORS_ROUTES = new Set(['config', 'subscribe', 'push-test', 'unsubscribe', 'guidance', 'drill']);
 const TYPES = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.json': 'application/json', '.svg': 'image/svg+xml', '.png': 'image/png', '.webmanifest': 'application/manifest+json' };
 const SECURITY = { 'Referrer-Policy': 'no-referrer', 'X-Content-Type-Options': 'nosniff', 'Permissions-Policy': 'geolocation=(self), camera=(), microphone=()' };
 
