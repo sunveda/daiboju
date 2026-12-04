@@ -8,7 +8,7 @@ export function json(data, status = 200, headers = {}) {
 }
 
 export function html(body, status = 200) {
-  return new Response(body, { status, headers: { 'Content-Type': 'text/html; charset=utf-8' } });
+  return new Response(body, { status, headers: { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store' } });
 }
 
 export async function readJson(request) {

@@ -25,6 +25,15 @@ function page(lang, body, status = 200) {
   return response;
 }
 
+function confirmationQuery(id, token, lang) {
+  return `?id=${encodeURIComponent(id)}&amp;t=${encodeURIComponent(token)}&amp;l=${lang}`;
+}
+
+function unavailable(id, token, lang) {
+  const words = unsubscribeText[lang];
+  return page(lang, `<p>${words.retry}</p><a href="${confirmationQuery(id, token, lang)}">${words.checkAgain}</a>`, 503);
+}
+
 export async function GET(request) {
   const { id, t, valid } = params(request);
   const fallback = deletionLanguage(request);
@@ -33,19 +42,19 @@ export async function GET(request) {
   try {
     sub = await getSubscriber(id);
   } catch {
-    return page(fallback, `<p>${unsubscribeText[fallback].retry}</p>`, 503);
+    return unavailable(id, t, fallback);
   }
   const lang = sub && Object.hasOwn(unsubscribeText, sub.lang) ? sub.lang : fallback;
   const words = unsubscribeText[lang];
-  if (!sub) return page(lang, `<p>${words.inactive}</p>`);
+  if (!sub) return page(lang, `<p>${words.inactive}</p>`, 410);
   return page(lang, `<p>${words.ask}</p>
-<form method="post" action="?id=${encodeURIComponent(id)}&amp;t=${encodeURIComponent(t)}&amp;l=${lang}">
+<form method="post" action="${confirmationQuery(id, t, lang)}">
 <button type="submit" style="font:inherit;font-weight:700;padding:.8rem 1.2rem;border:0;border-radius:10px;background:#d9381e;color:#fff;cursor:pointer">${words.remove}</button>
 </form>`);
 }
 
 export async function POST(request) {
-  const { id, valid } = params(request);
+  const { id, t, valid } = params(request);
   const wantsHtml = (request.headers.get('content-type') || '').includes('application/x-www-form-urlencoded');
   const lang = deletionLanguage(request);
   let removed = false;
@@ -53,13 +62,13 @@ export async function POST(request) {
     try {
       removed = await deleteSubscriber(id);
     } catch {
-      return wantsHtml ? page(lang, `<p>${unsubscribeText[lang].retry}</p>`, 503) : json({ ok: false }, 503);
+      return wantsHtml ? unavailable(id, t, lang) : json({ ok: false }, 503);
     }
   }
   if (wantsHtml) {
     const words = unsubscribeText[lang];
     if (!valid) return page(lang, `<p>${words.invalid}</p>`, 400);
-    return page(lang, `<p>${removed ? words.done : words.inactive}</p>`);
+    return page(lang, `<p>${removed ? words.done : words.inactive}</p>`, removed ? 200 : 410);
   }
   return json({ ok: valid }, valid ? 200 : 400);
 }

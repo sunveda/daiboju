@@ -98,7 +98,7 @@ async function deliver(subs, build, { event, area, stage, baseUrl, report }) {
     if (!cache.has(sub.lang)) cache.set(sub.lang, build(sub.lang));
     const msg = {
       ...cache.get(sub.lang),
-      unsubUrl: `${baseUrl}/api/unsubscribe?id=${sub.id}&t=${unsubToken(sub.id)}`,
+      unsubUrl: `${baseUrl}/api/unsubscribe?id=${sub.id}&t=${unsubToken(sub.id)}&l=${encodeURIComponent(sub.lang)}`,
       unsubLabel: ui('stop', sub.lang),
       // Push notifications for the same event replace each other (stage 2 updates stage 1);
       // different events stay separate.
