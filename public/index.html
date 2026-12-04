@@ -95,7 +95,7 @@
 </main>
 
 <script type="module">
-import { browserAlertSetup, readyAlertWorker, requestAlertPermission } from './browser-alerts.js';
+import { browserAlertSetup, readyAlertWorker, requestAlertPermission, subscribeToBrowserAlerts } from './browser-alerts.js';
 import { confirmsSignup, lineCodeExpiresAt } from './signup-confirmation.js';
 const $ = (id) => document.getElementById(id);
 
@@ -201,7 +201,7 @@ $('form').addEventListener('submit', async (e) => {
       await requestAlertPermission(Notification);
       const reg = await readyAlertWorker(navigator.serviceWorker);
       if (!cfg.vapidPublicKey) throw new Error('Push is not configured on the server yet.');
-      const sub = await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: urlB64ToUint8(cfg.vapidPublicKey) });
+      const sub = await subscribeToBrowserAlerts(reg.pushManager, urlB64ToUint8(cfg.vapidPublicKey));
       body.contact = sub.toJSON();
     } else if (CH[ch].field) {
       if (ch === 'email') {

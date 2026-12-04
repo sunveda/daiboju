@@ -20,15 +20,22 @@ export async function requestAlertPermission(notifications) {
   throw new Error('Notifications are still off. Tap Turn on alerts to try again, or choose another available delivery method.');
 }
 
-export async function readyAlertWorker(serviceWorker, timeoutMs = 15000) {
+async function waitForSetup(operation, timeoutMs) {
   let timer;
   const timeout = new Promise((_, reject) => {
     timer = setTimeout(() => reject(new Error('Browser alert setup timed out. Tap Turn on alerts to try again, or choose another available delivery method.')), timeoutMs);
   });
   try {
-    const activation = serviceWorker.register('sw.js').then(() => serviceWorker.ready);
-    return await Promise.race([activation, timeout]);
+    return await Promise.race([operation, timeout]);
   } finally {
     clearTimeout(timer);
   }
+}
+
+export async function readyAlertWorker(serviceWorker, timeoutMs = 15000) {
+  return waitForSetup(serviceWorker.register('sw.js').then(() => serviceWorker.ready), timeoutMs);
+}
+
+export async function subscribeToBrowserAlerts(pushManager, applicationServerKey, timeoutMs = 15000) {
+  return waitForSetup(pushManager.subscribe({ userVisibleOnly: true, applicationServerKey }), timeoutMs);
 }

@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { browserAlertSetup, readyAlertWorker, requestAlertPermission } from '../public/browser-alerts.js';
+import { browserAlertSetup, readyAlertWorker, requestAlertPermission, subscribeToBrowserAlerts } from '../public/browser-alerts.js';
 
 const config = { vapidPublicKey: 'test-key', channels: { webpush: true } };
 function browser(userAgent, installed = false) {
@@ -68,4 +68,18 @@ test('a stalled registration or activation can time out and be retried', async (
     worker.ready = Promise.resolve(active);
     assert.equal(await readyAlertWorker(worker), active);
   }
+});
+
+test('a stalled push subscription can be retried after the worker is active', async () => {
+  const key = new Uint8Array([1, 2, 3]);
+  let finishFirst;
+  const manager = { subscribe: () => new Promise(resolve => { finishFirst = resolve; }) };
+  await assert.rejects(subscribeToBrowserAlerts(manager, key, 5), /timed out.*try again/);
+  const subscription = { endpoint: 'https://example.invalid/new' };
+  manager.subscribe = async options => {
+    assert.deepEqual(options, { userVisibleOnly: true, applicationServerKey: key });
+    return subscription;
+  };
+  assert.equal(await subscribeToBrowserAlerts(manager, key), subscription);
+  finishFirst({ endpoint: 'https://example.invalid/late' });
 });
