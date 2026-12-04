@@ -170,7 +170,7 @@ def validate_report(body):
         raise ValueError("Expected a JMA report")
 
 
-def backup_archive(db, destination, *, verify=False):
+def backup_archive(db, destination, *, verify=False, expected=None):
     destination = Path(destination)
     sidecars = ("-wal", "-shm", "-journal")
     if destination.name.lower().endswith(sidecars):
@@ -192,9 +192,9 @@ def backup_archive(db, destination, *, verify=False):
             db.backup(target, pages=256)
             # Publish one self-contained file even when the collector uses WAL.
             target.execute("PRAGMA journal_mode=DELETE").fetchone()
-            if verify:
-                verification = verify_reports(target, sha256=True)
-                if verification["errors"]:
+            if verify or expected is not None:
+                verification = verify_reports(target, sha256=True, expected=expected)
+                if verification_failed(verification):
                     return {"published": False, **verification}
         # An exclusive hard link also protects against another backup winning the race.
         os.link(snapshot, destination)
@@ -202,7 +202,7 @@ def backup_archive(db, destination, *, verify=False):
         return {"published": True, **verification}
 
 
-def verify_reports(db, *, sha256=False):
+def verify_reports(db, *, sha256=False, expected=None):
     # Reports are immutable. Release the snapshot before parsing so capture can commit.
     urls = [url for (url,) in db.execute("SELECT url FROM reports ORDER BY url")]
     errors = []
@@ -217,14 +217,20 @@ def verify_reports(db, *, sha256=False):
             ).fetchone()
             body = row[0] if row else None
             validate_report(body)
-            if sha256:
+            if sha256 or expected is not None:
                 checksums[url] = hashlib.sha256(body).hexdigest()
         except (ValueError, ET.ParseError) as exc:
             errors.append({"url": url if isinstance(url, str) else None, "message": str(exc)})
     result = {"checked": len(urls), "errors": errors}
+    if expected is not None:
+        result["comparison"] = compare_reports(expected, checksums, errors)
     if sha256:
         result["sha256ByUrl"] = checksums
     return result
+
+
+def verification_failed(result):
+    return bool(result["errors"]) or any(result.get("comparison", {}).values())
 
 
 def read_manifest(path):
@@ -252,10 +258,9 @@ def read_manifest(path):
     return hashes
 
 
-def compare_reports(expected, verification):
-    hashes = verification["sha256ByUrl"]
+def compare_reports(expected, hashes, errors):
     # A saved report with invalid XML is present. Its validation error explains why it has no digest.
-    present = hashes.keys() | {e["url"] for e in verification["errors"] if isinstance(e["url"], str)}
+    present = hashes.keys() | {e["url"] for e in errors if isinstance(e["url"], str)}
     return {
         "added": sorted(present - expected.keys()),
         "missing": sorted(expected.keys() - present),
@@ -438,6 +443,7 @@ def main():
     read.add_argument("url")
     backup = commands.add_parser("backup", help="copy a consistent collector snapshot to a new file offline")
     backup.add_argument("--verify", action="store_true", help="validate saved reports before publishing and print their SHA-256 manifest")
+    backup.add_argument("--against", type=Path, metavar="MANIFEST", help="only publish a snapshot whose saved reports match a trusted manifest")
     backup.add_argument("database")
     backup.add_argument("destination")
     verify = commands.add_parser("verify", help="check the XML of each saved report offline")
@@ -490,22 +496,17 @@ def main():
             )
         ) as db:
             if args.command == "backup":
-                verified = backup_archive(db, args.destination, verify=args.verify)
+                expected = read_manifest(args.against) if args.against is not None else None
+                verified = backup_archive(db, args.destination, verify=args.verify, expected=expected)
                 if verified is not None:
                     print(json.dumps(verified, ensure_ascii=False, indent=2))
                     return int(not verified["published"])
                 return 0
             if args.command == "verify":
                 expected = read_manifest(args.against) if args.against is not None else None
-                result = verify_reports(db, sha256=args.sha256 or expected is not None)
-                differences = {}
-                if expected is not None:
-                    differences = compare_reports(expected, result)
-                    result["comparison"] = differences
-                    if not args.sha256:
-                        del result["sha256ByUrl"]
+                result = verify_reports(db, sha256=args.sha256, expected=expected)
                 print(json.dumps(result, ensure_ascii=False, indent=2 if args.sha256 or expected is not None else None))
-                return int(bool(result["errors"]) or any(differences.values()))
+                return int(verification_failed(result))
             if args.command == "pending":
                 queue = next_downloads(db, args.feed, args.title, args.limit, retries_only=args.retries_only)
                 print(json.dumps([{"url": url, "lastAttemptUnix": attempt} for url, attempt in queue], indent=2))

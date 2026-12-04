@@ -347,6 +347,8 @@ python3 scripts/archive_jma.py verify "$archive" --sha256 > source-manifest.json
   python3 scripts/archive_jma.py verify "$restored_archive" --against source-manifest.json
 ```
 
+To publish a backup only when its saved reports match a trusted manifest, run `python3 scripts/archive_jma.py backup "$archive" "$new_snapshot" --against source-manifest.json`. The collector verifies the staged copy before publishing it. A difference or invalid report leaves the destination absent and exits with status 1.
+
 Use `pending` to see which URLs the next capture would try from the current archive. Pass the same feed, exact titles and download limit as the capture command.
 
 ```sh
