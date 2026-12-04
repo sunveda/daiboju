@@ -273,7 +273,7 @@ async function initializeSignup() {
           ${link ? `<a class="btn safe" href="${esc(link)}" target="_blank" rel="noopener">${esc(words.lineOpen)}</a>` : esc(words.lineMissing)}`);
       } else {
         show(() => `<strong>${esc(words.success)}</strong><br>${esc(words.region)} · ${esc(area)}<br>${esc(words.alertsLanguage)} · ${esc(alertLanguage)}
-          <br><a class="small" href="${esc(API)}/api/unsubscribe?id=${encodeURIComponent(data.id)}&t=${encodeURIComponent(data.unsubToken)}">${esc(words.remove)}</a>`);
+          <br><a class="small" href="${esc(API)}/api/unsubscribe?id=${encodeURIComponent(data.id)}&amp;t=${encodeURIComponent(data.unsubToken)}&amp;l=${encodeURIComponent(body.lang)}">${esc(words.remove)}</a>`);
       }
     } catch {
       show(() => words[failure], true);

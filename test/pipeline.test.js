@@ -142,6 +142,31 @@ test('stale deletion links identify an inactive registration and preserve a newe
   assert.deepEqual(await (await unsubscribe.POST(post(current, {}))).json(), { ok: true });
 });
 
+test('a deletion link from an alert keeps the signup language after replacement', async (t) => {
+  const messages = [];
+  t.mock.method(globalThis, 'fetch', async (url, init) => {
+    assert.equal(url, 'https://api.resend.com/emails');
+    messages.push(JSON.parse(init.body).text);
+    return new Response(null, { status: 200 });
+  });
+  const previousEnv = process.env;
+  process.env = { ...previousEnv, CHANNELS_DRY_RUN: '0', RESEND_API_KEY: 'fixture', EMAIL_FROM: 'drills@example.invalid' };
+  t.after(() => { process.env = previousEnv; });
+  const registration = { channel: 'email', contact: 'drill@example.invalid', lang: 'ja', pref: '13', drill: true };
+  const signup = () => subscribe.POST(post('/api/subscribe', registration));
+  assert.equal((await signup()).status, 200);
+  const response = await drill.POST(post('/api/drill', { secret: 'drill-secret', scenario: 'tokyo-quake' }));
+  assert.equal(response.status, 200);
+  assert.equal(messages.length, 2);
+  assert.equal((await signup()).status, 200);
+  for (const message of messages) {
+    const link = message.match(/https:\/\/daiboju\.test\/api\/unsubscribe\?\S+/)[0];
+    const expired = await unsubscribe.GET(new Request(link, { headers: { 'accept-language': 'en' } }));
+    assert.equal(expired.status, 410);
+    assert.match(await expired.text(), /最新の登録確認/);
+  }
+});
+
 test('validation rejects bad input', async () => {
   for (const body of [
     { channel: 'fax', contact: 'x', lang: 'en', pref: '13' },
