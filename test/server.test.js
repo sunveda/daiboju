@@ -22,6 +22,18 @@ test('serves pages with clean URLs and health', async () => {
   assert.deepEqual(await (await fetch(`${base}/health`)).json(), { ok: true, listener: 'off' });
 });
 
+test('the installable drill opens drill sign-up under the same deployment directory', async () => {
+  const manifest = await fetch(base + '/drill.webmanifest');
+  assert.match(manifest.headers.get('content-type'), /application\/manifest\+json/);
+  const drill = await manifest.json();
+  const normal = await (await fetch(base + '/manifest.webmanifest')).json();
+  assert.equal(drill.display, 'standalone');
+  assert.deepEqual(drill.icons, normal.icons);
+  const nested = new URL('https://example.test/app/daiboju/drill.webmanifest');
+  assert.equal(new URL(drill.start_url, nested).href, 'https://example.test/app/daiboju/?drill=1');
+  assert.equal(new URL(normal.start_url, nested).search, '');
+});
+
 test('blocks path traversal and unknown API routes', async () => {
   assert.equal((await fetch(`${base}/..%2fserver.mjs`)).status, 404);
   assert.equal((await fetch(`${base}/api/_lib`)).status, 404);
