@@ -24,7 +24,7 @@ One always-on service in Tokyo serves the pages, the API and the live earthquake
 ## Quick start
 
 ```bash
-npm install
+npm ci
 npm test
 npm run dev        # http://localhost:3000
 ```
@@ -35,6 +35,8 @@ npm run dev        # http://localhost:3000
 ## Browser alerts on iPhone and iPad
 
 On iOS or iPadOS 16.4 or later, open the sign-up page in Safari and use Share to add Daiboju to your Home Screen. Enable **Open as Web App** if Safari offers it. Launch the icon, choose **Browser**, tap **Turn on alerts** and grant permission. Installing from the drill page creates a **Daiboju Drill** icon that reopens drill sign-up. [Apple’s installation guide](https://support.apple.com/guide/iphone/iphea86e5236/ios) · [WebKit’s push requirements](https://webkit.org/blog/13878/web-push-for-web-apps-on-ios-and-ipados/)
+
+GitHub Actions runs the Node suite and discovers Python script tests on pull requests and pushes to `main`. The job also starts the production container with external networking disabled and checks that `/health` reports the listener off. It loads the confirmation module served by the signup page and checks sample LINE receipts. The container and CI install the versions in `package-lock.json`.
 
 ## How it works
 
