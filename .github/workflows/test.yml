@@ -53,13 +53,22 @@ jobs:
           const page = await fetch('http://127.0.0.1:8080/');
           assert.equal(page.status, 200);
           const html = await page.text();
-          const modulePath = html.match(/from ['"](\.\/signup-confirmation\.js)['"]/);
-          assert.ok(modulePath, 'Signup page must import its confirmation module');
-          const helper = await fetch(new URL(modulePath[1], page.url));
-          assert.equal(helper.status, 200);
-          assert.match(helper.headers.get('content-type') ?? '', /javascript/);
-          const code = Buffer.from(await helper.arrayBuffer()).toString('base64');
-          const { confirmsSignup } = await import('data:text/javascript;base64,' + code);
+          const modulePaths = Array.from(html.matchAll(/\bfrom\s+['"](\.\/[^'"]+\.js)['"]/g), match => match[1]);
+          async function loadSignupModule(path) {
+            assert.ok(modulePaths.includes(path), `Signup page must import ${path}`);
+            const response = await fetch(new URL(path, page.url));
+            assert.equal(response.status, 200);
+            assert.match(response.headers.get('content-type') ?? '', /javascript/);
+            const code = Buffer.from(await response.arrayBuffer()).toString('base64');
+            return import('data:text/javascript;base64,' + code);
+          }
+          const { browserAlertSetup } = await loadSignupModule('./browser-alerts.js');
+          const iosSafari = {
+            navigator: { userAgent: 'iPhone' },
+            window: { matchMedia: () => ({ matches: false }) }
+          };
+          assert.equal(browserAlertSetup({ vapidPublicKey: 'fixture', channels: { webpush: true } }, iosSafari, false), 'install');
+          const { confirmsSignup } = await loadSignupModule('./signup-confirmation.js');
           assert.equal(confirmsSignup({ ok: true, channel: 'line', code: '012345' }, 'line'), true);
           assert.equal(confirmsSignup({ ok: true, channel: 'line' }, 'line'), false);
           NODE
