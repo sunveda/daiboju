@@ -226,6 +226,61 @@ class ArchiveTests(unittest.TestCase):
         self.assertEqual(damaged["sha256ByUrl"], {R1: hashes[R2]})
         self.assertEqual([error["url"] for error in damaged["errors"]], [R2])
 
+    def test_verify_compares_a_restored_archive_with_a_saved_manifest(self):
+        command = [sys.executable, archive_jma.__file__, "verify", self.path]
+        manifest = self.path.with_suffix(".json")
+        third = BASE + "/data/third.xml"
+        with self.db:
+            self.db.executemany("INSERT INTO reports VALUES (?, ?)", [(R1, REPORT), (R2, REPORT)])
+        manifest.write_bytes(subprocess.check_output(command + ["--sha256"]))
+        source = manifest.read_bytes()
+        def compare(status):
+            run = subprocess.run(command + ["--against", manifest], capture_output=True, text=True)
+            self.assertEqual(run.returncode, status, run.stderr)
+            return json.loads(run.stdout)
+
+        self.assertEqual(compare(0)["comparison"], {"added": [], "missing": [], "changed": []})
+        with self.db:
+            self.db.execute("UPDATE reports SET body=? WHERE url=?", (REPORT + b"\n", R1))
+            self.db.execute("DELETE FROM reports WHERE url=?", (R2,))
+            self.db.execute("INSERT INTO reports VALUES (?, ?)", (third, REPORT))
+        self.assertEqual(compare(1)["comparison"], {"added": [third], "missing": [R2], "changed": [R1]})
+        with self.db:
+            self.db.execute("UPDATE reports SET body=? WHERE url=?", (b"broken", R1))
+        invalid = compare(1)
+        self.assertEqual([error["url"] for error in invalid["errors"]], [R1])
+        self.assertEqual(invalid["comparison"], {"added": [third], "missing": [R2], "changed": []})
+        self.assertEqual(manifest.read_bytes(), source)
+
+    def test_verify_accepts_an_empty_verified_backup_but_rejects_incomplete_manifests(self):
+        copy = self.path.with_name("snapshot.sqlite")
+        manifest = self.path.with_name("manifest.json")
+        manifest.write_bytes(subprocess.check_output([
+            sys.executable, archive_jma.__file__, "backup", self.path, copy, "--verify",
+        ]))
+        command = [sys.executable, archive_jma.__file__, "verify", copy, "--against", manifest, "--sha256"]
+        checked = json.loads(subprocess.check_output(command))
+        self.assertEqual(checked["sha256ByUrl"], {})
+        self.assertEqual(checked["comparison"], {"added": [], "missing": [], "changed": []})
+        valid = json.loads(manifest.read_text())
+        invalid = [
+            "{}", "{", '{"checked": 0, "checked": 0, "errors": [], "sha256ByUrl": {}}',
+            *(json.dumps({**valid, **changes}) for changes in [
+                {"errors": [{"message": "invalid XML"}]}, {"published": False},
+                {"checked": 1}, {"checked": False}, {"sha256ByUrl": None},
+                {"comparison": {"missing": [R1]}},
+                {"checked": 1, "sha256ByUrl": {R1: "bad"}},
+                {"checked": 1, "sha256ByUrl": {"invalid": "0" * 64}},
+            ]),
+        ]
+        for data in invalid:
+            with self.subTest(data=data):
+                manifest.write_text(data)
+                run = subprocess.run(command, capture_output=True)
+                self.assertNotEqual(run.returncode, 0)
+                self.assertFalse(run.stdout)
+                self.assertNotIn(b"Traceback", run.stderr)
+
     def test_verify_allows_capture_to_append_during_the_check(self):
         with self.db:
             self.db.execute("INSERT INTO reports VALUES (?,?)", (R1, REPORT))

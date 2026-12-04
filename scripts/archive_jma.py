@@ -227,6 +227,42 @@ def verify_reports(db, *, sha256=False):
     return result
 
 
+def read_manifest(path):
+    def unique_keys(pairs):
+        result = {}
+        for key, value in pairs:
+            if key in result:
+                raise ValueError("Duplicate key in checksum manifest")
+            result[key] = value
+        return result
+
+    with open(path, encoding="utf-8") as source:
+        manifest = json.load(source, object_pairs_hook=unique_keys)
+    if not isinstance(manifest, dict) or manifest.get("errors") != [] or manifest.get("published", True) is not True:
+        raise ValueError("Expected a successful verification or published backup manifest")
+    if "comparison" in manifest and manifest["comparison"] != {"added": [], "missing": [], "changed": []}:
+        raise ValueError("Expected a matching comparison in the checksum manifest")
+    hashes = manifest.get("sha256ByUrl")
+    if (not isinstance(hashes, dict) or type(manifest.get("checked")) is not int
+            or manifest["checked"] != len(hashes)):
+        raise ValueError("Checksum manifest must include a SHA-256 digest for every checked report")
+    for url, digest in hashes.items():
+        if not REPORT_URL.fullmatch(url) or not isinstance(digest, str) or not re.fullmatch(r"[0-9a-f]{64}", digest):
+            raise ValueError("Invalid report URL or SHA-256 digest in checksum manifest")
+    return hashes
+
+
+def compare_reports(expected, verification):
+    hashes = verification["sha256ByUrl"]
+    # A saved report with invalid XML is present. Its validation error explains why it has no digest.
+    present = hashes.keys() | {e["url"] for e in verification["errors"] if isinstance(e["url"], str)}
+    return {
+        "added": sorted(present - expected.keys()),
+        "missing": sorted(expected.keys() - present),
+        "changed": sorted(url for url in hashes.keys() & expected.keys() if hashes[url] != expected[url]),
+    }
+
+
 def download_pending(db, feed, titles, limit, request, *, retries_only=False):
     errors, saved = [], []
     params = (feed, *titles)
@@ -407,6 +443,7 @@ def main():
     verify = commands.add_parser("verify", help="check the XML of each saved report offline")
     verify.add_argument("database")
     verify.add_argument("--sha256", action="store_true", help="include SHA-256 hashes of valid report bytes by URL")
+    verify.add_argument("--against", type=Path, metavar="MANIFEST", help="compare saved report bytes with a trusted SHA-256 manifest")
     inventory = commands.add_parser("inventory", help="inspect saved and pending downloads for every archived product")
     inventory.add_argument("database")
     ls = commands.add_parser(
@@ -459,9 +496,16 @@ def main():
                     return int(not verified["published"])
                 return 0
             if args.command == "verify":
-                result = verify_reports(db, sha256=args.sha256)
-                print(json.dumps(result, ensure_ascii=False, indent=2 if args.sha256 else None))
-                return int(bool(result["errors"]))
+                expected = read_manifest(args.against) if args.against is not None else None
+                result = verify_reports(db, sha256=args.sha256 or expected is not None)
+                differences = {}
+                if expected is not None:
+                    differences = compare_reports(expected, result)
+                    result["comparison"] = differences
+                    if not args.sha256:
+                        del result["sha256ByUrl"]
+                print(json.dumps(result, ensure_ascii=False, indent=2 if args.sha256 or expected is not None else None))
+                return int(bool(result["errors"]) or any(differences.values()))
             if args.command == "pending":
                 queue = next_downloads(db, args.feed, args.title, args.limit, retries_only=args.retries_only)
                 print(json.dumps([{"url": url, "lastAttemptUnix": attempt} for url, attempt in queue], indent=2))
