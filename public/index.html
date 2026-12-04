@@ -40,7 +40,7 @@ if (new URLSearchParams(location.search).has('drill')) {
     <li><div class="tile safe"><svg class="i"><use href="icons.svg#exit"/></svg></div><strong data-text="safe">Safe place</strong><span data-text="walk">walking route</span></li>
   </ol>
 
-  <a class="btn ghost" href="tour.html" style="margin:0 0 22px"><svg class="i" aria-hidden="true"><use href="icons.svg#bell"/></svg><span data-text="tour">See how it works</span></a>
+  <a id="tourLink" class="btn ghost" href="tour.html" style="margin:0 0 22px"><svg class="i" aria-hidden="true"><use href="icons.svg#bell"/></svg><span data-text="tour">See how it works</span></a>
 
   <form class="card" id="form" novalidate>
     <h2 data-text="title">Get alerts</h2>
@@ -100,15 +100,17 @@ if (new URLSearchParams(location.search).has('drill')) {
 </main>
 
 <script type="module">
-import { signupText, signupLanguage } from './signup-text.js';
+import { signupText, signupLanguage, tourNavigationHref } from './signup-text.js';
 const $ = (id) => document.getElementById(id);
 const API = window.DAIBOJU_API || '';
 const params = new URLSearchParams(location.search);
-const preferences = navigator.languages?.length ? navigator.languages : [navigator.language || 'en'];
+const browserLanguages = navigator.languages?.length ? navigator.languages : [navigator.language || 'en'];
+const preferences = [params.get('l') || '', ...browserLanguages];
 let language = signupLanguage(preferences);
 let words;
 function translatePage() {
   words = signupText[language];
+  $('tourLink').href = tourNavigationHref('tour.html', language, params.has('drill'));
   document.documentElement.lang = language === 'zh' ? 'zh-Hans' : language;
   document.title = 'Daiboju · ' + words.pageTitle;
   for (const el of document.querySelectorAll('[data-text]')) el.textContent = words[el.dataset.text];
