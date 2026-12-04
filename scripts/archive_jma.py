@@ -170,7 +170,7 @@ def validate_report(body):
         raise ValueError("Expected a JMA report")
 
 
-def backup_archive(db, destination):
+def backup_archive(db, destination, *, verify=False):
     destination = Path(destination)
     sidecars = ("-wal", "-shm", "-journal")
     if destination.name.lower().endswith(sidecars):
@@ -184,6 +184,7 @@ def backup_archive(db, destination):
     if not {"feeds", "entries", "reports"}.issubset(tables):
         raise ValueError("Source is not a JMA collector archive")
 
+    verification = None
     with TemporaryDirectory(dir=destination.parent) as staging:
         snapshot = Path(staging) / "archive.sqlite"
         snapshot.touch(mode=0o600)
@@ -191,8 +192,14 @@ def backup_archive(db, destination):
             db.backup(target, pages=256)
             # Publish one self-contained file even when the collector uses WAL.
             target.execute("PRAGMA journal_mode=DELETE").fetchone()
+            if verify:
+                verification = verify_reports(target, sha256=True)
+                if verification["errors"]:
+                    return {"published": False, **verification}
         # An exclusive hard link also protects against another backup winning the race.
         os.link(snapshot, destination)
+    if verification is not None:
+        return {"published": True, **verification}
 
 
 def verify_reports(db, *, sha256=False):
@@ -394,6 +401,7 @@ def main():
     read.add_argument("database")
     read.add_argument("url")
     backup = commands.add_parser("backup", help="copy a consistent collector snapshot to a new file offline")
+    backup.add_argument("--verify", action="store_true", help="validate saved reports before publishing and print their SHA-256 manifest")
     backup.add_argument("database")
     backup.add_argument("destination")
     verify = commands.add_parser("verify", help="check the XML of each saved report offline")
@@ -445,7 +453,10 @@ def main():
             )
         ) as db:
             if args.command == "backup":
-                backup_archive(db, args.destination)
+                verified = backup_archive(db, args.destination, verify=args.verify)
+                if verified is not None:
+                    print(json.dumps(verified, ensure_ascii=False, indent=2))
+                    return int(not verified["published"])
                 return 0
             if args.command == "verify":
                 result = verify_reports(db, sha256=args.sha256)

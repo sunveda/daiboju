@@ -128,6 +128,36 @@ class ArchiveTests(unittest.TestCase):
             self.assertEqual(snapshot.execute("PRAGMA integrity_check").fetchone(), ("ok",))
             self.assertEqual(snapshot.execute("SELECT count(*) FROM reports").fetchone(), (0,))
 
+    def test_verified_backup_only_publishes_valid_snapshots_and_reports_their_checksums(self):
+        copy = self.path.with_name("verified.sqlite")
+        command = [sys.executable, archive_jma.__file__, "backup", self.path, copy, "--verify"]
+        with self.db:
+            self.db.execute("INSERT INTO reports VALUES (?, ?)", (R1, REPORT))
+            self.db.execute("INSERT INTO reports VALUES (?, ?)", (R2, b"incomplete report"))
+        failed = subprocess.run(command, capture_output=True, text=True, timeout=10)
+        self.assertEqual(failed.returncode, 1, failed.stderr)
+        invalid = json.loads(failed.stdout)
+        self.assertFalse(invalid["published"])
+        self.assertEqual([item["url"] for item in invalid["errors"]], [R2])
+        self.assertFalse(copy.exists())
+
+        with self.db:
+            self.db.execute("DELETE FROM reports WHERE url=?", (R2,))
+            self.db.execute("INSERT INTO entries VALUES (?, ?, ?, ?)", ("weather", TITLE, R2, 12.5))
+        # An active collector has not committed this report; only the staged snapshot is verified.
+        self.db.execute("INSERT INTO reports VALUES (?, ?)", (R2, b"unfinished write"))
+        passed = subprocess.run(command, check=True, capture_output=True, text=True, timeout=10)
+        self.db.rollback()
+        self.assertEqual(json.loads(passed.stdout), {
+            "published": True, "checked": 1, "errors": [], "sha256ByUrl": {R1: hashlib.sha256(REPORT).hexdigest()}
+        })
+        with closing(sqlite3.connect(copy.as_uri() + "?mode=ro", uri=True)) as db:
+            self.assertEqual(db.execute("SELECT body FROM reports WHERE url=?", (R1,)).fetchone(), (REPORT,))
+            self.assertEqual(db.execute("SELECT attempted FROM entries WHERE url=?", (R2,)).fetchone(), (12.5,))
+        before = copy.read_bytes()
+        self.assertNotEqual(subprocess.run(command, capture_output=True).returncode, 0)
+        self.assertEqual(copy.read_bytes(), before)
+
     def test_backup_fails_without_publishing_when_source_is_missing_or_unrelated(self):
         copy = self.path.with_name("snapshot.sqlite")
         source = self.path.with_name("wrong.sqlite")
