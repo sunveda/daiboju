@@ -112,7 +112,7 @@ Runtime: Node 22, ES modules, **one dependency** (`web-push`, loaded lazily only
 | `sub:{id}` | JSON `{id, ch, c, lk, lang, pref, drill, t}` | none | Subscriber. `c` = AES-GCM encrypted contact. |
 | `area:{prefCode}` | set of subscriber ids | none | Fan-out index. |
 | `lookup:{ch}:{hmac}` | subscriber id | none | Find by contact without storing it in clear (re-subscribe replaces, LINE STOP). |
-| `pending:{6-digit code}` | JSON `{lang, pref, drill}` | 15 min | LINE linking. |
+| `pending:{6-digit code}` | JSON `{lang, pref, drill}` | 15 min | LINE linking. Signup reserves an unused code before returning it. |
 | `evt:{eventId}` | internal event JSON | 3 days | For `/go`. |
 | `guide:{eventId}:{pref}:{lang}` | guidance JSON | 3 days | What Argon (or the fallback) wrote. |
 | `s1:{hazard}:{pref}` | event id | 10 min | One first alert per hazard per prefecture (EEW + intensity report = one quake). |
@@ -207,7 +207,7 @@ Changing this table is a **safety decision**: get it reviewed by someone with di
 | Channel | Provider | Stored contact | Setup | Notes |
 |---|---|---|---|---|
 | Web Push | browser + `web-push` | PushSubscription | `npm run keys` → VAPID keys | Most private. iOS needs the site added to Home Screen. |
-| LINE | Messaging API | LINE userId | official account; webhook `/api/line-webhook`; channel secret + access token; `LINE_ADD_URL` | Sign-up shows a 6-digit code to send to the bot. Free plan has a monthly push limit: check before launch. |
+| LINE | Messaging API | LINE userId | official account; webhook `/api/line-webhook`; channel secret + access token; `LINE_ADD_URL` | Sign-up shows a 6-digit code and its deadline. When the code expires, the page removes it and explains how to request another. Free plan has a monthly push limit: check before launch. |
 | Email | Resend | email | API key + verified sending domain | |
 | SMS | Twilio | +E.164 | account SID, token, Japanese-capable sender | Most reliable when data networks are congested; costs per message. |
 | WhatsApp | Twilio | +E.164 | WhatsApp sender | **Business-initiated messages need pre-approved templates.** Plain text works only within 24 h of the user's last message. Needs template work before launch (§12). |
@@ -232,8 +232,8 @@ Changing this table is a **safety decision**: get it reviewed by someone with di
 ## 10. Running it
 
 ```bash
-npm install            # only web-push
-npm test               # 10 tests, no network
+npm ci                 # install the locked dependencies
+npm test               # run the offline Node suite
 npm run keys           # prints secrets + VAPID pair → .env.local and Vercel
 npm run dev            # http://localhost:3000   (drill secret defaults to "drill")
 ```
@@ -274,9 +274,9 @@ In priority order. Each item lists where to work and how to know it's done.
 
 1. **JMA weather adapter (typhoon, heavy rain, landslide, volcano).** Today only drills produce non-earthquake events. Poll the JMA XML feed `https://www.data.jma.go.jp/developer/xml/feed/extra.xml` (Atom; 随時 feed) from the listener every 60 s, fetch new 気象警報・注意報 / 土砂災害警戒情報 / 記録的短時間大雨情報 / 噴火警報 entries, and convert to internal events (§5) with a 警戒レベル: 大雨特別警報 → 5, 土砂災害警戒情報 → 4, 大雨警報・洪水警報 → 3. Post `{events:[…]}` to `/api/ingest`. Done when a real warning produces stage 1 + 2 in the drill console. *Verify the feed URL and XML structure first.*
 2. **Verify the external assumptions** in §7 and §9 (thinking level spelling, GSI CORS and property names). Verified 2026-11-12 on Cloud Run: the P2P WebSocket `wss://api.p2pquake.net/v2/ws` connects.
-3. **Web push on real phones**, including iOS (requires "Add to Home Screen"). Show a short how-to on iOS.
+3. **Web push on real phones**, including iOS (requires "Add to Home Screen"). The open sign-up page explains Home Screen installation when browser alerts are configured. On submission, the installed app prompts only if permission is undecided. Dismissing the prompt offers a retry. If the browser leaves the permission request pending for one minute, the form also offers a retry or another delivery method. A late permission response cannot submit the timed-out attempt. A denial points to notification settings. If worker registration and activation take more than 15 seconds, or the subsequent push subscription takes more than 15 seconds, the form offers a retry or another delivery method. A late result from a timed-out attempt cannot submit or replace the new receipt. End-to-end delivery on physical phones still needs verification.
 4. **Cancellation and updates.** When P2P sends `cancelled: true` (EEW or tsunami), send a short "cancelled / 解除" message to the same prefectures. When a tsunami warning is downgraded, send the new action.
-5. **Sign-up localization.** The sign-up page, drill notice, installation guide, errors, confirmation and deletion link support the seven template languages. Browser preferences set the initial language and the selector can change it. Opening the sample tour carries the selected language and drill mode. Returning to signup keeps the tour’s language and the original signup mode. The deletion confirmation uses the registration’s saved language, carries it through form submission and shows a receipt after deletion. Deletion links in signup receipts and alert messages carry the signup language so the receipt can still be read after the registration expires. Older links without a language use the browser preference when the registration is unavailable. If the store is temporarily unavailable, the page links back to the registration check. Following that link reads the current status and lets the user confirm deletion if the registration is still active. Native-speaker review of these translations is pending.
+5. **Sign-up localization.** The sign-up page, drill notice, installation guide, errors, confirmation and deletion link support the seven template languages. Browser preferences set the initial language and the selector can change it. Opening the sample tour carries the selected language and drill mode. Returning to signup keeps the tour’s language and the original signup mode. A stalled browser permission request releases the form for retry or another channel in the selected language. A confirmed receipt shows the submitted area, alert language, drill preference and delivery status. LINE codes include a local deadline and disappear when they expire, even after a language change. The deletion confirmation uses the registration’s saved language, carries it through form submission and shows a receipt after deletion. Deletion links in signup receipts and alert messages carry the signup language so the receipt can still be read after the registration expires. Older links without a language use the browser preference when the registration is unavailable. If the store is temporarily unavailable, the page links back to the registration check. Following that link reads the current status and lets the user confirm deletion if the registration is still active. Native-speaker review of these translations is pending.
 6. **Native-speaker review** of every stage-1 text and the `/go` UI strings, then add Nepali, Indonesian, Thai, Tagalog and Burmese (common resident languages). A language is offered only when it has both first-alert templates and `/go` labels (see `LANGUAGES` in `templates.js`).
 7. **Complete the tsunami region map** in `areas.js` against JMA's 66 forecast regions.
 8. **Ward-level areas** (市区町村). P2P `points[].addr` gives municipality names; add an optional ward on sign-up and filter by it, so Tokyo users aren't alerted for Okutama.

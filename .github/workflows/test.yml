@@ -1,0 +1,79 @@
+name: Tests
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      CHANNELS_DRY_RUN: '1'
+      LISTENER: '0'
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: '22'
+          cache: npm
+      - run: npm ci
+      - name: Run Node tests
+        run: npm test
+      - name: Run Python script tests
+        if: hashFiles('scripts/test_*.py') != ''
+        run: python3 -m unittest discover -s scripts -p 'test_*.py'
+      - name: Build and start the production container
+        run: |
+          docker build --tag daiboju:ci .
+          container=$(docker run --detach --network none --env LISTENER --env CHANNELS_DRY_RUN daiboju:ci)
+          trap 'docker rm --force "$container" >/dev/null' EXIT
+          for attempt in {1..15}; do
+            if docker exec "$container" node --input-type=module -e '
+              const response = await fetch("http://127.0.0.1:8080/health");
+              const health = await response.json();
+              if (!response.ok || health.ok !== true || health.listener !== "off") process.exit(1);
+            '; then
+              break
+            fi
+            if [ "$attempt" = 15 ]; then
+              docker logs "$container"
+              exit 1
+            fi
+            sleep 1
+          done
+          docker exec -i "$container" node --input-type=module <<'NODE'
+          import assert from 'node:assert/strict';
+          const page = await fetch('http://127.0.0.1:8080/');
+          assert.equal(page.status, 200);
+          const html = await page.text();
+          const modulePaths = Array.from(html.matchAll(/\bfrom\s+['"](\.\/[^'"]+\.js)['"]/g), match => match[1]);
+          async function loadSignupModule(path) {
+            assert.ok(modulePaths.includes(path), `Signup page must import ${path}`);
+            const response = await fetch(new URL(path, page.url));
+            assert.equal(response.status, 200);
+            assert.match(response.headers.get('content-type') ?? '', /javascript/);
+            const code = Buffer.from(await response.arrayBuffer()).toString('base64');
+            return import('data:text/javascript;base64,' + code);
+          }
+          const { tourNavigationHref } = await loadSignupModule('./signup-text.js');
+          const tour = new URL(tourNavigationHref('tour.html', 'ja', true), page.url);
+          assert.equal(tour.searchParams.get('l'), 'ja');
+          assert.equal(tour.searchParams.get('drill'), '1');
+          assert.equal((await fetch(tour)).status, 200);
+          const { browserAlertSetup } = await loadSignupModule('./browser-alerts.js');
+          const iosSafari = {
+            navigator: { userAgent: 'iPhone' },
+            window: { matchMedia: () => ({ matches: false }) }
+          };
+          assert.equal(browserAlertSetup({ vapidPublicKey: 'fixture', channels: { webpush: true } }, iosSafari), 'install');
+          const { confirmsSignup } = await loadSignupModule('./signup-confirmation.js');
+          assert.equal(confirmsSignup({ ok: true, channel: 'line', code: '012345' }, 'line'), true);
+          assert.equal(confirmsSignup({ ok: true, channel: 'line' }, 'line'), false);
+          NODE

@@ -100,6 +100,8 @@ if (new URLSearchParams(location.search).has('drill')) {
 </main>
 
 <script type="module">
+import { browserAlertSetup, readyAlertWorker, requestAlertPermission, subscribeToBrowserAlerts } from './browser-alerts.js';
+import { confirmsSignup, lineCodeExpiresAt } from './signup-confirmation.js';
 import { signupText, signupLanguage, tourNavigationHref } from './signup-text.js';
 const $ = (id) => document.getElementById(id);
 const API = window.DAIBOJU_API || '';
@@ -162,19 +164,14 @@ async function initializeSignup() {
   for (const p of cfg.prefectures) $('pref').add(new Option(`${p.en} · ${p.ja}`, p.code, false, p.code === '13' && params.has('drill')));
 
   // Channels: hide the ones the server has not configured, unless running in dry-run mode.
-  const appleMobile = /iPad|iPhone|iPod/.test(navigator.userAgent) ||
-    (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
-  const homeScreen = navigator.standalone === true || matchMedia('(display-mode: standalone)').matches;
-  const needsHomeScreen = appleMobile && !homeScreen;
-  const pushOk = !needsHomeScreen && 'serviceWorker' in navigator && 'PushManager' in window &&
-    typeof window.Notification?.requestPermission === 'function';
-  const showInstallHelp = needsHomeScreen && Boolean(cfg.vapidPublicKey) && (cfg.channels.webpush || cfg.dryRun);
+  const pushSetup = browserAlertSetup(cfg, { navigator, window });
+  const showInstallHelp = pushSetup === 'install';
   $('iosPushHelp').hidden = !showInstallHelp;
   let first = true;
   for (const [key, c] of Object.entries(CH)) {
     // Browser push cannot even be simulated without the server's VAPID key (the browser needs it to
     // subscribe), and LINE sign-up is a dead end without the account's add-friend link.
-    const needs = { webpush: pushOk && Boolean(cfg.vapidPublicKey), line: Boolean(cfg.lineAddUrl) };
+    const needs = { webpush: pushSetup === 'ready', line: Boolean(cfg.lineAddUrl) };
     const available = (cfg.channels[key] || cfg.dryRun) && (needs[key] ?? true);
     const id = `ch-${key}`;
     const unavailable = key === 'webpush' && showInstallHelp ? 'install' : 'soon';
@@ -210,10 +207,20 @@ async function initializeSignup() {
 
   const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
   const httpsUrl = (u) => { try { const x = new URL(u); return x.protocol === 'https:' ? x.href : null; } catch { return null; } };
+  let lineDeadline = 0;
+  let lineTimer;
   function show(content, error = false) {
+    clearTimeout(lineTimer);
+    lineDeadline = 0;
     renderResult = () => { $('result').innerHTML = `<div class="notice ${error ? 'err' : ''}">${content()}</div>`; };
     renderResult();
   }
+
+  function checkLineDeadline() {
+    if (lineDeadline && Date.now() >= lineDeadline) show(() => words.lineExpired);
+  }
+  window.addEventListener('pageshow', checkLineDeadline);
+  document.addEventListener('visibilitychange', checkLineDeadline);
 
   function urlB64ToUint8(b64) {
     const s = atob((b64 + '='.repeat((4 - (b64.length % 4)) % 4)).replace(/-/g, '+').replace(/_/g, '/'));
@@ -230,15 +237,20 @@ async function initializeSignup() {
     const alertLanguage = $('lang').selectedOptions[0].text;
     let failure = 'retry';
     $('submit').disabled = true;
+    show(() => words.saving);
     try {
       if (ch === 'webpush') {
         // iOS requires the permission request to start during the submit gesture.
-        if ((await Notification.requestPermission()) !== 'granted') { failure = 'denied'; throw new Error(); }
-        await navigator.serviceWorker.register('sw.js');
-        // A first-time registration may not be active yet; subscribing then fails.
-        const reg = await navigator.serviceWorker.ready;
-        if (!cfg.vapidPublicKey) throw new Error('Push is not configured on the server yet.');
-        const sub = await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: urlB64ToUint8(cfg.vapidPublicKey) });
+        failure = 'browserRetry';
+        try {
+          await requestAlertPermission(Notification);
+        } catch (error) {
+          if (Notification.permission === 'denied') failure = 'denied';
+          throw error;
+        }
+        const reg = await readyAlertWorker(navigator.serviceWorker);
+        const sub = await subscribeToBrowserAlerts(reg.pushManager, urlB64ToUint8(cfg.vapidPublicKey));
+        failure = 'retry';
         body.contact = sub.toJSON();
       } else if (CH[ch].field) {
         if (ch === 'email') {
@@ -248,6 +260,7 @@ async function initializeSignup() {
           if (body.contact.startsWith('0')) body.contact = '+81' + body.contact.slice(1);
         }
       }
+      const requestedAt = Date.now();
       let res;
       try {
         res = await fetch(API + '/api/subscribe', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body), signal: AbortSignal.timeout(15000) });
@@ -262,6 +275,7 @@ async function initializeSignup() {
         else if (data.error === 'Invalid contact for this channel') failure = 'invalid';
         throw new Error();
       }
+      if (!confirmsSignup(data, ch)) throw new Error();
       if (ch === 'webpush') {
         try {
           const cache = await caches.open('daiboju');
@@ -269,15 +283,24 @@ async function initializeSignup() {
           await cache.put('push-registration', new Response(JSON.stringify({ api: new URL(API || '.', location.href).href.replace(/\/$/, ''), lang: body.lang, pref: body.pref, drill: body.drill })));
         } catch { /* renewal is best-effort */ }
       }
+      const summary = () => `${esc(words.region)} · ${esc(area)}<br>${esc(words.alertsLanguage)} · ${esc(alertLanguage)}
+        <br>${esc(body.drill ? words.drillOn : words.drillOff)} ${esc(cfg.dryRun === true ? words.simulated : cfg.dryRun === false ? '' : words.unconfirmed)}`;
       if (ch === 'line') {
+        const expiresAt = lineCodeExpiresAt(data, requestedAt);
+        if (expiresAt <= Date.now()) return show(() => words.lineExpired);
+        const deadline = new Date(expiresAt);
         const link = httpsUrl(data.lineAddUrl);
-        show(() => `${esc(words.lineStep)}<div class="code">${esc(data.code)}</div>
+        show(() => `${summary()}<br>${esc(words.lineStep)} <time datetime="${deadline.toISOString()}">${esc(deadline.toLocaleTimeString(language))}</time>
+          <div class="code">${esc(data.code)}</div>
           ${link ? `<a class="btn safe" href="${esc(link)}" target="_blank" rel="noopener">${esc(words.lineOpen)}</a>` : esc(words.lineMissing)}`);
+        lineDeadline = expiresAt;
+        lineTimer = setTimeout(checkLineDeadline, Math.max(0, expiresAt - Date.now()));
       } else {
-        show(() => `<strong>${esc(words.success)}</strong><br>${esc(words.region)} · ${esc(area)}<br>${esc(words.alertsLanguage)} · ${esc(alertLanguage)}
+        show(() => `<strong>${esc(words.success)}</strong><br>${summary()}
           <br><a class="small" href="${esc(API)}/api/unsubscribe?id=${encodeURIComponent(data.id)}&amp;t=${encodeURIComponent(data.unsubToken)}&amp;l=${encodeURIComponent(body.lang)}">${esc(words.remove)}</a>`);
       }
-    } catch {
+    } catch (error) {
+      if (failure === 'browserRetry' && error?.name === 'TimeoutError') failure = 'browserTimeout';
       show(() => words[failure], true);
     } finally {
       $('submit').disabled = false;
