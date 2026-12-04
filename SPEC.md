@@ -232,8 +232,8 @@ Changing this table is a **safety decision**: get it reviewed by someone with di
 ## 10. Running it
 
 ```bash
-npm install            # only web-push
-npm test               # 10 tests, no network
+npm ci                 # install the locked dependencies
+npm test               # run the offline Node suite
 npm run keys           # prints secrets + VAPID pair → .env.local and Vercel
 npm run dev            # http://localhost:3000   (drill secret defaults to "drill")
 ```

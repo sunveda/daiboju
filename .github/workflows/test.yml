@@ -1,0 +1,65 @@
+name: Tests
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      CHANNELS_DRY_RUN: '1'
+      LISTENER: '0'
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: '22'
+          cache: npm
+      - run: npm ci
+      - name: Run Node tests
+        run: npm test
+      - name: Run Python script tests
+        if: hashFiles('scripts/test_*.py') != ''
+        run: python3 -m unittest discover -s scripts -p 'test_*.py'
+      - name: Build and start the production container
+        run: |
+          docker build --tag daiboju:ci .
+          container=$(docker run --detach --network none --env LISTENER --env CHANNELS_DRY_RUN daiboju:ci)
+          trap 'docker rm --force "$container" >/dev/null' EXIT
+          for attempt in {1..15}; do
+            if docker exec "$container" node --input-type=module -e '
+              const response = await fetch("http://127.0.0.1:8080/health");
+              const health = await response.json();
+              if (!response.ok || health.ok !== true || health.listener !== "off") process.exit(1);
+            '; then
+              break
+            fi
+            if [ "$attempt" = 15 ]; then
+              docker logs "$container"
+              exit 1
+            fi
+            sleep 1
+          done
+          docker exec -i "$container" node --input-type=module <<'NODE'
+          import assert from 'node:assert/strict';
+          const page = await fetch('http://127.0.0.1:8080/');
+          assert.equal(page.status, 200);
+          const html = await page.text();
+          const modulePath = html.match(/from ['"](\.\/signup-confirmation\.js)['"]/);
+          assert.ok(modulePath, 'Signup page must import its confirmation module');
+          const helper = await fetch(new URL(modulePath[1], page.url));
+          assert.equal(helper.status, 200);
+          assert.match(helper.headers.get('content-type') ?? '', /javascript/);
+          const code = Buffer.from(await helper.arrayBuffer()).toString('base64');
+          const { confirmsSignup } = await import('data:text/javascript;base64,' + code);
+          assert.equal(confirmsSignup({ ok: true, channel: 'line', code: '012345' }, 'line'), true);
+          assert.equal(confirmsSignup({ ok: true, channel: 'line' }, 'line'), false);
+          NODE
