@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { confirmsSignup } from '../public/signup-confirmation.js';
+import { confirmsSignup, lineCodeExpiresAt } from '../public/signup-confirmation.js';
 
 test('a LINE confirmation has a six-digit code for the requested channel', () => {
   const receipt = { ok: true, channel: 'line', code: '012345' };
@@ -22,5 +22,16 @@ test('a completed signup has both deletion fields for the requested channel', ()
     for (const incomplete of incompleteReceipts) {
       assert.equal(confirmsSignup(incomplete, channel), false);
     }
+  }
+});
+
+test('LINE code lifetime starts at the request and is bounded by the pending record TTL', () => {
+  const start = 10_000;
+  assert.equal(lineCodeExpiresAt({}, start), 910_000);
+  assert.equal(lineCodeExpiresAt({ expiresInSec: 900 }, start), 910_000);
+  assert.equal(lineCodeExpiresAt({ expiresInSec: 60 }, start), 70_000);
+  assert.equal(lineCodeExpiresAt({ expiresInSec: 901 }, start), 910_000);
+  for (const expiresInSec of [0, -1, null, '900', 0.5]) {
+    assert.equal(lineCodeExpiresAt({ expiresInSec }, start), start);
   }
 });

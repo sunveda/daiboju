@@ -87,7 +87,7 @@
 
 <script type="module">
 const $ = (id) => document.getElementById(id);
-import { confirmsSignup } from './signup-confirmation.js';
+import { confirmsSignup, lineCodeExpiresAt } from './signup-confirmation.js';
 
 const API = window.DAIBOJU_API || '';
 const params = new URLSearchParams(location.search);
@@ -152,7 +152,21 @@ if (params.has('drill')) { $('drillBox').hidden = false; $('drill').checked = tr
 
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
 const httpsUrl = (u) => { try { const x = new URL(u); return x.protocol === 'https:' ? x.href : null; } catch { return null; } };
-const show = (html, err = false) => ($('result').innerHTML = `<div class="notice ${err ? 'err' : ''}">${html}</div>`);
+let lineDeadline = 0;
+let lineTimer;
+function show(html, err = false) {
+  clearTimeout(lineTimer);
+  lineDeadline = 0;
+  $('result').innerHTML = `<div class="notice ${err ? 'err' : ''}">${html}</div>`;
+}
+function showExpiredCode() {
+  show('This LINE code has expired. Submit the form again if you need a new code.');
+}
+function checkLineDeadline() {
+  if (lineDeadline && Date.now() >= lineDeadline) showExpiredCode();
+}
+window.addEventListener('pageshow', checkLineDeadline);
+document.addEventListener('visibilitychange', checkLineDeadline);
 
 function urlB64ToUint8(b64) {
   const s = atob((b64 + '='.repeat((4 - (b64.length % 4)) % 4)).replace(/-/g, '+').replace(/_/g, '/'));
@@ -186,6 +200,7 @@ $('form').addEventListener('submit', async (e) => {
         if (body.contact.startsWith('0')) body.contact = '+81' + body.contact.slice(1);
       }
     }
+    const requestedAt = Date.now();
     const res = await fetch(API + '/api/subscribe', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body), signal: AbortSignal.timeout(15000) })
       .catch((e) => { throw new Error(e.name === 'TimeoutError' ? 'The alert service did not answer. Please try again in a moment.' : 'Could not reach the alert service. Please try again.'); });
     const data = await res.json().catch(() => null);
@@ -202,10 +217,18 @@ $('form').addEventListener('submit', async (e) => {
     const deliveryNote = cfg.dryRun === true ? ' Alert delivery is simulated.' :
       cfg.dryRun === false ? '' : ' Live alert delivery is unconfirmed.';
     if (ch === 'line') {
-      show(`<strong>One more step.</strong> To link your preferences for ${esc(submittedPrefecture)}, in ${esc(submittedLanguage)}, send this code to Daiboju on LINE within 15 minutes:
+      const expiresAt = lineCodeExpiresAt(data, requestedAt);
+      const remaining = expiresAt - Date.now();
+      if (remaining <= 0) return showExpiredCode();
+      const deadline = new Date(expiresAt);
+      show(`<strong>One more step.</strong> To link your preferences for ${esc(submittedPrefecture)}, in ${esc(submittedLanguage)}, send this code to Daiboju on LINE before <time datetime="${deadline.toISOString()}">${esc(deadline.toLocaleTimeString())}</time>:
         <div class="code">${esc(data.code)}</div>
         <p>${drillSummary}${deliveryNote}</p>
         ${httpsUrl(data.lineAddUrl) ? `<a class="btn safe" href="${esc(httpsUrl(data.lineAddUrl))}" target="_blank" rel="noopener">Open LINE · LINEを開く</a>` : '<span class="small muted">(LINE account link not configured yet)</span>'}`);
+      lineDeadline = expiresAt;
+      lineTimer = setTimeout(() => {
+        if (lineDeadline === expiresAt) showExpiredCode();
+      }, remaining);
     } else {
       show(`<strong>Preferences saved.</strong> Alerts for ${esc(submittedPrefecture)}, in ${esc(submittedLanguage)}. ${drillSummary}${deliveryNote}
         <br><a class="small" href="${esc(API)}/api/unsubscribe?id=${encodeURIComponent(data.id)}&t=${encodeURIComponent(data.unsubToken)}">Delete my data</a>`);

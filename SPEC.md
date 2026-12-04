@@ -207,7 +207,7 @@ Changing this table is a **safety decision**: get it reviewed by someone with di
 | Channel | Provider | Stored contact | Setup | Notes |
 |---|---|---|---|---|
 | Web Push | browser + `web-push` | PushSubscription | `npm run keys` → VAPID keys | Most private. iOS needs the site added to Home Screen. |
-| LINE | Messaging API | LINE userId | official account; webhook `/api/line-webhook`; channel secret + access token; `LINE_ADD_URL` | Sign-up shows a 6-digit code to send to the bot. Free plan has a monthly push limit: check before launch. |
+| LINE | Messaging API | LINE userId | official account; webhook `/api/line-webhook`; channel secret + access token; `LINE_ADD_URL` | Sign-up shows a 6-digit code and its deadline. When the code expires, the page removes it and explains how to request another. Free plan has a monthly push limit: check before launch. |
 | Email | Resend | email | API key + verified sending domain | |
 | SMS | Twilio | +E.164 | account SID, token, Japanese-capable sender | Most reliable when data networks are congested; costs per message. |
 | WhatsApp | Twilio | +E.164 | WhatsApp sender | **Business-initiated messages need pre-approved templates.** Plain text works only within 24 h of the user's last message. Needs template work before launch (§12). |
