@@ -112,7 +112,7 @@ Runtime: Node 22, ES modules, **one dependency** (`web-push`, loaded lazily only
 | `sub:{id}` | JSON `{id, ch, c, lk, lang, pref, drill, t}` | none | Subscriber. `c` = AES-GCM encrypted contact. |
 | `area:{prefCode}` | set of subscriber ids | none | Fan-out index. |
 | `lookup:{ch}:{hmac}` | subscriber id | none | Find by contact without storing it in clear (re-subscribe replaces, LINE STOP). |
-| `pending:{6-digit code}` | JSON `{lang, pref, drill}` | 15 min | LINE linking. |
+| `pending:{6-digit code}` | JSON `{lang, pref, drill}` | 15 min | LINE linking. Signup reserves an unused code before returning it. |
 | `evt:{eventId}` | internal event JSON | 3 days | For `/go`. |
 | `guide:{eventId}:{pref}:{lang}` | guidance JSON | 3 days | What Argon (or the fallback) wrote. |
 | `s1:{hazard}:{pref}` | event id | 10 min | One first alert per hazard per prefecture (EEW + intensity report = one quake). |

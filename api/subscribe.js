@@ -39,9 +39,15 @@ export async function POST(request) {
   if (!prefByCode(pref)) return json({ error: 'Unknown prefecture' }, 400);
 
   if (channel === 'line') {
-    const code = randomCode();
-    await s.set(`pending:${code}`, JSON.stringify({ lang, pref: prefByCode(pref).code, drill: Boolean(drill) }), { ex: 900 });
-    return json({ ok: true, channel, code, lineAddUrl: process.env.LINE_ADD_URL || null, expiresInSec: 900 });
+    const expiresInSec = 15 * 60;
+    const pending = JSON.stringify({ lang, pref: prefByCode(pref).code, drill: Boolean(drill) });
+    for (let attempt = 0; attempt < 5; attempt++) {
+      const code = randomCode();
+      if (await s.set(`pending:${code}`, pending, { ex: expiresInSec, nx: true })) {
+        return json({ ok: true, channel, code, lineAddUrl: process.env.LINE_ADD_URL || null, expiresInSec });
+      }
+    }
+    return json({ error: 'Could not reserve a LINE code. Please try again.' }, 503);
   }
 
   const value = typeof contact === 'string' ? contact.trim() : contact;

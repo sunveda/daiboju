@@ -187,6 +187,33 @@ test('LINE: signature check, code linking, STOP deletes', async () => {
   delete process.env.LINE_CHANNEL_SECRET;
 });
 
+test('LINE signup only confirms a code after the store reserves it for the full lifetime', async (t) => {
+  const set = _memoryStore.set.bind(_memoryStore);
+  let reservations = 0;
+  t.mock.method(_memoryStore, 'set', async (key, value, options) => {
+    assert.equal(options.nx, true);
+    assert.equal(options.ex, 900);
+    if (++reservations === 1) return false;
+    return set(key, value, options);
+  });
+  const response = await subscribe.POST(post('/api/subscribe', { channel: 'line', lang: 'ja', pref: '13', drill: true }));
+  const receipt = await response.json();
+  assert.equal(response.status, 200);
+  assert.equal(reservations, 2);
+  assert.match(receipt.code, /^\d{6}$/);
+  assert.equal(receipt.expiresInSec, 900);
+  assert.deepEqual(JSON.parse(await _memoryStore.get('pending:' + receipt.code)), { lang: 'ja', pref: '13', drill: true });
+});
+
+test('LINE signup returns a retryable failure when no code could be reserved', async (t) => {
+  t.mock.method(_memoryStore, 'set', async () => false);
+  const response = await subscribe.POST(post('/api/subscribe', { channel: 'line', lang: 'en', pref: '13', drill: true }));
+  assert.equal(response.status, 503);
+  const body = await response.json();
+  assert.match(body.error, /try again/i);
+  assert.equal(body.code, undefined);
+});
+
 test('sign-up gate: closed service accepts only drill opt-ins', async () => {
   const config = await import('../api/config.js');
   process.env.SIGNUP_OPEN = '0';
