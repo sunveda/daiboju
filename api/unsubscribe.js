@@ -37,7 +37,7 @@ export async function GET(request) {
   }
   const lang = sub && Object.hasOwn(unsubscribeText, sub.lang) ? sub.lang : fallback;
   const words = unsubscribeText[lang];
-  if (!sub) return page(lang, `<p>${words.inactive}</p>`);
+  if (!sub) return page(lang, `<p>${words.inactive}</p>`, 410);
   return page(lang, `<p>${words.ask}</p>
 <form method="post" action="?id=${encodeURIComponent(id)}&amp;t=${encodeURIComponent(t)}&amp;l=${lang}">
 <button type="submit" style="font:inherit;font-weight:700;padding:.8rem 1.2rem;border:0;border-radius:10px;background:#d9381e;color:#fff;cursor:pointer">${words.remove}</button>
@@ -59,7 +59,7 @@ export async function POST(request) {
   if (wantsHtml) {
     const words = unsubscribeText[lang];
     if (!valid) return page(lang, `<p>${words.invalid}</p>`, 400);
-    return page(lang, `<p>${removed ? words.done : words.inactive}</p>`);
+    return page(lang, `<p>${removed ? words.done : words.inactive}</p>`, removed ? 200 : 410);
   }
   return json({ ok: valid }, valid ? 200 : 400);
 }

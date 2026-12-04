@@ -36,6 +36,10 @@ test('each registered language survives a link preview, confirmed deletion and r
     assert.ok((await receipt.text()).includes(words.done));
     assert.equal(await getSubscriber(id), null);
     const reopened = await GET(new Request(confirmationUrl));
+    assert.equal(reopened.status, 410);
+    const staleSubmit = await POST(submit);
+    assert.equal(staleSubmit.status, 410);
+    assert.ok((await staleSubmit.text()).includes(words.inactive));
     const again = await reopened.text();
     assert.ok(again.includes(words.inactive));
     assert.ok(!again.includes('<form'));
