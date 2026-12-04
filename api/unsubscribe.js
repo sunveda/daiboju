@@ -21,7 +21,7 @@ const page = (body, status = 200) => html(`<!doctype html><html lang="en"><meta 
 
 const INVALID = '<p>This link is not valid or was already used.<br>このリンクは無効か、すでに使用されています。</p>';
 
-const INACTIVE = '<p>This link belongs to an inactive registration. If you signed up again, use the deletion link from your latest sign-up confirmation.<br>このリンクの登録はすでに無効です。再登録した場合は、最新の登録確認にある削除リンクを使用してください。</p>';
+const INACTIVE = '<p>This link belongs to an inactive registration. If you signed up again, use the deletion link from your latest sign-up confirmation. On LINE, send STOP to Daiboju.<br>このリンクの登録はすでに無効です。再登録した場合は、最新の登録確認にある削除リンクを使用してください。LINE の場合は Daiboju に「停止」と送信してください。</p>';
 
 export async function GET(request) {
   const { id, t, valid } = params(request);

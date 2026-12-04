@@ -128,6 +128,8 @@ test('stale deletion links identify an inactive registration and preserve a newe
     const body = await res.text();
     assert.match(body, /latest sign-up confirmation/);
     assert.match(body, /最新の登録確認/);
+    assert.match(body, /send STOP to Daiboju/);
+    assert.match(body, /「停止」/);
     assert.doesNotMatch(body, /<form/);
   }
   assert.equal((await unsubscribe.GET(get(current))).status, 200);
