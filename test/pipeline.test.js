@@ -113,6 +113,33 @@ test('subscribe → real earthquake → both messages in the right language → 
   assert.equal(c.simulated, 0, 'deleted subscribers get nothing');
 });
 
+test('stale deletion links identify an inactive registration and preserve a newer signup', async () => {
+  const registration = { channel: 'email', contact: 'subscriber@example.invalid', lang: 'ja', pref: '13' };
+  const signup = async () => (await subscribe.POST(post('/api/subscribe', registration))).json();
+  const link = receipt => `/api/unsubscribe?id=${receipt.id}&t=${receipt.unsubToken}`;
+  const confirm = path => unsubscribe.POST(post(path, '', { 'content-type': 'application/x-www-form-urlencoded' }));
+  const first = link(await signup());
+  assert.equal((await unsubscribe.GET(get(first))).status, 200);
+  const current = link(await signup());
+  assert.notEqual(first, current);
+  for (const res of [await unsubscribe.GET(get(first)), await confirm(first)]) {
+    assert.equal(res.status, 410);
+    assert.equal(res.headers.get('Cache-Control'), 'no-store');
+    const body = await res.text();
+    assert.match(body, /latest sign-up confirmation/);
+    assert.match(body, /最新の登録確認/);
+    assert.match(body, /send STOP to Daiboju/);
+    assert.match(body, /「停止」/);
+    assert.doesNotMatch(body, /<form/);
+  }
+  assert.equal((await unsubscribe.GET(get(current))).status, 200);
+  const removed = await confirm(current);
+  assert.equal(removed.status, 200);
+  assert.match(await removed.text(), /registration has been deleted/);
+  assert.equal((await confirm(current)).status, 410);
+  assert.deepEqual(await (await unsubscribe.POST(post(current, {}))).json(), { ok: true });
+});
+
 test('validation rejects bad input', async () => {
   for (const body of [
     { channel: 'fax', contact: 'x', lang: 'en', pref: '13' },
