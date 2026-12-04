@@ -75,3 +75,35 @@ test('an unavailable store yields a retryable status before and after confirmati
   assert.equal(post.status, 503);
   assert.ok((await post.text()).includes(unsubscribeText.vi.retry));
 });
+
+test('an outage offers a localized link that rechecks registration without deleting it', async (t) => {
+  for (const [lang, words] of Object.entries(unsubscribeText)) {
+    const { id } = await upsertSubscriber({
+      ch: 'email', contact: 'retry-' + lang + '@example.invalid', lang, pref: '13', drill: true,
+    });
+    const url = new URL('https://example.invalid/api/unsubscribe');
+    url.search = new URLSearchParams({ id, t: unsubToken(id), l: lang });
+    const failure = t.mock.method(_memoryStore, 'get', async () => { throw new Error('synthetic outage'); });
+    const responses = [
+      await GET(new Request(url)),
+      await POST(new Request(url, {
+        method: 'POST', headers: { 'content-type': 'application/x-www-form-urlencoded' },
+      })),
+    ];
+    failure.mock.restore();
+    for (const response of responses) {
+      assert.equal(response.status, 503);
+      const body = await response.text();
+      assert.ok(!body.includes('<form'));
+      const link = /<a href="([^"]+)">([^<]+)<\/a>/.exec(body);
+      assert.ok(link, 'Expected a link to check registration again');
+      assert.equal(link[2], words.checkAgain);
+      const target = new URL(link[1].replaceAll('&amp;', '&'), url);
+      assert.equal(target.href, url.href);
+      const recovered = await GET(new Request(target));
+      assert.equal(recovered.status, 200);
+      assert.ok((await recovered.text()).includes(words.ask));
+      assert.ok(await getSubscriber(id));
+    }
+  }
+});
