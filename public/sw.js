@@ -35,8 +35,7 @@ self.addEventListener('notificationclick', (event) => {
 });
 
 // The browser can replace a push subscription at any time. Re-subscribe and tell the API,
-// otherwise alerts would silently stop. Uses the language and prefecture the sign-up page stored
-// on this device (no credentials).
+// otherwise alerts would silently stop. The API retains the original registration preferences.
 self.addEventListener('pushsubscriptionchange', (event) => {
   event.waitUntil((async () => {
     const cache = await caches.open('daiboju');
@@ -51,7 +50,7 @@ self.addEventListener('pushsubscriptionchange', (event) => {
     const res = await fetch(`${reg.api}/api/subscribe`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ channel: 'webpush', contact: sub.toJSON(), lang: reg.lang, pref: reg.pref, drill: reg.drill, renews }),
+      body: JSON.stringify({ channel: 'webpush', contact: sub.toJSON(), renews }),
       signal: AbortSignal.timeout(15000),
     });
     if (res.status === 410) await cache.delete('push-registration'); // deleted on the server: forget it here too
