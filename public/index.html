@@ -87,6 +87,8 @@
 
 <script type="module">
 const $ = (id) => document.getElementById(id);
+import { confirmsSignup } from './signup-confirmation.js';
+
 const API = window.DAIBOJU_API || '';
 const params = new URLSearchParams(location.search);
 // Launch gate: until the privacy policy covers Daiboju, only drill opt-ins (?drill=1) are possible.
@@ -186,8 +188,9 @@ $('form').addEventListener('submit', async (e) => {
     }
     const res = await fetch(API + '/api/subscribe', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body), signal: AbortSignal.timeout(15000) })
       .catch((e) => { throw new Error(e.name === 'TimeoutError' ? 'The alert service did not answer. Please try again in a moment.' : 'Could not reach the alert service. Please try again.'); });
-    const data = await res.json();
-    if (!res.ok) throw new Error(data.error || 'Something went wrong');
+    const data = await res.json().catch(() => null);
+    if (!res.ok) throw new Error(data?.error || 'Something went wrong');
+    if (!confirmsSignup(data, ch)) throw new Error('Could not confirm your sign-up. Please try again.');
     if (ch === 'webpush') {
       try {
         const cache = await caches.open('daiboju');
