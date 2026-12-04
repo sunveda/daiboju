@@ -59,6 +59,15 @@
       <div class="channels" id="channels"></div>
     </fieldset>
 
+    <details id="iosPushHelp" hidden>
+      <summary>Set up browser alerts on iPhone or iPad</summary>
+      <ol>
+        <li>Open this page in Safari. Tap Share, then Add to Home Screen.</li>
+        <li>If you see Open as Web App, turn it on. Tap Add.</li>
+        <li>Open Daiboju from the Home Screen, select your area and Browser, then tap Turn on alerts. Allow notifications when prompted.</li>
+      </ol>
+    </details>
+
     <div id="contactBox" hidden style="margin-top:14px">
       <label for="contact" id="contactLabel" class="sr">Contact</label>
       <input id="contact" autocomplete="off">
@@ -86,8 +95,9 @@
 </main>
 
 <script type="module">
-const $ = (id) => document.getElementById(id);
+import { browserAlertSetup, readyAlertWorker, requestAlertPermission, subscribeToBrowserAlerts } from './browser-alerts.js';
 import { confirmsSignup, lineCodeExpiresAt } from './signup-confirmation.js';
+const $ = (id) => document.getElementById(id);
 
 const API = window.DAIBOJU_API || '';
 const params = new URLSearchParams(location.search);
@@ -127,17 +137,19 @@ $('pref').add(new Option('Choose your prefecture', ''));
 for (const p of cfg.prefectures) $('pref').add(new Option(`${p.en} · ${p.ja}`, p.code, false, p.code === '13' && params.has('drill')));
 
 // Channels: hide the ones the server has not configured, unless running in dry-run mode.
-const pushOk = 'serviceWorker' in navigator && 'PushManager' in window;
+const pushSetup = browserAlertSetup(cfg, { navigator, window }, drillOnly || params.has('drill'));
+$('iosPushHelp').hidden = pushSetup !== 'install';
 let first = true;
 for (const [key, c] of Object.entries(CH)) {
   // Browser push cannot even be simulated without the server's VAPID key (the browser needs it to
   // subscribe), and LINE sign-up is a dead end without the account's add-friend link.
-  const needs = { webpush: pushOk && Boolean(cfg.vapidPublicKey), line: Boolean(cfg.lineAddUrl) };
+  const needs = { webpush: pushSetup === 'ready', line: Boolean(cfg.lineAddUrl) };
   const available = (cfg.channels[key] || cfg.dryRun) && (needs[key] ?? true);
   const id = `ch-${key}`;
+  const hint = key === 'webpush' && pushSetup === 'install' ? 'Home Screen app' : 'Soon';
   $('channels').insertAdjacentHTML('beforeend',
     `<input type="radio" name="ch" id="${id}" value="${key}" ${available ? '' : 'disabled'} ${available && first ? 'checked' : ''}>
-     <label for="${id}"><svg class="i" aria-hidden="true"><use href="icons.svg#${c.icon}"/></svg>${c.label}${available ? '' : '<small>Soon</small>'}</label>`);
+     <label for="${id}"><svg class="i" aria-hidden="true"><use href="icons.svg#${c.icon}"/></svg>${c.label}${available ? '' : `<small>${hint}</small>`}</label>`);
   if (available) first = false;
 }
 const channel = () => document.querySelector('input[name=ch]:checked')?.value;
@@ -185,12 +197,11 @@ $('form').addEventListener('submit', async (e) => {
   show(ch === 'line' ? 'Requesting your LINE code…' : 'Saving your alert preferences…');
   try {
     if (ch === 'webpush') {
-      await navigator.serviceWorker.register('sw.js');
-      if ((await Notification.requestPermission()) !== 'granted') throw new Error('Notifications are blocked in this browser.');
-      // A first-time registration may not be active yet; subscribing then fails.
-      const reg = await navigator.serviceWorker.ready;
+      // Request permission inside the submit gesture, before registration can consume it.
+      await requestAlertPermission(Notification);
+      const reg = await readyAlertWorker(navigator.serviceWorker);
       if (!cfg.vapidPublicKey) throw new Error('Push is not configured on the server yet.');
-      const sub = await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: urlB64ToUint8(cfg.vapidPublicKey) });
+      const sub = await subscribeToBrowserAlerts(reg.pushManager, urlB64ToUint8(cfg.vapidPublicKey));
       body.contact = sub.toJSON();
     } else if (CH[ch].field) {
       if (ch === 'email') {
