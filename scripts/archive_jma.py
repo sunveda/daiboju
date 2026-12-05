@@ -380,7 +380,7 @@ def weather_snapshot(db, title):
     return documents(), urls.count(None)
 
 
-def archive_inventory(db):
+def archive_inventory(db, *, feed_versions=False):
     # Backfill validators use a feed URL while current-feed validators use the short name.
     feed_keys = [(feed, LONG_FEEDS[feed]) for feed in FEEDS]
     placeholders = ", ".join("(?, ?)" for _ in feed_keys)
@@ -397,17 +397,30 @@ def archive_inventory(db):
             SELECT p.feed, p.title, e.url, e.attempted, r.url AS saved_url
             FROM products p LEFT JOIN entries e ON e.feed=p.feed AND e.title=p.title
             LEFT JOIN reports r ON r.url=e.url
+        ), counts_by_product AS (
+            SELECT feed, title, {counts} FROM inventory GROUP BY feed, title
+            UNION ALL SELECT NULL, NULL, {counts} FROM inventory
         )
-        SELECT feed, title, {counts} FROM inventory GROUP BY feed, title
-        UNION ALL SELECT NULL, NULL, {counts} FROM inventory
-        ORDER BY 1, 2
+        SELECT c.*, fast.title, fast.modified, retained.title, retained.modified
+        FROM counts_by_product c
+        LEFT JOIN known_feeds k ON k.feed=c.feed
+        LEFT JOIN feeds fast ON fast.feed=k.feed AND fast.title=c.title
+        LEFT JOIN feeds retained ON retained.feed=k.backfill AND retained.title=c.title
+        ORDER BY c.feed, c.title
     """, [value for pair in feed_keys for value in pair])
     products = []
-    for feed, title, saved, pending, retry in rows:
+    for feed, title, saved, pending, retry, fast_title, fast_modified, retained_title, retained_modified in rows:
         summary = {"saved": saved, "pending": pending, "retryPending": retry}
         if feed is None:
             totals = summary
         else:
+            if feed_versions:
+                versions = {}
+                if fast_title is not None:
+                    versions["current"] = fast_modified
+                if retained_title is not None:
+                    versions["backfill"] = retained_modified
+                summary["feedLastModified"] = versions
             products.append({"feed": feed, "title": title, **summary})
     return {"products": products, "totals": totals}
 
@@ -483,6 +496,7 @@ def main():
     verify.add_argument("--against", type=Path, metavar="MANIFEST", help="compare saved report bytes with a trusted SHA-256 manifest")
     inventory = commands.add_parser("inventory", help="inspect saved and pending downloads for every archived product")
     inventory.add_argument("database")
+    inventory.add_argument("--feed-versions", action="store_true", help="include the stored HTTP Last-Modified for each observed feed")
     ls = commands.add_parser(
         "list", help="list saved report URLs for an exact feed and title"
     )
@@ -548,7 +562,7 @@ def main():
                 print(json.dumps([{"url": url, "lastAttemptUnix": attempt} for url, attempt in queue], indent=2))
                 return 0
             if args.command == "inventory":
-                print(json.dumps(archive_inventory(db), ensure_ascii=False, indent=2))
+                print(json.dumps(archive_inventory(db, feed_versions=args.feed_versions), ensure_ascii=False, indent=2))
                 return 0
             if args.command == "typhoon-history":
                 docs, pending = weather_snapshot(db, WIND_TITLE)
