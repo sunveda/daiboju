@@ -220,13 +220,15 @@ def verify_reports(db, *, sha256=False, expected=None):
         if missing:
             raise ValueError(f"Collector table {table} is missing required columns: {', '.join(sorted(missing))}")
     # Reports are immutable. Release the snapshot before parsing so capture can commit.
-    urls = [url for (url,) in db.execute("SELECT url FROM reports ORDER BY url")]
+    reports = db.execute("SELECT url, COUNT(*) FROM reports GROUP BY url ORDER BY url").fetchall()
     errors = []
     checksums = {}
-    for url in urls:
+    for url, count in reports:
         try:
             if not isinstance(url, str) or not REPORT_URL.fullmatch(url):
                 raise ValueError("Expected an official JMA report URL")
+            if count > 1:
+                raise ValueError("Multiple saved reports share this URL")
             row = db.execute(
                 "SELECT CASE WHEN typeof(body)='blob' THEN substr(body, 1, ?) END FROM reports WHERE url=?",
                 (MAX_BYTES + 1, url),
@@ -237,7 +239,7 @@ def verify_reports(db, *, sha256=False, expected=None):
                 checksums[url] = hashlib.sha256(body).hexdigest()
         except (ValueError, ET.ParseError) as exc:
             errors.append({"url": url if isinstance(url, str) else None, "message": str(exc)})
-    result = {"checked": len(urls), "errors": errors}
+    result = {"checked": sum(count for _, count in reports), "errors": errors}
     if expected is not None:
         result["comparison"] = compare_reports(expected, checksums, errors)
     if sha256:

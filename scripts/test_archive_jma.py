@@ -170,6 +170,36 @@ class ArchiveTests(unittest.TestCase):
         self.assertEqual(run.stdout, "")
         self.assertFalse(manifest.exists())
 
+    def test_repeated_report_url_blocks_manifest_and_verified_backup(self):
+        manifest = self.path.with_suffix(".json")
+        backup = self.path.with_suffix(".backup")
+        trusted = self.path.with_name("trusted.json")
+        with self.db:
+            self.db.executemany("INSERT INTO reports VALUES (?, ?)", [(R1, REPORT), (R2, REPORT)])
+        subprocess.run([sys.executable, archive_jma.__file__, "verify", self.path, "--write-manifest", trusted],
+                       capture_output=True, check=True)
+        with self.db:
+            self.db.execute("DROP TABLE reports")
+            self.db.execute("CREATE TABLE reports (url TEXT, body BLOB)")
+            self.db.executemany("INSERT INTO reports VALUES (?, ?)", [
+                (R1, REPORT), (R1, REPORT.replace(b"Fixture", b"Changed")), (R2, REPORT),
+            ])
+
+        for command, destination in ((["verify", self.path, "--write-manifest", manifest], manifest),
+                                     (["backup", self.path, backup, "--against", trusted], backup)):
+            with self.subTest(command=command[0]):
+                run = subprocess.run([sys.executable, archive_jma.__file__, *command],
+                                     capture_output=True, text=True, timeout=10)
+                self.assertEqual(run.returncode, 1, run.stderr)
+                result = json.loads(run.stdout)
+                self.assertEqual(result["checked"], 3)
+                self.assertEqual(result["errors"], [{"url": R1, "message": "Multiple saved reports share this URL"}])
+                self.assertEqual(result["sha256ByUrl"], {R2: hashlib.sha256(REPORT).hexdigest()})
+                self.assertFalse(destination.exists())
+                if command[0] == "backup":
+                    self.assertFalse(result["published"])
+                    self.assertEqual(result["comparison"], {"added": [], "changed": [], "missing": []})
+
     def test_verify_and_verified_backup_reject_incomplete_collector_columns(self):
         for table, column in (("feeds", "modified"), ("entries", "attempted"), ("reports", "body")):
             with self.subTest(table=table):
