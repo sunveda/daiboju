@@ -827,6 +827,29 @@ class ArchiveTests(unittest.TestCase):
         )
         self.assertIsNone(self.validators[-1])
 
+    def test_unknown_feed_encoding_preserves_validator_and_continues_backfill_and_pending_downloads(self):
+        self.assertEqual(capture(self.db, "weather", TITLE, request=self.request)["saved"], [R1])
+        extra = BASE + "/data/20260103_C.xml"
+        calls = []
+
+        def request(url, modified=None):
+            calls.append((url, modified))
+            if url == FEEDS["weather"]:
+                return b'<?xml version="1.0" encoding="unknown-charset"?><feed/>', "bad-version"
+            if url == LONG_FEEDS["weather"]:
+                return atom([(TITLE, extra)]), "history-version"
+            return REPORT, None
+
+        result = capture(self.db, "weather", TITLE, limit=2, request=request, backfill=True)
+        self.assertEqual(result["saved"], [R2, extra])
+        self.assertEqual(result["pending"], 0)
+        self.assertEqual(result["errors"], [{"url": FEEDS["weather"], "message": "Unknown XML encoding"}])
+        self.assertEqual(calls, [(FEEDS["weather"], "fixture-mtime"), (LONG_FEEDS["weather"], None),
+                                 (R2, None), (extra, None)])
+        self.assertEqual(capture(self.db, "weather", TITLE, request=self.request),
+                         {"saved": [], "pending": 0, "errors": []})
+        self.assertEqual(self.validators[-1], "fixture-mtime")
+
     def test_broken_feed_does_not_replace_validator_or_discard_pending_work(self):
         capture(self.db, "weather", TITLE, request=self.request)
         self.feed = b"<wrong/>"

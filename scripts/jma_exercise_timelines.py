@@ -6,7 +6,7 @@ import xml.etree.ElementTree as ET
 import zipfile
 from pathlib import Path
 
-from inspect_jma import MUNICIPAL_GROUP, inspect_document
+from inspect_jma import MUNICIPAL_GROUP, inspect_document, parse_xml
 
 
 def municipal_timelines(data, member_prefix, digests, levels):
@@ -20,7 +20,7 @@ def municipal_timelines(data, member_prefix, digests, levels):
             xml = archive.read(name)
             if hashlib.sha256(xml).hexdigest() != digests[name]:
                 raise ValueError(f"Unexpected JMA exercise contents in {name}")
-            report = inspect_document(ET.fromstring(xml), warning_details=True)
+            report = inspect_document(parse_xml(xml), warning_details=True)
             municipal, = (g for g in report["warningGroups"] if g["type"] == MUNICIPAL_GROUP)
             for item in municipal["details"]:
                 area, = item["areas"]
