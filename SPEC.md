@@ -313,7 +313,7 @@ python3 scripts/archive_jma.py capture "$archive" weather \
   '気象警報・注意報（Ｒ０６）（大雨）' '気象警報・注意報（Ｒ０６）（土砂）' --watch --backfill --limit 5
 ```
 
-Each poll requests the fast feed once and checks the long-term feed when backfill is due. The download limit and pending count cover unique report URLs across the selection. A report listed under two selected titles is downloaded once and can be found with either title using `list`. Adding a new title or combining titles last seen at different feed revisions triggers an unconditional refresh of that feed. Single-title commands and existing archives continue to work.
+Each poll requests the fast feed once and checks the long-term feed when backfill is due. An unreadable XML encoding is reported against its feed URL. The collector keeps the last successful validator and continues with the other feed and queued reports. The download limit and pending count cover unique report URLs across the selection. A report listed under two selected titles is downloaded once and can be found with either title using `list`. Adding a new title or combining titles last seen at different feed revisions triggers an unconditional refresh of that feed. Single-title commands and existing archives continue to work.
 
 To inspect the archive between runs, list its local products and download counts:
 

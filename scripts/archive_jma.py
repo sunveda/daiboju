@@ -73,6 +73,13 @@ def open_archive(path):
     return db
 
 
+def parse_xml(body):
+    try:
+        return ET.fromstring(body)
+    except LookupError as exc:
+        raise ValueError("Unknown XML encoding") from exc
+
+
 def remember_feed(db, feed, titles, url, request):
     # Keep the existing high-frequency validator keys when reopening older archives.
     validator_key = feed if url == FEEDS[feed] else url
@@ -89,7 +96,7 @@ def remember_feed(db, feed, titles, url, request):
             if not validator:
                 raise ValueError("Received no Atom feed for a new or changed selection")
             return errors
-        root = ET.fromstring(body)
+        root = parse_xml(body)
         if root.tag != ATOM + "feed":
             raise ValueError("Expected a JMA Atom feed")
         for entry in root.findall(ATOM + "entry"):
@@ -163,10 +170,7 @@ def validate_report(body):
         raise ValueError("Expected JMA report bytes")
     if len(body) > MAX_BYTES:
         raise ValueError("XML exceeds archive input limit")
-    try:
-        kind = inspect_document(ET.fromstring(body))["kind"]
-    except LookupError as exc:
-        raise ValueError("Unknown XML encoding") from exc
+    kind = inspect_document(parse_xml(body))["kind"]
     if kind != "report":
         raise ValueError("Expected a JMA report")
 
