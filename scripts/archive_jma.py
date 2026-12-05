@@ -22,7 +22,7 @@ from build_jma_rain_drill import PRODUCTS, project_histories
 from build_jma_typhoon_drill import TITLE as WIND_TITLE, forecast_history
 from jma_exercise_timelines import group_timelines
 from jma_weather_flashes import PRODUCTS as FLASH_PRODUCTS, weather_flash_history
-from inspect_jma import ATOM, inspect_document, municipal_history
+from inspect_jma import ATOM, inspect_document, municipal_history, parse_xml
 
 BASE = "https://www.data.jma.go.jp/developer/xml"
 FEEDS = {"weather": f"{BASE}/feed/extra.xml", "volcano": f"{BASE}/feed/eqvol.xml"}
@@ -71,13 +71,6 @@ def open_archive(path):
         CREATE TABLE IF NOT EXISTS reports (url TEXT PRIMARY KEY, body BLOB NOT NULL);
     """)
     return db
-
-
-def parse_xml(body):
-    try:
-        return ET.fromstring(body)
-    except LookupError as exc:
-        raise ValueError("Unknown XML encoding") from exc
 
 
 def remember_feed(db, feed, titles, url, request):
