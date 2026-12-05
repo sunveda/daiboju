@@ -158,6 +158,40 @@ class ArchiveTests(unittest.TestCase):
         self.assertNotEqual(subprocess.run(command, capture_output=True).returncode, 0)
         self.assertEqual(copy.read_bytes(), before)
 
+    def test_write_manifest_publishes_once_and_compares_with_a_backup(self):
+        manifest = self.path.with_suffix(".json")
+        copy = self.path.with_name("verified.sqlite")
+        cli = [sys.executable, archive_jma.__file__]
+        verify = cli + ["verify", self.path, "--write-manifest", manifest]
+        with self.db:
+            self.db.execute("INSERT INTO reports VALUES (?, ?)", (R1, REPORT))
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            writers = [pool.submit(subprocess.run, verify, capture_output=True, timeout=10) for _ in range(2)]
+            results = [writer.result() for writer in writers]
+        self.assertEqual(sorted(r.returncode for r in results), [0, 1])
+        original = manifest.read_bytes()
+        self.assertEqual(original, next(r.stdout for r in results if r.returncode == 0))
+        self.assertEqual(json.loads(original)["sha256ByUrl"], {R1: hashlib.sha256(REPORT).hexdigest()})
+        subprocess.run(cli + ["backup", self.path, copy, "--against", manifest], check=True, capture_output=True)
+        with self.db:
+            self.db.execute("UPDATE reports SET body=? WHERE url=?", (REPORT + b"\n", R1))
+        other = self.path.with_name("different.json")
+        changed = subprocess.run(cli + ["verify", self.path, "--against", manifest, "--write-manifest", other], capture_output=True)
+        self.assertEqual(changed.returncode, 1)
+        self.assertEqual(json.loads(changed.stdout)["comparison"]["changed"], [R1])
+        self.assertFalse(other.exists())
+        self.assertNotEqual(subprocess.run(verify, capture_output=True).returncode, 0)
+        self.assertEqual(manifest.read_bytes(), original)
+        sidecar = Path(str(self.path) + "-journal")
+        self.assertNotEqual(subprocess.run(cli + ["verify", self.path, "--write-manifest", sidecar], capture_output=True).returncode, 0)
+        self.assertFalse(sidecar.exists())
+        with self.db:
+            self.db.execute("UPDATE reports SET body=? WHERE url=?", (b"invalid", R1))
+        damaged = subprocess.run(cli + ["verify", self.path, "--write-manifest", other], capture_output=True)
+        self.assertEqual(damaged.returncode, 1)
+        self.assertEqual(json.loads(damaged.stdout)["errors"][0]["url"], R1)
+        self.assertFalse(other.exists())
+
     def test_backup_requires_an_exact_match_when_given_a_trusted_manifest(self):
         copy = self.path.with_name("restored.sqlite")
         manifest = self.path.with_suffix(".json")

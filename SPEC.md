@@ -343,9 +343,11 @@ This read-only command takes a snapshot of saved URLs and checks each report loc
 To check a restored archive against a trusted copy, keep the JSON manifest from a successful `verify --sha256` or `backup --verify`. Run the comparison against the restored file. The command lists added, missing and changed saved report URLs in sorted order. A damaged saved report appears in `errors`. Differences or validation errors give exit status 1. Pending downloads do not enter the comparison. An ordinary `verify --sha256` still prints the digest of each valid report’s original bytes.
 
 ```sh
-python3 scripts/archive_jma.py verify "$archive" --sha256 > source-manifest.json &&
+python3 scripts/archive_jma.py verify "$archive" --write-manifest source-manifest.json &&
   python3 scripts/archive_jma.py verify "$restored_archive" --against source-manifest.json
 ```
+
+Choose a new filename for `--write-manifest`. The command writes the same JSON it prints, including every verified report’s SHA-256. It publishes the completed file in one step on a filesystem that supports hard links. Existing files are preserved. A failed XML check or a mismatch with `--against` leaves the new filename available for a retry.
 
 To publish a backup only when its saved reports match a trusted manifest, run `python3 scripts/archive_jma.py backup "$archive" "$new_snapshot" --against source-manifest.json`. The collector verifies the staged copy before publishing it. A difference or invalid report leaves the destination absent and exits with status 1.
 

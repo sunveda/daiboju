@@ -31,6 +31,7 @@ BACKFILL_SECONDS = 3600
 REPORT_URL = re.compile(re.escape(BASE) + r"/data/[A-Za-z0-9_-]+\.xml")
 POLL_SECONDS = 60
 MAX_BYTES = 8 * 1024 * 1024
+SQLITE_SIDECARS = ("-wal", "-shm", "-journal")
 
 
 class NoRedirect(HTTPRedirectHandler):
@@ -172,12 +173,11 @@ def validate_report(body):
 
 def backup_archive(db, destination, *, verify=False, expected=None):
     destination = Path(destination)
-    sidecars = ("-wal", "-shm", "-journal")
-    if destination.name.lower().endswith(sidecars):
+    if destination.name.lower().endswith(SQLITE_SIDECARS):
         raise ValueError("Choose a backup name other than a SQLite sidecar")
     if os.path.lexists(destination):
         raise FileExistsError(f"Backup destination already exists: {destination}")
-    for suffix in sidecars:
+    for suffix in SQLITE_SIDECARS:
         if os.path.lexists(str(destination) + suffix):
             raise FileExistsError(f"Backup destination has a SQLite sidecar: {destination}{suffix}")
     tables = {name for (name,) in db.execute("SELECT name FROM sqlite_schema WHERE type='table'")}
@@ -231,6 +231,17 @@ def verify_reports(db, *, sha256=False, expected=None):
 
 def verification_failed(result):
     return bool(result["errors"]) or any(result.get("comparison", {}).values())
+
+
+def publish_manifest(destination, contents):
+    if destination.name.lower().endswith(SQLITE_SIDECARS):
+        raise ValueError("Choose a manifest name other than a SQLite sidecar")
+    with TemporaryDirectory(dir=destination.parent) as staging:
+        staged = Path(staging) / "manifest.json"
+        staged.touch(mode=0o600)
+        staged.write_text(contents + "\n", encoding="utf-8")
+        # As with backup publication, an existing destination always wins.
+        os.link(staged, destination)
 
 
 def read_manifest(path):
@@ -449,6 +460,8 @@ def main():
     verify = commands.add_parser("verify", help="check the XML of each saved report offline")
     verify.add_argument("database")
     verify.add_argument("--sha256", action="store_true", help="include SHA-256 hashes of valid report bytes by URL")
+    verify.add_argument("--write-manifest", type=Path, metavar="NEW_FILE",
+                        help="publish a new SHA-256 manifest only if verification succeeds")
     verify.add_argument("--against", type=Path, metavar="MANIFEST", help="compare saved report bytes with a trusted SHA-256 manifest")
     inventory = commands.add_parser("inventory", help="inspect saved and pending downloads for every archived product")
     inventory.add_argument("database")
@@ -504,9 +517,14 @@ def main():
                 return 0
             if args.command == "verify":
                 expected = read_manifest(args.against) if args.against is not None else None
-                result = verify_reports(db, sha256=args.sha256, expected=expected)
-                print(json.dumps(result, ensure_ascii=False, indent=2 if args.sha256 or expected is not None else None))
-                return int(verification_failed(result))
+                include_hashes = args.sha256 or args.write_manifest is not None
+                result = verify_reports(db, sha256=include_hashes, expected=expected)
+                contents = json.dumps(result, ensure_ascii=False, indent=2 if include_hashes or expected is not None else None)
+                failed = verification_failed(result)
+                if args.write_manifest is not None and not failed:
+                    publish_manifest(args.write_manifest, contents)
+                print(contents)
+                return int(failed)
             if args.command == "pending":
                 queue = next_downloads(db, args.feed, args.title, args.limit, retries_only=args.retries_only)
                 print(json.dumps([{"url": url, "lastAttemptUnix": attempt} for url, attempt in queue], indent=2))
