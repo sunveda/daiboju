@@ -158,6 +158,18 @@ class ArchiveTests(unittest.TestCase):
         self.assertNotEqual(subprocess.run(command, capture_output=True).returncode, 0)
         self.assertEqual(copy.read_bytes(), before)
 
+    def test_verify_rejects_a_reports_table_without_the_collector_tables(self):
+        partial = self.path.with_name("partial.sqlite")
+        manifest = self.path.with_name("partial.json")
+        with closing(sqlite3.connect(partial)) as db:
+            db.execute("CREATE TABLE reports (url TEXT PRIMARY KEY, body BLOB NOT NULL)")
+        run = subprocess.run([sys.executable, archive_jma.__file__, "verify", partial,
+                              "--write-manifest", manifest], capture_output=True, text=True)
+        self.assertNotEqual(run.returncode, 0)
+        self.assertIn("not a JMA collector archive", run.stderr)
+        self.assertEqual(run.stdout, "")
+        self.assertFalse(manifest.exists())
+
     def test_write_manifest_publishes_once_and_compares_with_a_backup(self):
         manifest = self.path.with_suffix(".json")
         copy = self.path.with_name("verified.sqlite")

@@ -171,6 +171,12 @@ def validate_report(body):
         raise ValueError("Expected a JMA report")
 
 
+def require_collector_tables(db):
+    tables = {name for (name,) in db.execute("SELECT name FROM sqlite_schema WHERE type='table'")}
+    if not {"feeds", "entries", "reports"}.issubset(tables):
+        raise ValueError("Source is not a JMA collector archive")
+
+
 def backup_archive(db, destination, *, verify=False, expected=None):
     destination = Path(destination)
     if destination.name.lower().endswith(SQLITE_SIDECARS):
@@ -180,10 +186,8 @@ def backup_archive(db, destination, *, verify=False, expected=None):
     for suffix in SQLITE_SIDECARS:
         if os.path.lexists(str(destination) + suffix):
             raise FileExistsError(f"Backup destination has a SQLite sidecar: {destination}{suffix}")
-    tables = {name for (name,) in db.execute("SELECT name FROM sqlite_schema WHERE type='table'")}
-    if not {"feeds", "entries", "reports"}.issubset(tables):
-        raise ValueError("Source is not a JMA collector archive")
 
+    require_collector_tables(db)
     verification = None
     with TemporaryDirectory(dir=destination.parent) as staging:
         snapshot = Path(staging) / "archive.sqlite"
@@ -203,6 +207,7 @@ def backup_archive(db, destination, *, verify=False, expected=None):
 
 
 def verify_reports(db, *, sha256=False, expected=None):
+    require_collector_tables(db)
     # Reports are immutable. Release the snapshot before parsing so capture can commit.
     urls = [url for (url,) in db.execute("SELECT url FROM reports ORDER BY url")]
     errors = []

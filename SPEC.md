@@ -338,7 +338,7 @@ After copying or restoring an archive, check its saved reports before replaying 
 python3 scripts/archive_jma.py verify "$archive"
 ```
 
-This read-only command takes a snapshot of saved URLs and checks each report locally against the collector’s official URL pattern, byte limit and JMA XML structure. It prints the number checked and an error for each invalid entry, and exits with status 1 if any fail. Pending downloads are outside the snapshot. A passing structural check cannot establish that the bytes match JMA’s original publication.
+Verification requires the collector’s feeds, entries and reports tables before it can issue a checksum manifest, including for a zero-report archive. This read-only command takes a snapshot of saved URLs and checks each report locally against the collector’s official URL pattern, byte limit and JMA XML structure. It prints the number checked and an error for each invalid entry, and exits with status 1 if any fail. Pending downloads are outside the snapshot. A passing structural check cannot establish that the bytes match JMA’s original publication.
 
 To check a restored archive against a trusted copy, keep the JSON manifest from a successful `verify --sha256` or `backup --verify`. Run the comparison against the restored file. The command lists added, missing and changed saved report URLs in sorted order. A damaged saved report appears in `errors`. Differences or validation errors give exit status 1. Pending downloads do not enter the comparison. An ordinary `verify --sha256` still prints the digest of each valid report’s original bytes.
 
