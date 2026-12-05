@@ -212,6 +212,17 @@ def backup_archive(db, destination, *, verify=False, expected=None):
 
 def verify_reports(db, *, sha256=False, expected=None):
     require_collector_tables(db)
+    required = {
+        "feeds": {"feed", "title", "modified"},
+        "entries": {"feed", "title", "url", "attempted"},
+        "reports": {"url", "body"},
+    }
+    for table, columns in required.items():
+        fields = db.execute("SELECT name FROM pragma_table_info(?)", (table,))
+        available = {name.lower() for (name,) in fields}
+        missing = columns - available
+        if missing:
+            raise ValueError(f"Collector table {table} is missing required columns: {', '.join(sorted(missing))}")
     # Reports are immutable. Release the snapshot before parsing so capture can commit.
     urls = [url for (url,) in db.execute("SELECT url FROM reports ORDER BY url")]
     errors = []

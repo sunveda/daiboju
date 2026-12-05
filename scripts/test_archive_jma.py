@@ -170,6 +170,30 @@ class ArchiveTests(unittest.TestCase):
         self.assertEqual(run.stdout, "")
         self.assertFalse(manifest.exists())
 
+    def test_verify_and_verified_backup_reject_incomplete_collector_columns(self):
+        for table, column in (("feeds", "modified"), ("entries", "attempted"), ("reports", "body")):
+            with self.subTest(table=table):
+                archive = self.path.with_name(f"{table}-partial.sqlite")
+                manifest = archive.with_suffix(".json")
+                backup = archive.with_suffix(".backup")
+                with closing(open_archive(archive)) as db:
+                    db.execute(f"ALTER TABLE {table} RENAME COLUMN {column} TO old_field")
+                original = archive.read_bytes()
+                for args in (["verify", archive, "--write-manifest", manifest],
+                             ["backup", archive, backup, "--verify"]):
+                    result = subprocess.run([sys.executable, archive_jma.__file__, *args],
+                                            capture_output=True, text=True)
+                    self.assertNotEqual(result.returncode, 0)
+                    self.assertIn(table, result.stderr)
+                    self.assertIn(column, result.stderr)
+                    self.assertEqual(result.stdout, "")
+                self.assertFalse(manifest.exists())
+                self.assertFalse(backup.exists())
+                self.assertEqual(archive.read_bytes(), original)
+                subprocess.run([sys.executable, archive_jma.__file__, "backup", archive, backup],
+                               check=True, capture_output=True)
+                self.assertTrue(backup.exists())
+
     def test_write_manifest_publishes_once_and_compares_with_a_backup(self):
         manifest = self.path.with_suffix(".json")
         copy = self.path.with_name("verified.sqlite")
