@@ -90,6 +90,31 @@ class ArchiveTests(unittest.TestCase):
         self.assertNotEqual(result.returncode, 0)
         self.assertFalse(missing.exists())
 
+    def test_inventory_reports_versions_only_for_observed_feed_and_title_pairs(self):
+        early = "Mon, 01 Jun 2026 08:00:00 GMT"
+        later = "Mon, 01 Jun 2026 09:00:00 GMT"
+        with self.db:
+            self.db.executemany("INSERT INTO feeds VALUES (?, ?, ?)", [
+                ("weather", TITLE, later), (LONG_FEEDS["weather"], TITLE, early),
+                ("weather", LANDSLIDE, None), (LONG_FEEDS["volcano"], TITLE, later),
+            ])
+            self.db.execute("INSERT INTO entries VALUES (?, ?, ?, ?)", ("weather", "旧資料", R1, 0))
+        command = [sys.executable, archive_jma.__file__, "inventory", self.path, "--feed-versions"]
+        def versions():
+            result = json.loads(subprocess.check_output(command))
+            return {(p["feed"], p["title"]): p["feedLastModified"] for p in result["products"]}
+        expected = {
+            ("weather", TITLE): {"current": later, "backfill": early},
+            ("weather", LANDSLIDE): {"current": None},
+            ("weather", "旧資料"): {},
+            ("volcano", TITLE): {"backfill": later},
+        }
+        self.assertEqual(versions(), expected)
+        with self.db:
+            self.db.execute("UPDATE feeds SET modified=? WHERE feed=? AND title=?", (later, LONG_FEEDS["weather"], TITLE))
+            self.assertEqual(versions(), expected)
+        self.assertEqual(versions()[("weather", TITLE)], {"current": later, "backfill": later})
+
     def test_backup_includes_committed_wal_and_excludes_uncommitted_capture(self):
         self.db.execute("PRAGMA journal_mode=WAL")
         self.db.execute("PRAGMA wal_autocheckpoint=0")

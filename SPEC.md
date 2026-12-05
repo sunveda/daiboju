@@ -323,6 +323,8 @@ python3 scripts/archive_jma.py inventory "$archive"
 
 Each product is identified by its feed and exact Atom title. `saved` counts downloaded report URLs. `pending` counts discovered URLs without a saved report, including the `retryPending` subset with a recorded failed download for that product. The totals count each URL once even when multiple products reference it. A successfully polled selection with no discovered entries appears with zero counts. This command opens the database read-only and works offline. These counts describe the local archive only.
 
+Run `inventory "$archive" --feed-versions` to see which feed revisions the collector observed for each title. The optional `feedLastModified` object contains the stored HTTP Last-Modified values for the current feed (`current`) and the long-term feed (`backfill`). A null value means the collector processed that feed without a Last-Modified header. An absent key means the archive has no recorded version for that feed and title. Bulletin issue times come from the saved reports.
+
 To copy an active collector, choose a new local filename and run SQLite’s online backup through the archive CLI. The snapshot includes committed reports, pending entries, retry times and feed validators. It works while a capture transaction is open, including in write-ahead logging mode. The destination filesystem must support hard links. A completed snapshot appears at the destination in one step. An existing destination is preserved.
 
 ```sh
