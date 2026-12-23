@@ -80,10 +80,13 @@ function quake(msg, minScale) {
 }
 
 function tsunami(msg) {
-  if (msg.cancelled) return [];
+  if (msg.cancelled || !Array.isArray(msg.areas)) return [];
   const byPref = new Map();
-  for (const a of msg.areas || []) {
-    const grade = String(a.grade || '').split(/[\s(]/)[0];
+  for (const a of msg.areas) {
+    if (typeof a?.grade !== 'string') continue;
+    const grade = a.grade.trim().split(/[\s(]/)[0];
+    // An unranked entry must never replace a valid grade from another coast.
+    if (!Object.hasOwn(GRADE_RANK, grade)) continue;
     for (const p of tsunamiRegionPrefs(a.name)) {
       if (!p) continue;
       const prev = byPref.get(p.code);
