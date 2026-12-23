@@ -20,7 +20,7 @@ from urllib.error import HTTPError
 from urllib.request import HTTPRedirectHandler, Request, build_opener
 
 from build_jma_rain_drill import PRODUCTS, project_histories
-from build_jma_typhoon_drill import TITLE as WIND_TITLE, forecast_history
+from build_jma_typhoon_drill import TITLE as WIND_TITLE, forecast_areas, forecast_history
 from jma_exercise_timelines import group_timelines
 from jma_weather_flashes import PRODUCTS as FLASH_PRODUCTS, weather_flash_history
 from inspect_jma import ATOM, inspect_document, municipal_history, parse_xml
@@ -690,11 +690,16 @@ def main():
     history.add_argument("database")
     history.add_argument("title", help="exact Atom entry title")
     history.add_argument("area_code", help="seven-digit municipal area code")
-    wind = commands.add_parser("typhoon-history", help="inspect typhoon wind forecasts for one area by JST issue date")
-    wind.add_argument("database")
-    wind.add_argument("area", help="six-digit forecast area code")
-    wind.add_argument("start", type=date.fromisoformat)
-    wind.add_argument("end", type=date.fromisoformat, nargs="?")
+    for command, description in (
+        ("typhoon-history", "inspect typhoon wind forecasts for one area by JST issue date"),
+        ("typhoon-areas", "list area codes in validated typhoon forecasts by JST issue date"),
+    ):
+        wind = commands.add_parser(command, help=description)
+        wind.add_argument("database")
+        if command == "typhoon-history":
+            wind.add_argument("area", help="six-digit forecast area code")
+        wind.add_argument("start", type=date.fromisoformat)
+        wind.add_argument("end", type=date.fromisoformat, nargs="?")
     flashes = commands.add_parser("weather-flashes", help="show prefectural weather flashes and legacy record-rain reports")
     flashes.add_argument("database")
     flashes.add_argument("start", type=date.fromisoformat, help="first JST issue date (YYYY-MM-DD)")
@@ -730,7 +735,8 @@ def main():
                                       min_retry_age=min_retry_age)
         print(json.dumps(result, ensure_ascii=False))
         return int(bool(result["errors"]))
-    if args.command in ("backup", "verify", "pending", "inventory", "read", "list", "municipal-history", "drill-history", "drill-areas", "weather-flashes", "typhoon-history"):
+    if args.command in ("backup", "verify", "pending", "inventory", "read", "list", "municipal-history",
+                        "drill-history", "drill-areas", "weather-flashes", "typhoon-history", "typhoon-areas"):
         with closing(
             sqlite3.connect(
                 Path(args.database).resolve().as_uri() + "?mode=ro", uri=True
@@ -762,10 +768,14 @@ def main():
                 report = archive_inventory(db, feed_versions=args.feed_versions, retry_times=args.retry_times)
                 print(json.dumps(report, ensure_ascii=False, indent=2))
                 return 0
-            if args.command == "typhoon-history":
+            if args.command in ("typhoon-history", "typhoon-areas"):
                 docs, pending = weather_snapshot(db, WIND_TITLE)
-                reports = forecast_history(docs, args.area, args.start, args.end or args.start)
-                print(json.dumps({"areaCode": args.area, "reports": reports, "pendingDownloads": pending}, ensure_ascii=False))
+                if args.command == "typhoon-areas":
+                    result = forecast_areas(docs, args.start, args.end or args.start)
+                else:
+                    reports = forecast_history(docs, args.area, args.start, args.end or args.start)
+                    result = {"areaCode": args.area, "reports": reports}
+                print(json.dumps({**result, "pendingDownloads": pending}, ensure_ascii=False))
                 return 0
             if args.command == "weather-flashes":
                 # Snapshot both products together; release the reader before projecting immutable reports.

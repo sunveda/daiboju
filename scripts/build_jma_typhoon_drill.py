@@ -5,6 +5,7 @@ import json
 import re
 import sys
 import zipfile
+from collections import Counter
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from xml.etree import ElementTree as ET
@@ -130,13 +131,10 @@ def decode_forecast(root, filename, digest):
     }
 
 
-def forecast_history(documents, code, start, end):
-    """Historical product log. Only project a matching area's fully validated issuance."""
-    if not re.fullmatch(r"[0-9]{6}", code):
-        raise ValueError("Expected a six-digit JMA forecast area code")
+def _forecast_reports(documents, start, end):
+    """Yield each in-range report with its validated table or a metadata-only notice."""
     if end < start:
         raise ValueError("End date precedes start date")
-    rows = []
     for source, raw in documents:
         try:
             root = parse_xml(raw)
@@ -150,6 +148,7 @@ def forecast_history(documents, code, start, end):
             row = {"source": source, "issuedAt": report["reportedAt"], "infoType": report["infoType"],
                    "status": report["status"], "infoKindVersion": report["infoKindVersion"],
                    "eventId": head.findtext(HEAD + "EventID"), "serial": head.findtext(HEAD + "Serial")}
+            decoded = None
             if report["status"] != "通常" or report["infoType"] != "発表":
                 row["notice"] = "Report metadata only. Area coverage and probabilities have not been evaluated."
             elif report["infoKindVersion"] != "1.4_0" or head.findtext(HEAD + "TargetDuration") != "PT120H":
@@ -161,16 +160,42 @@ def forecast_history(documents, code, start, end):
                     decoded = decode_forecast(root, source, hashlib.sha256(raw).hexdigest())
                 except ValueError as exc:
                     row["notice"] = f"No validated forecast table: {exc}."
-                else:
-                    row["storm"] = decoded["storm"]
-                    area = next((a for a in decoded["areas"] if a["code"] == code), None)
-                    if area is None:
-                        row["notice"] = "The selected area is absent from this forecast."
-                    else:
-                        row.update(area=area, forecastStart=decoded["forecastStart"], sourceSha256=decoded["sourceSha256"])
-            rows.append((issued, source, row))
         except (ET.ParseError, ValueError) as exc:
             raise ValueError(f"{source}: {exc}") from exc
+        yield issued, row, decoded
+
+
+def forecast_areas(documents, start, end):
+    """Count historical tables by area identity without retaining probability arrays."""
+    counts = Counter()
+    validated = metadata = 0
+    for _, _, decoded in _forecast_reports(documents, start, end):
+        if decoded is None:
+            metadata += 1
+            continue
+        validated += 1
+        for area in decoded["areas"]:
+            counts[area["code"], area["name"], area["districtCode"], area["district"]] += 1
+    areas = [{"code": code, "name": name, "districtCode": district_code,
+              "district": district, "reports": count}
+             for (code, name, district_code, district), count in sorted(counts.items())]
+    return {"areas": areas, "validatedReports": validated, "metadataOnlyReports": metadata}
+
+
+def forecast_history(documents, code, start, end):
+    """Historical product log. Only project a matching area's fully validated issuance."""
+    if not re.fullmatch(r"[0-9]{6}", code):
+        raise ValueError("Expected a six-digit JMA forecast area code")
+    rows = []
+    for issued, row, decoded in _forecast_reports(documents, start, end):
+        if decoded is not None:
+            row["storm"] = decoded["storm"]
+            area = next((a for a in decoded["areas"] if a["code"] == code), None)
+            if area is None:
+                row["notice"] = "The selected area is absent from this forecast."
+            else:
+                row.update(area=area, forecastStart=decoded["forecastStart"], sourceSha256=decoded["sourceSha256"])
+        rows.append((issued, row["source"], row))
     rows.sort(key=lambda item: (item[0], item[1]))
     return [row for _, _, row in rows]
 

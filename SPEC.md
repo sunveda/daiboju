@@ -564,8 +564,13 @@ Capture the exact product title in the weather archive. Open the local drill con
 
 ```sh
 python3 scripts/archive_jma.py capture "$archive" weather '台風の暴風域に入る確率' --backfill --limit 5
+python3 scripts/archive_jma.py typhoon-areas "$archive" 2026-11-01 2026-11-07
 npm run dev -- --typhoon-history "$archive" 460031 2026-11-01 2026-11-07
 ```
+
+Use the offline `typhoon-areas` results to choose a code for the console or `typhoon-history`. Omit the end date for a single JST issue day. Each row counts validated reports containing that code, area name and district. A name or district change produces a separate row. The history lookup by code includes both names.
+
+`validatedReports` counts complete tables once each. `metadataOnlyReports` counts notices such as corrections, cancellations and unsupported tables separately. Neither count establishes current conditions. A later cancellation does not remove a historical table. Check the report history for notices. `pendingDownloads` covers all dates for this product.
 
 In `/demo`, select an archived bulletin, enter the local drill secret and choose **Inspect archived typhoon forecasts**. A supported normal issuance shows five cumulative probabilities and forty three-hour periods for the selected area. The source link opens the original report. The selector also includes product-wide corrections, cancellations and unsupported reports with their publication status. Those entries have unknown area coverage until their content is evaluated. Every preview shows a historical bulletin. A later bulletin may have revised it.
 
