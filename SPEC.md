@@ -590,6 +590,14 @@ mkdir -p .jma-replay
 npm run dev -- --collect-and-follow .jma-replay/bulletins.sqlite rain 4720900
 ```
 
+When new reports keep arriving, add `--reserve-retry` immediately after `--collect-and-follow` to keep an older failure moving through the queue.
+
+```sh
+npm run dev -- --collect-and-follow --reserve-retry .jma-replay/bulletins.sqlite rain 4720900
+```
+
+The default gives new downloads priority. With the option enabled, the oldest outstanding failure takes one of the five slots when five or more new downloads are waiting. If fewer new reports are waiting, the remaining slots can still retry failures. With no failures all five slots remain available for new reports. Both **collect and follow** and **follow archive** show how many pending downloads are awaiting a retry. The retry count is included in the pending total. Both counts cover the whole product across dates and areas. A pending download has no known municipal coverage until the report is saved. The read-only console never starts a collector.
+
 The command creates or reopens the SQLite archive and starts the console as soon as the database is ready. It checks the fast weather feed at most once per minute, checks the long-term feed on startup and hourly, and downloads up to five queued reports per poll. The terminal shows saved URLs, pending counts and feed errors. Collection continues while the browser is closed. Ctrl-C stops both processes. If a separate collector already writes the archive, use `--follow-archive` to open just the console.
 
 Open `/demo`. The console rereads yesterday’s and today’s JST bulletins every minute while the page is open. **Refresh saved bulletins** checks again on demand. The count of pending downloads covers the entire selected product. The archive shows a separate count of saved reports in the date range that omit the selected municipality. These add no bulletin and do not indicate cancellation. Use `landslide` in the same command to collect and follow the R06 landslide product.

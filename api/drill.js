@@ -41,7 +41,8 @@ export function configureMunicipalFollow(hazard, areaCode, read) {
       return {
         scenario: history.bulletins.length ? archivedMunicipalHistory(history, hazard, true) : null,
         snapshot: { followId, hazard, areaCode, start, end, municipality: history.municipality?.name ?? null,
-          pendingDownloads: history.pendingDownloads, unlistedReports: history.unlistedReports,
+          pendingDownloads: history.pendingDownloads, retryPending: history.retryPending,
+          unlistedReports: history.unlistedReports,
           bulletins: history.bulletins.map(({ id, issuedAt, status, level, previousLevel }) =>
             ({ id, issuedAt, status, level, previousLevel })) },
       };

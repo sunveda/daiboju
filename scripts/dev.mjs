@@ -28,6 +28,10 @@ process.env.ALLOWED_ORIGINS ||= `https://sunveda.tech,http://localhost:${process
 let collectMunicipal;
 if (process.argv.length > 2) {
   const [option, ...args] = process.argv.slice(2);
+  const reserveRetry = option === '--collect-and-follow' && args[0] === '--reserve-retry';
+  if (reserveRetry) args.shift();
+  if (['--collect-and-follow', '--follow-archive'].includes(option) && args.includes('--reserve-retry'))
+    throw new Error('Place --reserve-retry once immediately after --collect-and-follow');
   const { SCENARIOS, archivedRainScenarios, archivedMunicipalHistory, archivedAreaScenario } = await import('../api/_lib/drills.js');
   const load = (script, params) => JSON.parse(execFileSync('python3', [join(root, 'scripts', script), ...params],
     { encoding: 'utf8', maxBuffer: 16 * 1024 * 1024 }));
@@ -69,7 +73,7 @@ if (process.argv.length > 2) {
         throw new Error('Expected a date in YYYY-MM-DD form');
     }
     if (from > to) throw new Error('End date precedes start date');
-    if (option === '--collect-and-follow') collectMunicipal = { database, hazard };
+    if (option === '--collect-and-follow') collectMunicipal = { database, hazard, reserveRetry };
     const { configureMunicipalFollow } = await import('../api/drill.js');
     const run = promisify(execFile);
     configureMunicipalFollow(hazard, code, async () => {
@@ -91,7 +95,7 @@ if (process.argv.length > 2) {
     SCENARIOS[`jma-local-${hazard}-history`] = scenario;
     console.log(`${scenario.label}. ${history.bulletins.length} bulletin(s), ${history.unlistedReports} report(s) in range omit this area.`);
   } else {
-    throw new Error('Usage: npm run dev -- --rain-report FILE or (--rain-history | --landslide-history) AREA_CODE FILE [FILE ...] or --archive-history DATABASE (rain | landslide) AREA_CODE START_DATE [END_DATE] or (--follow-archive | --collect-and-follow) DATABASE (rain | landslide) AREA_CODE [START_DATE [END_DATE]] or --archive-areas DATABASE (rain | landslide) START_DATE [END_DATE] or --typhoon-history DATABASE AREA_CODE START_DATE [END_DATE]');
+    throw new Error('Usage: npm run dev -- --rain-report FILE or (--rain-history | --landslide-history) AREA_CODE FILE [FILE ...] or --archive-history DATABASE (rain | landslide) AREA_CODE START_DATE [END_DATE] or (--follow-archive | --collect-and-follow [--reserve-retry]) DATABASE (rain | landslide) AREA_CODE [START_DATE [END_DATE]] or --archive-areas DATABASE (rain | landslide) START_DATE [END_DATE] or --typhoon-history DATABASE AREA_CODE START_DATE [END_DATE]');
   }
 }
 
@@ -103,8 +107,9 @@ function listen() {
 }
 
 if (collectMunicipal) {
-  const { database, hazard } = collectMunicipal;
-  const collector = spawn('python3', [join(root, 'scripts/archive_jma.py'), 'watch-municipal', '--parent-pipe', '--', database, hazard],
+  const { database, hazard, reserveRetry } = collectMunicipal;
+  const collector = spawn('python3', [join(root, 'scripts/archive_jma.py'), 'watch-municipal', '--parent-pipe',
+    ...(reserveRetry ? ['--reserve-retry'] : []), '--', database, hazard],
     { stdio: ['pipe', 'pipe', 'inherit'] });
   // The writer also observes EOF on stdin if the console is killed without a signal handler.
   process.once('exit', () => collector.kill('SIGINT'));

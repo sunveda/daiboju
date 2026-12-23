@@ -25,6 +25,7 @@ async function mountConsole() {
   const cancelled = { id: 'b', issuedAt: '2026-11-27T11:00:00Z', status: '解除', level: null };
   let rows = [issued];
   let unlistedReports = 0;
+  let queue = { pendingDownloads: 0, retryPending: 0 };
   let followId = 'original';
   let refresh, replay;
   const calls = [];
@@ -38,11 +39,12 @@ async function mountConsole() {
       if (url === '/api/drill') return Response.json({ scenarios: {},
         municipalFollow: { followId, hazard: 'rain', areaCode: '4720900' } });
       if (!rows) return new Response(null, { status: 503 });
-      return Response.json({ followId, hazard: 'rain', bulletins: rows, unlistedReports, pendingDownloads: 0, areaCode: '4720900' });
+      return Response.json({ followId, hazard: 'rain', bulletins: rows, unlistedReports, ...queue, areaCode: '4720900' });
     },
   });
   await setImmediate();
   return { get, calls, select, issued, updated, cancelled, refresh,
+    setQueue(value) { queue = value; },
     setUnlisted(value) { unlistedReports = value; },
     setRows(value) { rows = value; },
     setFollowId(value) { followId = value; },
@@ -270,5 +272,24 @@ test('steps backwards through explicit changes and cancellations as the archive 
   assert.equal(back.hidden, false);
   back.onclick();
   assert.equal(select.value, start.id);
+  assert.deepEqual(calls, ['GET', 'GET', 'GET', 'GET', 'GET']);
+});
+
+test('shows retries within the product backlog even when the selected bulletin stays unchanged', async () => {
+  const { get, calls, select, refresh, setQueue, setRows } = await mountConsole();
+  const status = () => get('follow-status').textContent;
+  get('follow-latest').onclick();
+  setQueue({ pendingDownloads: 5, retryPending: 2 });
+  await refresh();
+  assert.match(status(), /5 pending for this product \(including 2 awaiting retry\)/);
+  assert.equal(select.value, 'a');
+  setQueue({ pendingDownloads: 3, retryPending: 0 });
+  await refresh();
+  assert.doesNotMatch(status(), /awaiting retry/);
+  assert.equal(select.value, 'a');
+  setRows([]);
+  setQueue({ pendingDownloads: 1, retryPending: 1 });
+  await refresh();
+  assert.match(status(), /0 saved for this area · 1 pending for this product \(including 1 awaiting retry\)/);
   assert.deepEqual(calls, ['GET', 'GET', 'GET', 'GET', 'GET']);
 });

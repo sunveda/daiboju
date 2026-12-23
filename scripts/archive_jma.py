@@ -436,20 +436,33 @@ def run_capture(db, feed, title, limit, watch, *, backfill=False, stop_event=Non
             time.sleep(remaining)
 
 
-def weather_snapshot(db, title):
-    # Report bodies are immutable. Snapshot only their URLs so capture can commit during replay.
-    urls = [url for (url,) in db.execute(
-        """SELECT r.url FROM entries e LEFT JOIN reports r ON e.url=r.url
+def weather_queue_snapshot(db, title):
+    # One statement fixes the saved URLs and both counts at the same instant.
+    # Immutable report bodies can then be read lazily while capture continues.
+    urls = []
+    pending = retries = 0
+    for url, attempted in db.execute(
+        """SELECT r.url, e.attempted FROM entries e LEFT JOIN reports r ON e.url=r.url
            WHERE e.feed='weather' AND e.title=? ORDER BY e.url""", (title,)
-    )]
+    ):
+        if url is None:
+            pending += 1
+            if attempted > 0:
+                retries += 1
+        else:
+            urls.append(url)
 
     def documents():
         for url in urls:
-            if url is not None:
-                body, = db.execute("SELECT body FROM reports WHERE url=?", (url,)).fetchone()
-                yield url, body
+            body, = db.execute("SELECT body FROM reports WHERE url=?", (url,)).fetchone()
+            yield url, body
 
-    return documents(), urls.count(None)
+    return documents(), pending, retries
+
+
+def weather_snapshot(db, title):
+    documents, pending, _ = weather_queue_snapshot(db, title)
+    return documents, pending
 
 
 def archive_inventory(db, *, feed_versions=False):
@@ -509,18 +522,19 @@ def drill_history(db, hazard, area_code, start, end, *, allow_empty=False):
         raise ValueError("Expected a seven-digit JMA municipal area code")
     if end < start:
         raise ValueError("End date precedes start date")
-    documents, pending = weather_snapshot(db, PRODUCTS[hazard][0])
+    documents, pending, retries = weather_queue_snapshot(db, PRODUCTS[hazard][0])
+    queue = {"pendingDownloads": pending, "retryPending": retries}
     try:
         if area_code is None:
             histories, _ = project_histories(documents, hazard, (start, end))
             timelines = group_timelines((h["municipality"], h["bulletins"]) for h in histories)
-            return {"municipalTimelines": timelines, "pendingDownloads": pending}
+            return {"municipalTimelines": timelines, **queue}
         histories, unlisted = project_histories(documents, hazard, (start, end), area_code, allow_empty=allow_empty)
         history = histories[0] if histories else {"municipality": None, "bulletins": []}
         history["unlistedReports"] = unlisted
     except (ValueError, ET.ParseError) as exc:
         raise ValueError(f"{exc} ({pending} pending downloads for this product)") from exc
-    return {**history, "pendingDownloads": pending}
+    return {**history, **queue}
 
 
 def main():
@@ -550,6 +564,9 @@ def main():
         command.add_argument("title", nargs="+", help="one or more exact Atom entry titles from inspect_jma.py")
         command.add_argument("--limit", type=int, default=1, choices=range(1, 21), metavar="1..20")
     municipal = commands.add_parser("watch-municipal", help="collect one municipal warning product for the drill console")
+    municipal.set_defaults(limit=5)
+    municipal.add_argument("--reserve-retry", action="store_true",
+                           help="reserve one of five slots for the oldest failed download")
     municipal.add_argument("--parent-pipe", action="store_true", help="stop after the owning console closes stdin")
     municipal.add_argument("database")
     municipal.add_argument("hazard", choices=PRODUCTS)
@@ -706,8 +723,8 @@ def main():
                     os.read(sys.stdin.fileno(), 1)
                     stopped.set()
                 Thread(target=until_parent_exits, daemon=True).start()
-            return run_capture(db, "weather", PRODUCTS[args.hazard][0], 5, True,
-                               backfill=True, stop_event=stopped)
+            return run_capture(db, "weather", PRODUCTS[args.hazard][0], args.limit, True,
+                               backfill=True, stop_event=stopped, reserve_retry=reserve_retry)
         return run_capture(db, args.feed, args.title, args.limit, args.watch,
                            backfill=args.backfill, reserve_retry=reserve_retry)
 
