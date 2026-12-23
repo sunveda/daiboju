@@ -104,6 +104,13 @@ OpenerDirector.open = open_fixture
                         self.assertEqual((hazard, "4720900"), (snapshot["hazard"], snapshot["areaCode"]))
                         self.assertEqual((snapshot["pendingDownloads"], snapshot["retryPending"]),
                                          (5, 4) if hazard == "rain" else (0, 0))
+                        if hazard == "rain":
+                            with closing(open_archive(database)) as db:
+                                oldest, = db.execute("SELECT MIN(attempted) FROM entries WHERE attempted > 0 "
+                                                     "AND url NOT IN (SELECT url FROM reports)").fetchone()
+                            self.assertEqual(snapshot["oldestRetryAttemptMs"], int(oldest * 1000))
+                        else:
+                            self.assertNotIn("oldestRetryAttemptMs", snapshot)
                         issue, = snapshot["bulletins"]
                         request = Request(url, json.dumps({"secret": "test-municipal",
                             "scenario": "jma-follow-municipality", "followId": snapshot["followId"],

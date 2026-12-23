@@ -437,18 +437,21 @@ def run_capture(db, feed, title, limit, watch, *, backfill=False, stop_event=Non
 
 
 def weather_queue_snapshot(db, title):
-    # One statement fixes the saved URLs and both counts at the same instant.
+    # Read saved URLs, counts and the oldest outstanding attempt together.
     # Immutable report bodies can then be read lazily while capture continues.
     urls = []
     pending = retries = 0
+    oldest = None
     for url, attempted in db.execute(
         """SELECT r.url, e.attempted FROM entries e LEFT JOIN reports r ON e.url=r.url
            WHERE e.feed='weather' AND e.title=? ORDER BY e.url""", (title,)
     ):
         if url is None:
             pending += 1
-            if attempted > 0:
+            if isinstance(attempted, (int, float)) and attempted > 0:
                 retries += 1
+                if oldest is None or attempted < oldest:
+                    oldest = attempted
         else:
             urls.append(url)
 
@@ -457,11 +460,11 @@ def weather_queue_snapshot(db, title):
             body, = db.execute("SELECT body FROM reports WHERE url=?", (url,)).fetchone()
             yield url, body
 
-    return documents(), pending, retries
+    return documents(), pending, retries, oldest
 
 
 def weather_snapshot(db, title):
-    documents, pending, _ = weather_queue_snapshot(db, title)
+    documents, pending, _, _ = weather_queue_snapshot(db, title)
     return documents, pending
 
 
@@ -522,8 +525,11 @@ def drill_history(db, hazard, area_code, start, end, *, allow_empty=False):
         raise ValueError("Expected a seven-digit JMA municipal area code")
     if end < start:
         raise ValueError("End date precedes start date")
-    documents, pending, retries = weather_queue_snapshot(db, PRODUCTS[hazard][0])
+    documents, pending, retries, oldest = weather_queue_snapshot(db, PRODUCTS[hazard][0])
     queue = {"pendingDownloads": pending, "retryPending": retries}
+    # JavaScript dates support up to 100 million days from the Unix epoch.
+    if oldest is not None and oldest <= 8_640_000_000_000:
+        queue["oldestRetryAttemptMs"] = int(oldest * 1000)
     try:
         if area_code is None:
             histories, _ = project_histories(documents, hazard, (start, end))

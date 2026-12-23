@@ -201,7 +201,10 @@ if (municipalFollow) {
       $('follow-choices').hidden = !rows.length;
       const omitted = data.unlistedReports > 0
         ? ` · ${data.unlistedReports} report${data.unlistedReports === 1 ? '' : 's'} omitted this area` : '';
-      const retry = data.retryPending > 0 ? ` (including ${data.retryPending} awaiting retry)` : '';
+      const attempt = data.oldestRetryAttemptMs;
+      const oldest = Number.isSafeInteger(attempt) && attempt > 0 && Number.isFinite(new Date(attempt).getTime())
+        ? ` · oldest retry last attempted ${formatJst(attempt)} JST` : '';
+      const retry = data.retryPending > 0 ? ` (including ${data.retryPending} awaiting retry)${oldest}` : '';
       summary.textContent = `${data.municipality ?? data.areaCode} · ${data.start} to ${data.end} JST · ${rows.length} saved for this area${omitted} · ${data.pendingDownloads} pending for this product${retry} · checked ${formatJst(Date.now())} JST`;
     } catch {
       if (followExpired) return;

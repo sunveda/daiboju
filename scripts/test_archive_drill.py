@@ -26,16 +26,19 @@ class ArchiveDrillTests(unittest.TestCase):
         rain = PRODUCTS["rain"][0]
         with closing(open_archive(":memory:")) as db:
             db.executemany("INSERT INTO entries(feed,title,url,attempted) VALUES('weather',?,?,?)", [
-                (rain, "saved", 12), (rain, "retry", 34), (rain, "new", 0),
-                (PRODUCTS["landslide"][0], "other", 56),
+                (rain, "saved", 12), (rain, "retry", 34.25), (rain, "new", 0),
+                (rain, "another", 68),
+                (PRODUCTS["landslide"][0], "other", 1),
             ])
             db.execute("INSERT INTO reports VALUES('saved',?)", (b"saved",))
-            documents, pending, retries = weather_queue_snapshot(db, rain)
+            documents, pending, retries, oldest = weather_queue_snapshot(db, rain)
             db.execute("INSERT INTO reports VALUES('retry',?)", (b"recovered",))
-            self.assertEqual((pending, retries, list(documents)), (2, 1, [("saved", b"saved")]))
-            documents, pending, retries = weather_queue_snapshot(db, rain)
-            self.assertEqual((pending, retries, list(documents)),
-                             (1, 0, [("retry", b"recovered"), ("saved", b"saved")]))
+            self.assertEqual((pending, retries, oldest, list(documents)), (3, 2, 34.25, [("saved", b"saved")]))
+            self.assertEqual(weather_queue_snapshot(db, rain)[1:], (2, 1, 68))
+            db.execute("INSERT INTO reports VALUES('another',?)", (b"second",))
+            documents, pending, retries, oldest = weather_queue_snapshot(db, rain)
+            self.assertEqual((pending, retries, oldest, list(documents)),
+                             (1, 0, None, [("another", b"second"), ("retry", b"recovered"), ("saved", b"saved")]))
 
     def test_collected_products_replay_the_published_lifecycles(self):
         reports = {RAIN: (FIXTURES / RAIN).read_bytes()}
