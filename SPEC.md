@@ -334,6 +334,19 @@ python3 scripts/archive_jma.py backup "$archive" "$snapshot" --verify
 
 With `--verify`, the collector checks the saved report URLs and XML in the staged copy and prints a JSON checksum manifest. A valid snapshot appears at the destination with `published: true`. If a saved report fails validation, the command lists the affected URLs, returns status 1 with `published: false`, and leaves the destination available for a later retry. Pending downloads remain in the snapshot. Plain `backup` remains available to preserve a damaged archive for investigation.
 
+For a backup that must resume collection, include the feed versions and pending work as well as the report bytes. Use the same version of the tool for both commands. Keep the receipt separately from the archive.
+
+```sh
+snapshot=.jma-replay/collector-backup.sqlite
+python3 scripts/archive_jma.py backup "$archive" "$snapshot" --collector-state &&
+  python3 scripts/archive_jma.py verify "$snapshot" --collector-state --write-manifest snapshot-receipt.json
+python3 scripts/archive_jma.py verify "$snapshot" --collector-state --against snapshot-receipt.json
+```
+
+The receipt adds row counts and SHA-256 digests for `feeds` and `entries`. It covers the current and historical feed validators, title and URL assignments, retry times and the discovery order used to break ties. The collector can append while previously saved XML is being checked. Verification uses the queue and saved URL list from the same snapshot.
+
+Both `verify --against` and `backup --against` automatically check collector state when present. Specify `--collector-state` to require this evidence and reject a report-only baseline. A difference in either group appears under `comparison.collectorChanged` and prevents publication of a new backup or checksum manifest. A later poll may legitimately change the queue even when all saved XML still matches. Compare a restored copy before restarting collection. Older report-only checks remain available for archives that intentionally omit collector history.
+
 After copying or restoring an archive, check its saved reports before replaying them.
 
 ```sh
