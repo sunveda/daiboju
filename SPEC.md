@@ -578,6 +578,10 @@ In `/demo`, select an archived bulletin, enter the local drill secret and choose
 
 **Previous for this event** and **Next for this event** step through saved bulletins with the same event ID and publication status in the selected period. The order follows issue time with ties sorted by source URL. Corrections and cancellations can share a serial with an earlier report. The position counts only matching entries in the loaded archive, which may have gaps. Use the full list to check notices with missing identifiers. Moving clears the old preview. Choose **Inspect archived typhoon forecasts** to load the selection.
 
+Choose **Compare with previous saved forecast** on a later normal issuance to inspect two historical tables. The console checks the selected bulletin and then the preceding saved one for that event, storm and publication status. Both must belong to this archive and describe the same area and district. The comparison stops at a correction, cancellation or unidentified intervening notice. Use the individual inspection to read those entries.
+
+Only three-hour windows with the same start and end instants count. For example, a three-hour shift leaves 39 shared periods. The comparison lists each changed period in JST with its two published values, including zero. It excludes the unmatched ends and leaves the cumulative table for the selected bulletin alone. No overlap or incompatible boundaries produce an error. The count covers the loaded archive, which may be incomplete. This local comparison sends no alerts.
+
 The console snapshots the archive at startup. The pending count covers all dates because an outstanding download has no verified issue time. An empty date range shows zero saved reports. For JSON output, run `python3 scripts/archive_jma.py typhoon-history "$archive" 460031 START_DATE END_DATE`. JMA lists this product in the irregular weather feed. [JMA published XML feed catalog](https://xml.kishou.go.jp/open_trial/xmllist.pdf)
 
 ### Replay an archived municipal rain warning through cancellation

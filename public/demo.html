@@ -20,6 +20,7 @@
   #follow-position { margin: 0; }
   #follow-navigation, .wind-navigation { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 12rem), 1fr)); gap: 8px; }
   .wind-navigation { margin-bottom: 8px; }
+  .wind-navigation .wind-compare { grid-column: 1 / -1; }
   .scen .btn { margin: 0; text-align: left; justify-content: flex-start; }
   .lanes { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; }
   @media (max-width: 760px) { .lanes { grid-template-columns: 1fr; } }
@@ -77,6 +78,15 @@
     <h2>Typhoon wind forecast</h2>
     <p id="forecast-summary"></p>
     <p id="forecast-source" class="small muted"></p>
+    <div id="wind-comparison" hidden>
+      <h3>Changes from the preceding saved bulletin</h3>
+      <p id="wind-baseline" class="small muted"></p>
+      <p id="wind-counts"></p>
+      <table id="wind-changes"><caption>Changed three-hour periods (JST)</caption>
+        <thead><tr><th scope="col">Period</th><th scope="col">Earlier</th><th scope="col">Selected</th></tr></thead>
+        <tbody id="wind-differences"></tbody>
+      </table>
+    </div>
     <table><caption>Chance of entering the storm zone from the forecast start</caption>
       <thead><tr><th scope="col">Within</th><th scope="col">Probability</th></tr></thead>
       <tbody id="forecast-cumulative"></tbody></table>
@@ -269,7 +279,9 @@ for (const [key, label] of Object.entries(scenarios)) {
         { className: 'btn ghost', type: 'button', textContent, hidden: true });
       const previous = step('Previous for this event');
       const next = step('Next for this event');
-      navigation.append(previous, next);
+      const compare = step('Compare with previous saved forecast');
+      compare.className += ' wind-compare';
+      navigation.append(previous, next, compare);
       function move(report) {
         if (!report) return;
         select.value = report.source;
@@ -289,6 +301,11 @@ for (const [key, label] of Object.entries(scenarios)) {
         next.hidden = index < 0 || index + 1 >= related.length;
         previous.onclick = () => move(related[index - 1]);
         next.onclick = () => move(related[index + 1]);
+        const prior = related[index - 1];
+        compare.hidden = !canCompareWind(prior, current);
+        compare.onclick = () => {
+          if (!compare.hidden) run(key, compare, {bulletinId: current.source, archiveId: windHistory.archiveId}, null, prior);
+        };
         navigation.hidden = previous.hidden && next.hidden;
         position.hidden = !current;
         position.textContent = !current ? '' : index < 0
@@ -377,6 +394,8 @@ function clearResults() {
   $('forecast-origin').hidden = true;
   $('forecast').hidden = true;
   $('forecast-periods').open = false;
+  $('wind-comparison').hidden = true;
+  $('wind-differences').replaceChildren();
   $('alert-lanes').hidden = false;
   $('bulletin-detail').hidden = true;
   $('s1').replaceChildren();
@@ -413,14 +432,68 @@ function showForecast(forecast) {
   $('status').textContent = forecast.source ? 'Historical issuance · later bulletins may revise these values · 0 alerts sent' : 'Archived forecast preview · 0 alerts sent';
 }
 
-async function run(scenario, button, selection = {}, issue = null) {
+function canCompareWind(prior, current) {
+  if (!prior || !current || prior.source === current.source || !current.storm ||
+      current.status !== '通常' || current.infoType !== '発表' || prior.infoType !== '発表' ||
+      prior.storm !== current.storm || !(Date.parse(prior.issuedAt) < Date.parse(current.issuedAt))) return false;
+  // An unidentified intervening notice might belong to this event. Never step past it.
+  const reports = windHistory.reports;
+  return !reports.slice(reports.indexOf(prior) + 1, reports.indexOf(current))
+    .some(r => !r.eventId?.trim() || (r.eventId === current.eventId && !r.status?.trim()));
+}
+
+function matchesWind(result, expected) {
+  const actual = result?.forecast ?? result?.forecastNotice;
+  return windHistory.archiveId && result?.archiveId === windHistory.archiveId && result.ok === true &&
+    expected && actual && !!result.forecast !== !!result.forecastNotice &&
+    (!result.forecast || actual.area?.code === windHistory.areaCode) &&
+    ['source', 'issuedAt', 'eventId', 'serial', 'infoType', 'status', 'storm'].every(k => actual[k] === expected[k]);
+}
+
+function showWindChanges(earlier, selected) {
+  const step = 3 * 3600000;
+  function start(f) {
+    const values = f.area.threeHourly;
+    if (f.intervalHours !== 3 || !Array.isArray(values) || values.length !== 40 ||
+        !values.every(p => Number.isInteger(p) && p >= 0 && p <= 100) ||
+        !/(?:Z|[+-]\d\d:\d\d)$/.test(f.forecastStart)) return NaN;
+    return Date.parse(f.forecastStart);
+  }
+  const from = start(selected);
+  const shift = (from - start(earlier)) / step;
+  if (!Number.isInteger(shift) || Math.abs(shift) >= 40 ||
+      !['districtCode', 'district', 'name'].every(k => earlier.area[k] && earlier.area[k] === selected.area[k])) {
+    throw new Error('No comparable three-hour periods for this area. Inspect the bulletins separately.');
+  }
+  const rows = [];
+  selected.area.threeHourly.forEach((value, i) => {
+    const previous = earlier.area.threeHourly[i + shift];
+    if (previous === undefined || previous === value) return;
+    const tr = document.createElement('tr');
+    const period = formatJst(from + i * step) + ' – ' + formatJst(from + (i + 1) * step);
+    tr.append(Object.assign(document.createElement('th'), {scope:'row', textContent:period}),
+      Object.assign(document.createElement('td'), {textContent:previous + '%'}),
+      Object.assign(document.createElement('td'), {textContent:value + '%'}));
+    rows.push(tr);
+  });
+  $('wind-baseline').textContent = `Earlier bulletin ${earlier.serial} · ${formatJst(earlier.issuedAt)} JST. Saved history may have gaps.`;
+  $('wind-counts').textContent = `${rows.length} of ${40 - Math.abs(shift)} shared periods changed. Only identical time windows are compared.`;
+  $('wind-differences').replaceChildren(...rows);
+  $('wind-changes').hidden = !rows.length;
+  $('wind-comparison').hidden = false;
+}
+
+async function run(scenario, button, selection = {}, issue = null, prior = null) {
   document.querySelectorAll('.scen button, .scen select').forEach((b) => (b.disabled = true));
   clearResults();
   const followedReplay = scenario === 'jma-follow-municipality' ? { issue } : null;
   activeFollowedReplay = followedReplay;
   $('status').textContent = `Running “${button.textContent}”…`;
   try {
-    const res = await fetch(API + '/api/drill', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ secret: $('secret').value, scenario, ...selection }), signal: AbortSignal.timeout(90000) });
+    const secret = $('secret').value;
+    const inspect = fields => fetch(API + '/api/drill', { method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ secret, scenario, ...fields }), signal: AbortSignal.timeout(90000) });
+    const res = await inspect(selection);
     const r = await res.json();
     if (followedReplay && activeFollowedReplay !== followedReplay) return;
     if (followedReplay && res.status === 409) return expireFollow();
@@ -433,13 +506,17 @@ async function run(scenario, button, selection = {}, issue = null) {
     }
     if (scenario === 'jma-local-typhoon-history') {
       const expected = windHistory.reports.find(report => report.source === selection.bulletinId);
-      const actual = r?.forecast ?? r?.forecastNotice;
-      if (!windHistory.archiveId || r?.archiveId !== windHistory.archiveId || r.ok !== true ||
-          !expected || !actual || !!r.forecast === !!r.forecastNotice ||
-          (r.forecast && actual.area?.code !== windHistory.areaCode) ||
-          !['source', 'issuedAt', 'eventId', 'serial', 'infoType', 'status'].every(key => actual[key] === expected[key])) {
+      if (!matchesWind(r, expected)) {
         $('status').textContent = 'Forecast did not match the selected archive and area. Reload the drill console.';
         return;
+      }
+      if (prior && r.forecast) {
+        const original = await inspect({ ...selection, bulletinId: prior.source });
+        if (!original.ok) throw new Error('Previous bulletin unavailable. Reload the drill console.');
+        const data = await original.json();
+        if (!matchesWind(data, prior) || !data.forecast)
+          throw new Error('Previous bulletin did not match the selected archive and area. Reload the drill console.');
+        showWindChanges(data.forecast, r.forecast);
       }
     }
     if (r.forecastNotice) {
