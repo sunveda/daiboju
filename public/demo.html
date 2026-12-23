@@ -55,6 +55,7 @@
           <div id="follow-navigation" hidden>
             <button id="follow-previous" type="button" class="btn ghost" hidden>Previous bulletin</button>
             <button id="follow-next" type="button" class="btn ghost" hidden>Next bulletin</button>
+            <button id="follow-previous-change" type="button" class="btn ghost" hidden>Previous level change or cancellation</button>
             <button id="follow-change" type="button" class="btn ghost" hidden>Next level change or cancellation</button>
             <button id="follow-latest" type="button" class="btn ghost" hidden>Select latest saved bulletin</button>
           </div>
@@ -127,17 +128,21 @@ if (municipalFollow) {
   const previousButton = $('follow-previous');
   const nextButton = $('follow-next');
   const latest = $('follow-latest');
+  const previousChangeButton = $('follow-previous-change');
   const changeButton = $('follow-change');
   // Use the levels recorded together in one report. Adjacent saved reports can have gaps.
   function changedLevel(row) {
     return Number.isInteger(row.previousLevel) && Number.isInteger(row.level) && row.previousLevel !== row.level;
   }
-  function nextChangeIndex() {
-    // The select's placeholder occupies index zero. Rows start at zero.
-    const selected = select.selectedIndex;
-    if (selected < 1) return -1;
-    return displayed.findIndex((row, index) => index >= selected &&
-      (row.status === '解除' || changedLevel(row))) + 1;
+  function changeIndex(step) {
+    // Option zero is the placeholder. Skip the selected report in either direction.
+    const current = select.selectedIndex;
+    if (current < 1) return -1;
+    for (let i = current + step; i >= 1 && i <= displayed.length; i += step) {
+      const row = displayed[i - 1];
+      if (row.status === '解除' || changedLevel(row)) return i;
+    }
+    return -1;
   }
   const position = $('follow-position');
   // The local archive returns unique issue times in chronological order.
@@ -147,7 +152,8 @@ if (municipalFollow) {
     const newer = count - current;
     previousButton.hidden = current <= 1;
     nextButton.hidden = current < 1 || newer < 1;
-    changeButton.hidden = nextChangeIndex() < 1;
+    previousChangeButton.hidden = changeIndex(-1) < 1;
+    changeButton.hidden = changeIndex(1) < 1;
     latest.hidden = count < 1 || (current > 0 && newer <= 1);
     $('follow-navigation').hidden = previousButton.hidden && nextButton.hidden && latest.hidden;
     if (count < 1) position.textContent = '';
@@ -224,7 +230,8 @@ if (municipalFollow) {
   nextButton.onclick = () => {
     if (select.selectedIndex > 0) selectSaved(select.selectedIndex + 1);
   };
-  changeButton.onclick = () => selectSaved(nextChangeIndex());
+  previousChangeButton.onclick = () => selectSaved(changeIndex(-1));
+  changeButton.onclick = () => selectSaved(changeIndex(1));
   latest.onclick = () => selectSaved(select.options.length - 1);
   $('follow-replay').onclick = () => {
     const issue = displayed.find(row => row.id === select.value);
