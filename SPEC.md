@@ -576,6 +576,8 @@ After restarting the local server, reload the console before choosing a bulletin
 
 In `/demo`, select an archived bulletin, enter the local drill secret and choose **Inspect archived typhoon forecasts**. A supported normal issuance shows five cumulative probabilities and forty three-hour periods for the selected area. The source link opens the original report. The selector also includes product-wide corrections, cancellations and unsupported reports with their publication status. Those entries have unknown area coverage until their content is evaluated. Every preview shows a historical bulletin. A later bulletin may have revised it.
 
+**Previous for this event** and **Next for this event** step through saved bulletins with the same event ID and publication status in the selected period. The order follows issue time with ties sorted by source URL. Corrections and cancellations can share a serial with an earlier report. The position counts only matching entries in the loaded archive, which may have gaps. Use the full list to check notices with missing identifiers. Moving clears the old preview. Choose **Inspect archived typhoon forecasts** to load the selection.
+
 The console snapshots the archive at startup. The pending count covers all dates because an outstanding download has no verified issue time. An empty date range shows zero saved reports. For JSON output, run `python3 scripts/archive_jma.py typhoon-history "$archive" 460031 START_DATE END_DATE`. JMA lists this product in the irregular weather feed. [JMA published XML feed catalog](https://xml.kishou.go.jp/open_trial/xmllist.pdf)
 
 ### Replay an archived municipal rain warning through cancellation
