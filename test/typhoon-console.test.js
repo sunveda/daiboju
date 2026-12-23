@@ -29,7 +29,7 @@ async function openConsole(reports) {
         return element;
       },
     },
-    AbortSignal, Option: class {},
+    AbortSignal, Option: class { constructor(text, value) { Object.assign(this, {text, value}); } },
     async fetch(url, options) {
       if (options.method !== 'POST') return Response.json({ scenarios: { [scenario]: 'Inspect' }, windHistory });
       request = JSON.parse(options.body);
@@ -120,6 +120,43 @@ function forecast(row, forecastStart, values) {
     intervalHours: 3, cumulativeHours: [24, 48, 72, 96, 120] } };
 }
 
+test('filters periods by start date in Japan, with partial days across the year boundary', async () => {
+  const { select, get, replay, lastRequest } = await openConsole([previous]);
+  select.value = previous.source;
+  select.onchange();
+  const table = forecast(previous, '2020-12-31T12:00:00Z', Array.from({length: 40}, (_, i) => i));
+  await replay(table);
+  const request = lastRequest();
+  const filter = get('forecast-day');
+  const rows = () => get('forecast-intervals').children;
+  const choose = i => { filter.value = filter.children[i].value; filter.onchange(); };
+  assert.equal(filter.children.length, 7);
+  assert.equal(rows().length, 40);
+  choose(1);
+  assert.match(filter.value, /31 Dec 2020/);
+  assert.equal(rows().length, 1);
+  assert.match(rows()[0].children[0].textContent, /21:00.*1 Jan 2021.*00:00/);
+  assert.equal(rows()[0].children[1].textContent, '0%');
+  choose(2);
+  assert.equal(rows().length, 8);
+  assert.equal(rows()[0].children[1].textContent, '1%');
+  choose(6);
+  assert.equal(get('forecast-visible').textContent, 'Showing 7 of 40 periods.');
+  assert.equal(rows().at(-1).children[1].textContent, '39%');
+  assert.equal(get('forecast-cumulative').children.length, 5);
+  choose(0);
+  assert.equal(rows().length, 40);
+  assert.equal(lastRequest(), request);
+  choose(2);
+  select.onchange();
+  assert.equal(filter.onchange, null);
+  assert.equal(filter.children.length, 0);
+  assert.equal(rows().length, 0);
+  await replay(table);
+  assert.equal(filter.value, '');
+  assert.equal(rows().length, 40);
+});
+
 test('compares only identical absolute periods, preserving zero and excluding unshared endpoints', async () => {
   const { select, get, button, compare, lastRequest } = await openConsole([previous,
     { ...report, source: 'other.xml', eventId: 'B' }, current]);
@@ -136,6 +173,11 @@ test('compares only identical absolute periods, preserving zero and excluding un
   assert.equal(rows.length, 2);
   assert.match(rows[0].children[0].textContent, /15:00.*18:00/);
   assert.deepEqual(rows.map(row => row.children.slice(1).map(cell => cell.textContent)), [['0%', '10%'], ['56%', '0%']]);
+  const filter = get('forecast-day');
+  filter.value = filter.children[2].value;
+  filter.onchange();
+  assert.equal(get('forecast-intervals').children.length, 8);
+  assert.equal(get('wind-differences').children, rows);
   await compare(late, forecast(previous, early.forecast.forecastStart, [97, 10, ...Array(38).fill(0)]));
   assert.match(get('wind-counts').textContent, /^0 of 39 shared/);
   assert.equal(get('wind-changes').hidden, true);
