@@ -40,7 +40,7 @@ export async function POST(request) {
   return json({ ok: valid }, valid ? 200 : 400);
 }
 
-// CORS preflight for the pages hosted at sunveda.tech/app/daiboju (headers come from vercel.json).
+// CORS preflight for the pages hosted at sunveda.tech/app/daiboju (headers come from server.mjs).
 export function OPTIONS() {
   return new Response(null, { status: 204 });
 }

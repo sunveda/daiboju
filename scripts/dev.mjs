@@ -3,6 +3,7 @@
 import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { prepareLocalKey } from './local-key.mjs';
 
 const root = fileURLToPath(new URL('..', import.meta.url));
 const envFile = join(root, '.env.local');
@@ -13,6 +14,7 @@ if (existsSync(envFile)) {
   }
 }
 process.env.CHANNELS_DRY_RUN ??= '1';
+prepareLocalKey(process.env);
 process.env.SIGNUP_OPEN ??= '1';
 process.env.DRILL_SECRET ||= 'drill';
 process.env.INGEST_SECRET ||= 'ingest';
