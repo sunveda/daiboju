@@ -18,6 +18,7 @@
   #follow-choices { display: grid; gap: 8px; margin-bottom: 8px; min-width: 0; }
   #follow-choices select { margin-bottom: 0; min-width: 0; }
   #follow-position { margin: 0; }
+  #follow-navigation { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 12rem), 1fr)); gap: 8px; }
   .scen .btn { margin: 0; text-align: left; justify-content: flex-start; }
   .lanes { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; }
   @media (max-width: 760px) { .lanes { grid-template-columns: 1fr; } }
@@ -51,7 +52,11 @@
           <label for="follow-bulletin">Saved municipal bulletin</label>
           <select id="follow-bulletin" aria-describedby="follow-position"></select>
           <p id="follow-position" class="small muted" role="status"></p>
-          <button id="follow-latest" type="button" class="btn ghost" hidden>Select latest saved bulletin</button>
+          <div id="follow-navigation" hidden>
+            <button id="follow-previous" type="button" class="btn ghost" hidden>Previous bulletin</button>
+            <button id="follow-next" type="button" class="btn ghost" hidden>Next bulletin</button>
+            <button id="follow-latest" type="button" class="btn ghost" hidden>Select latest saved bulletin</button>
+          </div>
           <button id="follow-replay" class="btn">Replay selected bulletin</button>
         </div>
         <button id="follow-refresh" class="btn ghost">Refresh saved bulletins</button>
@@ -100,6 +105,8 @@ let activeFollowedReplay = null;
 if (municipalFollow) {
   const select = $('follow-bulletin');
   const summary = $('follow-status');
+  const previousButton = $('follow-previous');
+  const nextButton = $('follow-next');
   const latest = $('follow-latest');
   const position = $('follow-position');
   // The local archive returns unique issue times in chronological order.
@@ -107,7 +114,10 @@ if (municipalFollow) {
     const count = select.options.length - 1;
     const current = select.selectedIndex;
     const newer = count - current;
-    latest.hidden = count < 1 || newer === 0;
+    previousButton.hidden = current <= 1;
+    nextButton.hidden = current < 1 || newer < 1;
+    latest.hidden = count < 1 || (current > 0 && newer <= 1);
+    $('follow-navigation').hidden = previousButton.hidden && nextButton.hidden && latest.hidden;
     if (count < 1) position.textContent = '';
     else if (current < 1) position.textContent = 'Latest saved: ' + select.options[count].text;
     else position.textContent = 'Selected ' + current + ' of ' + count + ' · ' +
@@ -164,12 +174,17 @@ if (municipalFollow) {
     $('status').textContent = '';
     updatePosition();
   };
-  latest.onclick = () => {
-    if (select.options.length < 2) return;
-    select.selectedIndex = select.options.length - 1;
+  function selectSaved(index) {
+    if (index < 1 || index >= select.options.length || index === select.selectedIndex) return;
+    select.selectedIndex = index;
     select.onchange();
     select.focus();
+  }
+  previousButton.onclick = () => selectSaved(select.selectedIndex - 1);
+  nextButton.onclick = () => {
+    if (select.selectedIndex > 0) selectSaved(select.selectedIndex + 1);
   };
+  latest.onclick = () => selectSaved(select.options.length - 1);
   $('follow-replay').onclick = () => {
     if (!select.value) { select.focus(); return; }
     run('jma-follow-municipality', $('follow-replay'), { bulletinId: select.value });
