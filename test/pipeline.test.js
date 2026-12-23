@@ -747,6 +747,7 @@ test('followed municipal archive refreshes one shared snapshot and only replays 
   const fresh = await (await snapshot()).json();
   assert.equal(fresh.followId, followId);
   assert.deepEqual(fresh.bulletins.map(b => b.id), [row.id, cancelled.id]);
+  assert.deepEqual(fresh.bulletins.map(b => b.previousLevel), [row.previousLevel, cancelled.previousLevel]);
   const issued = await (await replay(row.id)).json();
   assert.deepEqual(issued.events.map(e => e.stage), [1, 2]);
   assert.equal(issued.bulletin.id, row.id);

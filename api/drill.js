@@ -42,7 +42,8 @@ export function configureMunicipalFollow(hazard, areaCode, read) {
         scenario: history.bulletins.length ? archivedMunicipalHistory(history, hazard, true) : null,
         snapshot: { followId, hazard, areaCode, start, end, municipality: history.municipality?.name ?? null,
           pendingDownloads: history.pendingDownloads, unlistedReports: history.unlistedReports,
-          bulletins: history.bulletins.map(({ id, issuedAt, status, level }) => ({ id, issuedAt, status, level })) },
+          bulletins: history.bulletins.map(({ id, issuedAt, status, level, previousLevel }) =>
+            ({ id, issuedAt, status, level, previousLevel })) },
       };
     } catch (error) {
       console.error('Municipal archive read failed:', error.message);

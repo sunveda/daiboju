@@ -24,6 +24,7 @@ async function mountConsole() {
   const updated = { id: 'update', issuedAt: '2026-11-27T10:30:00Z', status: '継続', level: 4 };
   const cancelled = { id: 'b', issuedAt: '2026-11-27T11:00:00Z', status: '解除', level: null };
   let rows = [issued];
+  let unlistedReports = 0;
   let followId = 'original';
   let refresh, replay;
   const calls = [];
@@ -37,11 +38,12 @@ async function mountConsole() {
       if (url === '/api/drill') return Response.json({ scenarios: {},
         municipalFollow: { followId, hazard: 'rain', areaCode: '4720900' } });
       if (!rows) return new Response(null, { status: 503 });
-      return Response.json({ followId, hazard: 'rain', bulletins: rows, pendingDownloads: 0, areaCode: '4720900' });
+      return Response.json({ followId, hazard: 'rain', bulletins: rows, unlistedReports, pendingDownloads: 0, areaCode: '4720900' });
     },
   });
   await setImmediate();
   return { get, calls, select, issued, updated, cancelled, refresh,
+    setUnlisted(value) { unlistedReports = value; },
     setRows(value) { rows = value; },
     setFollowId(value) { followId = value; },
     setReplay(handler) { replay = handler; },
@@ -134,7 +136,7 @@ test('only displays a replay that matches the selected saved bulletin and munici
   const replies = [
     { bulletin: null }, { ok: false }, { forecastNotice: issued },
     ...[{ id: 'other' }, { issuedAt: '2026-11-27T11:00:00Z' }, { status: '解除' },
-      { level: 4 }, { municipality: { code: '4720100' } }].map(change => ({ bulletin: { ...bulletin, ...change } })),
+      { level: 4 }, { previousLevel: 2 }, { municipality: { code: '4720100' } }].map(change => ({ bulletin: { ...bulletin, ...change } })),
   ];
   const requests = [];
   for (const change of replies) {
@@ -183,4 +185,49 @@ test('a refresh invalidates a pending replay when the issue changes or becomes a
   assert.equal(get('follow-choices').hidden, true);
   get('follow-replay').onclick();
   assert.deepEqual(calls, ['GET', 'GET', 'POST', 'GET', 'GET']);
+});
+
+test('moves only to reported level changes and cancellations without launching a replay', async () => {
+  const { get, calls, select, refresh, setRows, setUnlisted, issued } = await mountConsole();
+  const change = get('follow-change');
+  const { default: history } = await import('../api/_lib/jma-nago-rain-history.json', { with: { type: 'json' } });
+  const saved = history.bulletins;
+  setRows(saved);
+  setUnlisted(2);
+  await refresh();
+  assert.match(get('follow-status').textContent, /2 reports omitted this area/);
+  assert.equal(change.hidden, true);
+  select.selectedIndex = 1;
+  select.onchange();
+  assert.equal(change.hidden, false);
+  get('s1').textContent = 'older preview';
+  change.onclick();
+  assert.equal(select.value, saved[4].id);
+  assert.match(select.options[select.selectedIndex].text, /Level 3 → 4/);
+  assert.equal(get('s1').textContent, '');
+  assert.equal(select.focused, true);
+  change.onclick();
+  assert.equal(select.value, saved[11].id);
+  assert.match(select.options[select.selectedIndex].text, /Level 4 → 2/);
+  change.onclick();
+  assert.equal(select.value, saved[12].id);
+  assert.match(select.options[select.selectedIndex].text, /解除/);
+  assert.equal(change.hidden, true);
+  change.onclick();
+  assert.equal(select.value, saved[12].id);
+
+  setRows([issued, { ...issued, id: 'gap', issuedAt: '2026-11-27T11:00:00Z', previousLevel: null, level: 5 },
+    { ...issued, id: 'none', issuedAt: '2026-11-27T12:00:00Z', previousLevel: null, level: null, status: '発表警報・注意報はなし' }]);
+  setUnlisted(0);
+  await refresh();
+  select.selectedIndex = 1;
+  select.onchange();
+  assert.equal(change.hidden, true);
+  assert.doesNotMatch(get('follow-status').textContent, /omitted this area/);
+  setRows([issued, { ...issued, id: 'later', issuedAt: '2026-11-27T12:00:00Z', previousLevel: 3, level: 4 }]);
+  await refresh();
+  assert.equal(change.hidden, false);
+  change.onclick();
+  assert.equal(select.value, 'later');
+  assert.deepEqual(calls, ['GET', 'GET', 'GET', 'GET', 'GET']);
 });

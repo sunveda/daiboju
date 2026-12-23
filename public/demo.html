@@ -55,6 +55,7 @@
           <div id="follow-navigation" hidden>
             <button id="follow-previous" type="button" class="btn ghost" hidden>Previous bulletin</button>
             <button id="follow-next" type="button" class="btn ghost" hidden>Next bulletin</button>
+            <button id="follow-change" type="button" class="btn ghost" hidden>Next level change or cancellation</button>
             <button id="follow-latest" type="button" class="btn ghost" hidden>Select latest saved bulletin</button>
           </div>
           <button id="follow-replay" class="btn">Replay selected bulletin</button>
@@ -103,7 +104,8 @@ const { scenarios, bulletins = {}, municipalTimelines = {}, forecastAreas = {}, 
 });
 function sameIssue(expected, actual) {
   return !!expected && !!actual && actual.id === expected.id && actual.issuedAt === expected.issuedAt &&
-    actual.status === expected.status && actual.level === expected.level;
+    actual.status === expected.status && actual.level === expected.level &&
+    actual.previousLevel === expected.previousLevel;
 }
 let activeFollowedReplay = null;
 let followExpired = false;
@@ -125,6 +127,18 @@ if (municipalFollow) {
   const previousButton = $('follow-previous');
   const nextButton = $('follow-next');
   const latest = $('follow-latest');
+  const changeButton = $('follow-change');
+  // Use the levels recorded together in one report. Adjacent saved reports can have gaps.
+  function changedLevel(row) {
+    return Number.isInteger(row.previousLevel) && Number.isInteger(row.level) && row.previousLevel !== row.level;
+  }
+  function nextChangeIndex() {
+    // The select's placeholder occupies index zero. Rows start at zero.
+    const selected = select.selectedIndex;
+    if (selected < 1) return -1;
+    return displayed.findIndex((row, index) => index >= selected &&
+      (row.status === '解除' || changedLevel(row))) + 1;
+  }
   const position = $('follow-position');
   // The local archive returns unique issue times in chronological order.
   function updatePosition() {
@@ -133,6 +147,7 @@ if (municipalFollow) {
     const newer = count - current;
     previousButton.hidden = current <= 1;
     nextButton.hidden = current < 1 || newer < 1;
+    changeButton.hidden = nextChangeIndex() < 1;
     latest.hidden = count < 1 || (current > 0 && newer <= 1);
     $('follow-navigation').hidden = previousButton.hidden && nextButton.hidden && latest.hidden;
     if (count < 1) position.textContent = '';
@@ -168,7 +183,8 @@ if (municipalFollow) {
         const previous = select.value;
         select.replaceChildren(new Option('Choose a saved bulletin', ''));
         for (const row of rows) {
-          const level = row.level === null ? '' : ' · Level ' + row.level;
+          const level = changedLevel(row) ? ' · Level ' + row.previousLevel + ' → ' + row.level :
+            row.level === null ? '' : ' · Level ' + row.level;
           select.add(new Option(formatJst(row.issuedAt) + ' JST · ' + row.status + level, row.id));
         }
         select.value = rows.some(row => row.id === previous) ? previous : '';
@@ -177,7 +193,9 @@ if (municipalFollow) {
       displayed = rows;
       updatePosition();
       $('follow-choices').hidden = !rows.length;
-      summary.textContent = `${data.municipality ?? data.areaCode} · ${data.start} to ${data.end} JST · ${rows.length} saved for this area · ${data.pendingDownloads} pending for this product · checked ${formatJst(Date.now())} JST`;
+      const omitted = data.unlistedReports > 0
+        ? ` · ${data.unlistedReports} report${data.unlistedReports === 1 ? '' : 's'} omitted this area` : '';
+      summary.textContent = `${data.municipality ?? data.areaCode} · ${data.start} to ${data.end} JST · ${rows.length} saved for this area${omitted} · ${data.pendingDownloads} pending for this product · checked ${formatJst(Date.now())} JST`;
     } catch {
       if (followExpired) return;
       invalidateReplay();
@@ -206,6 +224,7 @@ if (municipalFollow) {
   nextButton.onclick = () => {
     if (select.selectedIndex > 0) selectSaved(select.selectedIndex + 1);
   };
+  changeButton.onclick = () => selectSaved(nextChangeIndex());
   latest.onclick = () => selectSaved(select.options.length - 1);
   $('follow-replay').onclick = () => {
     const issue = displayed.find(row => row.id === select.value);
