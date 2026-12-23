@@ -5,13 +5,35 @@ const WS_URL = process.env.P2P_WS_URL || 'wss://api.p2pquake.net/v2/ws';
 const HISTORY_URL = process.env.P2P_HISTORY_URL || 'https://api.p2pquake.net/v2/history?codes=551&codes=552&codes=556&limit=20';
 const CODES = new Set([551, 552, 556]);
 
+// BasicData.time is the provider's receipt time. Comparing its normalized fields
+// needs neither the host clock nor a conversion to the host time zone.
+function receiptTime(msg) {
+  const parts = /^(\d{4}\/\d{2}\/\d{2}) (\d{2}:\d{2}:\d{2})(?:\.(\d{1,3}))?$/.exec(msg.time);
+  if (!parts) return null;
+  const iso = parts[1].replaceAll('/', '-') + 'T' + parts[2] + '.' + (parts[3] || '').padEnd(3, '0') + 'Z';
+  const time = Date.parse(iso);
+  return Number.isFinite(time) && new Date(time).toISOString() === iso ? time : null;
+}
+
 export function startP2P(onMessage) {
   const state = { connected: false, lastMessageAt: 0, seen: new Set() };
 
-  function handle(msg) {
-    if (!msg || !CODES.has(msg.code) || !msg.id || state.seen.has(msg.id)) return;
-    state.seen.add(msg.id);
+  let historyReady = false;
+  let polling = false;
+  let boundary;
+
+  function remember(id) {
+    state.seen.add(id);
     if (state.seen.size > 5000) state.seen.delete(state.seen.values().next().value);
+  }
+
+  function handle(msg, live = false) {
+    if (!msg || !CODES.has(msg.code) || !msg.id || state.seen.has(msg.id)) return;
+    if (live && !historyReady) {
+      const time = receiptTime(msg);
+      if (time !== null && (!boundary || time >= boundary.time)) boundary = { id: msg.id, time };
+    }
+    remember(msg.id);
     Promise.resolve(onMessage(msg)).catch((err) => console.error(`[p2p] handler failed for ${msg.id}: ${err.message}`));
   }
 
@@ -25,7 +47,7 @@ export function startP2P(onMessage) {
     ws.addEventListener('message', (e) => {
       state.lastMessageAt = Date.now();
       try {
-        handle(JSON.parse(e.data));
+        handle(JSON.parse(e.data), true);
       } catch {
         /* ignore non-JSON frames */
       }
@@ -39,19 +61,48 @@ export function startP2P(onMessage) {
     ws.addEventListener('error', () => console.warn('[p2p] socket error'));
   }
 
-  // Prime `seen` with recent history so old messages are not re-sent at startup.
-  async function poll(prime = false) {
+  async function poll() {
+    if (polling) return;
+    polling = true;
     try {
-      const list = await (await fetch(HISTORY_URL, { signal: AbortSignal.timeout(8000) })).json();
-      for (const msg of list.reverse()) prime ? state.seen.add(msg.id) : handle(msg);
+      const response = await fetch(HISTORY_URL, { signal: AbortSignal.timeout(8000) });
+      if (!response.ok) throw new Error(`history HTTP ${response.status}`);
+      const list = await response.json();
+      if (!Array.isArray(list)) throw new Error('invalid history response');
+      const reports = [];
+      for (const msg of list) {
+        if (!msg || typeof msg.id !== 'string' || !msg.id || !Number.isInteger(msg.code)) {
+          throw new Error('invalid history record');
+        }
+        if (!CODES.has(msg.code)) continue;
+        const time = receiptTime(msg);
+        if (time === null) throw new Error('invalid history receipt time');
+        reports.push({ msg, time });
+      }
+      reports.reverse();
+      if (!historyReady && !boundary && reports.length) {
+        const last = reports.at(-1);
+        boundary = { id: last.msg.id, time: last.time };
+      }
+      const anchor = boundary ? reports.findLastIndex(({ msg }) => msg.id === boundary.id) : -1;
+      for (const [index, { msg, time }] of reports.entries()) {
+        // An overlapping ID distinguishes separate reports with the same receipt time.
+        // When it rotates out, only strictly later provider times establish newness.
+        const newer = anchor >= 0 ? index > anchor : !boundary || time > boundary.time;
+        if (newer) handle(msg);
+        else remember(msg.id);
+      }
+      historyReady = true;
     } catch (err) {
       console.warn(`[p2p] poll failed: ${err.message}`);
+    } finally {
+      polling = false;
     }
   }
 
-  poll(true).then(() => {
+  poll().then(() => {
     connect();
-    setInterval(() => !state.connected && poll(), 10000);
+    setInterval(() => (!historyReady || !state.connected) && poll(), 10000);
   });
   return state;
 }
