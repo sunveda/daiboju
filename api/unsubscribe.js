@@ -4,7 +4,7 @@
 //   POST ?id=&t=  → deletes. The confirm button submits a form (HTML response);
 //                  fetch() callers get JSON.
 import { html, json } from './_lib/http.js';
-import { deleteSubscriber, unsubToken } from './_lib/subscribers.js';
+import { deleteSubscriber, getSubscriber, unsubToken } from './_lib/subscribers.js';
 import { safeEqual } from './_lib/crypto.js';
 
 function params(request) {
@@ -19,25 +19,28 @@ const page = (body, status = 200) => html(`<!doctype html><html lang="en"><meta 
 <body style="font:18px/1.5 system-ui,sans-serif;max-width:32rem;margin:3rem auto;padding:0 1rem">
 <h1>Daiboju</h1>${body}</body></html>`, status);
 
-const INVALID = '<p>This link is not valid or was already used.<br>このリンクは無効か、すでに使用されています。</p>';
+const INVALID = '<p>This link is not valid or was already used.<br><span lang="ja">このリンクは無効か、すでに使用されています。</span></p>';
 
-export function GET(request) {
+const INACTIVE = '<p>This link belongs to an inactive registration. If you signed up again, use the deletion link from your latest sign-up confirmation. On LINE, send STOP to Daiboju.<br><span lang="ja">このリンクの登録はすでに無効です。再登録した場合は、最新の登録確認にある削除リンクを使用してください。LINE の場合は Daiboju に「停止」と送信してください。</span></p>';
+
+export async function GET(request) {
   const { id, t, valid } = params(request);
   if (!valid) return page(INVALID, 400);
-  return page(`<p>Stop alerts and delete your data?<br>通知を止めて、データを削除しますか？</p>
+  if (!await getSubscriber(id)) return page(INACTIVE, 410);
+  return page(`<p>Stop alerts and delete your data?<br><span lang="ja">通知を止めて、データを削除しますか？</span></p>
 <form method="post" action="?id=${encodeURIComponent(id)}&amp;t=${encodeURIComponent(t)}">
-<button type="submit" style="font:inherit;font-weight:700;padding:.8rem 1.2rem;border:0;border-radius:10px;background:#d9381e;color:#fff;cursor:pointer">Delete my data · 削除する</button>
+<button type="submit" style="font:inherit;font-weight:700;padding:.8rem 1.2rem;border:0;border-radius:10px;background:#b42f1a;color:#fff;cursor:pointer">Delete my data · <span lang="ja">削除する</span></button>
 </form>`);
 }
 
 export async function POST(request) {
   const { id, valid } = params(request);
-  if (valid) await deleteSubscriber(id);
   const wantsHtml = (request.headers.get('content-type') || '').includes('application/x-www-form-urlencoded');
-  if (wantsHtml) {
-    return valid ? page('<p>Your data has been deleted. You will not get more alerts.<br>データを削除しました。今後、通知は届きません。</p>') : page(INVALID, 400);
-  }
-  return json({ ok: valid }, valid ? 200 : 400);
+  if (!valid) return wantsHtml ? page(INVALID, 400) : json({ ok: false }, 400);
+  const deleted = await deleteSubscriber(id);
+  if (wantsHtml && !deleted) return page(INACTIVE, 410);
+  if (wantsHtml) return page('<p>This alert registration has been deleted.<br><span lang="ja">この通知登録のデータを削除しました。</span></p>');
+  return json({ ok: true }, 200);
 }
 
 // CORS preflight for the pages hosted at sunveda.tech/app/daiboju (headers come from server.mjs).

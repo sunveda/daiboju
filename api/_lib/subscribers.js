@@ -11,26 +11,47 @@ const contactKey = (ch, contact) => {
 };
 const lookupKey = (ch, contact) => `lookup:${ch}:${keyedHash('lookup', `${ch}:${contactKey(ch, contact)}`)}`;
 
-export async function upsertSubscriber({ ch, contact, lang, pref, drill = false }) {
-  const s = store();
-  const lk = lookupKey(ch, contact);
-  const existingId = await s.get(lk);
-  if (existingId) await deleteSubscriber(existingId);
-
-  const sub = {
+function registration({ ch, contact, lang, pref, drill }) {
+  return {
     id: randomId(),
     ch,
     c: encrypt(typeof contact === 'string' ? contact : JSON.stringify(contact)),
-    lk,
+    lk: lookupKey(ch, contact),
     lang,
     pref,
     drill: Boolean(drill),
     t: Date.now(),
   };
-  await s.set(`sub:${sub.id}`, JSON.stringify(sub));
-  await s.set(lk, sub.id);
-  await s.sadd(`area:${pref}`, sub.id);
-  return sub;
+}
+
+function insert(sub) {
+  return [
+    ['SET', `sub:${sub.id}`, JSON.stringify(sub)],
+    ['SET', sub.lk, sub.id],
+    ['SADD', `area:${sub.pref}`, sub.id],
+    ['DEL', `renew:${sub.lk}`],
+  ];
+}
+
+function remove(sub, { keepLookup = false } = {}) {
+  return [
+    ['SREM', `area:${sub.pref}`, sub.id],
+    ['DEL', `sub:${sub.id}`],
+    ...(sub.lk && !keepLookup ? [['DEL', sub.lk]] : []),
+  ];
+}
+
+export async function upsertSubscriber(input) {
+  const s = store();
+  const sub = registration(input);
+  // A concurrent signup can change both the id and prefecture. Re-read before replacing it.
+  for (let attempt = 0; attempt < 5; attempt++) {
+    const id = await s.get(sub.lk);
+    const current = id ? await getSubscriber(id) : null;
+    const writes = [...(current ? remove(current) : []), ...insert(sub)];
+    if (await s.writeIf([[sub.lk, id]], writes)) return sub;
+  }
+  throw new Error('Registration changed repeatedly during signup');
 }
 
 export async function getSubscriber(id) {
@@ -43,41 +64,57 @@ export async function findSubscriber(ch, contact) {
   return id ? getSubscriber(id) : null;
 }
 
-// renewable: the address expired (not an unsubscribe). Keep only language, area and drill choice
-// under the hashed lookup key for 30 days, so a browser's push renewal can restore the record.
+const preferences = ({ lang, pref, drill }) => JSON.stringify({ lang, pref, drill });
+
+// Only an expired address leaves a renewal note, never an explicit unsubscribe.
 export async function deleteSubscriber(id, { renewable = false } = {}) {
   const s = store();
-  const sub = await getSubscriber(id);
-  if (!sub) return false;
-  // Write the renewal note before removing anything, so a renewal racing this cleanup always
-  // finds either the live record or the note.
+  const key = `sub:${id}`;
+  const raw = await s.get(key);
+  if (!raw) return false;
+  const sub = JSON.parse(raw);
+  const checks = [[key, raw]];
+  const writes = remove(sub);
   if (sub.lk) {
-    if (renewable) await s.set(`renew:${sub.lk}`, JSON.stringify({ lang: sub.lang, pref: sub.pref, drill: sub.drill }), { ex: 30 * 24 * 3600 });
-    else await s.del(`renew:${sub.lk}`);
+    checks.push([sub.lk, id]);
+    const note = `renew:${sub.lk}`;
+    writes.push(renewable
+      ? ['SET', note, preferences(sub), 30 * 24 * 3600]
+      : ['DEL', note]);
   }
-  await s.srem(`area:${sub.pref}`, id);
-  await s.del(`sub:${id}`);
-  if (sub.lk) await s.del(sub.lk);
-  return true;
+  if (await s.writeIf(checks, writes)) return true;
+  // Earlier concurrent signups could leave an orphan in the old area. Its owner
+  // can still erase that exact record without touching the new lookup or note.
+  if (!sub.lk) return false;
+  const owner = await s.get(sub.lk);
+  if (owner === id) return false;
+  return s.writeIf([[key, raw], [sub.lk, owner]], remove(sub, { keepLookup: true }));
 }
 
-// For a push renewal: the live record for this old subscription, or the note left when it expired.
-export async function takeRenewable(ch, contact) {
+// Consume either a live registration or its single-use expiry note in the same
+// operation that creates the replacement. Never transfer preferences over another signup.
+export async function renewPush(endpoint, contact) {
   const s = store();
-  const lk = lookupKey(ch, contact);
+  const lk = lookupKey('webpush', { endpoint });
+  const note = `renew:${lk}`;
   const id = await s.get(lk);
-  if (id) {
-    const sub = await getSubscriber(id);
-    if (sub) return { lang: sub.lang, pref: sub.pref, drill: sub.drill, id };
+  const live = id ? await getSubscriber(id) : null;
+  const raw = live ? null : await s.get(note);
+  if (!live && !raw) return 'gone';
+  const { lang, pref, drill } = live || JSON.parse(raw);
+  const sub = registration({ ch: 'webpush', contact, lang, pref, drill });
+  const destination = sub.lk === lk ? [] : [[sub.lk, null]];
+  if (live && await s.writeIf([[lk, id], ...destination], [...remove(live), ...insert(sub)])) {
+    return 'renewed';
   }
-  const note = await s.get(`renew:${lk}`);
-  if (!note) return null;
-  return { ...JSON.parse(note), noteKey: `renew:${lk}` };
-}
-
-// Consume a renewal note only once its replacement record is stored.
-export async function dropRenewalNote(noteKey) {
-  if (noteKey) await store().del(noteKey);
+  // Delivery may have marked the source expired after the read above. Only
+  // accept a matching note while there is no newer signup for this endpoint.
+  const expected = live ? preferences(live) : raw;
+  if (await s.writeIf([[lk, null], [note, expected], ...destination], [['DEL', note], ...insert(sub)])) {
+    return 'renewed';
+  }
+  // Do not tell the service worker to clear its local registration on a conflict.
+  return (await s.get(lk)) || (await s.get(note)) ? 'conflict' : 'gone';
 }
 
 export async function subscribersIn(prefCode, { drill = false } = {}) {

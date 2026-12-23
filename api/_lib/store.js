@@ -45,11 +45,48 @@ const memoryStore = {
   async smembers(key) {
     return [...(mem.sets.get(key) || [])];
   },
+  // Check and update without yielding, like the single Redis script below.
+  async writeIf(checks, writes) {
+    for (const [key, expected] of checks) {
+      memExpired(key);
+      if ((mem.kv.get(key)?.v ?? null) !== expected) return false;
+    }
+    for (const [op, key, value, ttl] of writes) {
+      switch (op) {
+        case 'SET': mem.kv.set(key, { v: value, exp: ttl ? Date.now() + ttl * 1000 : 0 }); break;
+        case 'DEL': mem.kv.delete(key); break;
+        case 'SADD':
+          if (!mem.sets.has(key)) mem.sets.set(key, new Set());
+          mem.sets.get(key).add(value);
+          break;
+        case 'SREM': mem.sets.get(key)?.delete(value); break;
+        default: throw new Error('Unknown registration operation');
+      }
+    }
+    return true;
+  },
   _reset() {
     mem.kv.clear();
     mem.sets.clear();
   },
 };
+
+// Each key has three arguments (operation, value, optional expiry in seconds).
+// All reads precede all writes. A stale registration therefore changes nothing.
+const WRITE_IF = `
+for i, key in ipairs(KEYS) do
+  local j = 3 * i
+  local op, value, ttl = ARGV[j-2], ARGV[j-1], ARGV[j]
+  if op == 'MISSING' then
+    if redis.call('EXISTS', key) == 1 then return 0 end
+  elseif op == 'MATCH' then
+    if redis.call('GET', key) ~= value then return 0 end
+  elseif op == 'DEL' then redis.call('DEL', key)
+  elseif op == 'SET' and ttl ~= '' then redis.call('SET', key, value, 'EX', ttl)
+  elseif op == 'SET' or op == 'SREM' or op == 'SADD' then redis.call(op, key, value)
+  else return redis.error_reply('Unknown registration operation') end
+end
+return 1`;
 
 function upstashStore(url, token) {
   async function cmd(...args) {
@@ -86,6 +123,17 @@ function upstashStore(url, token) {
       await cmd('SREM', k, m);
     },
     smembers: (k) => cmd('SMEMBERS', k),
+    async writeIf(checks, writes) {
+      const rows = [
+        ...checks.map(([key, value]) => value === null ? ['MISSING', key] : ['MATCH', key, value]),
+        ...writes,
+      ];
+      const keys = rows.map(row => row[1]);
+      const args = rows.flatMap(([op, , value = '', ttl = '']) => [op, value, ttl]);
+      const result = await cmd('EVAL', WRITE_IF, keys.length, ...keys, ...args);
+      if (result !== 0 && result !== 1) throw new Error('Unexpected registration write result');
+      return result === 1;
+    },
   };
 }
 
