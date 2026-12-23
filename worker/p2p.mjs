@@ -8,6 +8,7 @@ const CODES = new Set([551, 552, 556]);
 // BasicData.time is the provider's receipt time. Comparing its normalized fields
 // needs neither the host clock nor a conversion to the host time zone.
 function receiptTime(msg) {
+  if (typeof msg.time !== 'string') return null;
   const parts = /^(\d{4}\/\d{2}\/\d{2}) (\d{2}:\d{2}:\d{2})(?:\.(\d{1,3}))?$/.exec(msg.time);
   if (!parts) return null;
   const iso = parts[1].replaceAll('/', '-') + 'T' + parts[2] + '.' + (parts[3] || '').padEnd(3, '0') + 'Z';
@@ -79,16 +80,19 @@ export function startP2P(onMessage) {
         if (time === null) throw new Error('invalid history receipt time');
         reports.push({ msg, time });
       }
-      reports.reverse();
-      if (!historyReady && !boundary && reports.length) {
+      // An empty page has no receipt time to separate old history from a gap.
+      if (!reports.length) return;
+      // Order by receipt time, keeping the feed's newest-first order reversed for ties.
+      reports.reverse().sort((a, b) => a.time - b.time);
+      if (!boundary) {
         const last = reports.at(-1);
         boundary = { id: last.msg.id, time: last.time };
       }
-      const anchor = boundary ? reports.findLastIndex(({ msg }) => msg.id === boundary.id) : -1;
+      const anchor = reports.findLastIndex(({ msg, time }) => msg.id === boundary.id && time === boundary.time);
       for (const [index, { msg, time }] of reports.entries()) {
         // An overlapping ID distinguishes separate reports with the same receipt time.
         // When it rotates out, only strictly later provider times establish newness.
-        const newer = anchor >= 0 ? index > anchor : !boundary || time > boundary.time;
+        const newer = time > boundary.time || (time === boundary.time && anchor >= 0 && index > anchor);
         if (newer) handle(msg);
         else remember(msg.id);
       }

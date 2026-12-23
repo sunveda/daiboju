@@ -156,3 +156,60 @@ test('a live frame without a usable receipt time cannot pin the history window',
   await run.poll();
   assert.deepEqual(run.delivered, ['live', 'new']);
 });
+
+test('empty and unrelated history cannot mark startup complete or replay old reports', async (t) => {
+  const baseline = timed('baseline', '01');
+  const run = listener(t, [
+    Response.json([]),
+    Response.json([message('unrelated', 999)]),
+    Response.json([baseline, message('old')]),
+    Response.json([timed('fresh', '02'), baseline]),
+  ]);
+  await nextTurn();
+  await run.poll();
+  await run.poll();
+  assert.deepEqual(run.delivered, []);
+  await run.poll();
+  assert.deepEqual(run.delivered, ['fresh']);
+});
+
+test('a connected socket still recovers a missed entry after empty history', async (t) => {
+  const live = timed('live', '05');
+  const run = listener(t, [
+    Response.json([]),
+    Response.json([]),
+    Response.json([timed('gap', '06'), live, timed('old', '01')]),
+  ]);
+  await nextTurn();
+  run.socket.dispatchEvent(new Event('open'));
+  run.socket.dispatchEvent(new MessageEvent('message', { data: JSON.stringify(live) }));
+  await run.poll();
+  await run.poll();
+  assert.deepEqual(run.delivered, ['live', 'gap']);
+  assert.equal(run.requests(), 3);
+  await run.poll();
+  assert.equal(run.requests(), 3);
+});
+
+test('a late older record ahead of an overlapping ID stays silent', async (t) => {
+  const baseline = timed('baseline', '10');
+  const run = listener(t, [
+    Response.json([baseline]),
+    Response.json([timed('fresh', '11'), timed('late-old', '09'), timed('tie', '10'), baseline]),
+  ]);
+  await nextTurn();
+  await run.poll();
+  assert.deepEqual(run.delivered, ['tie', 'fresh']);
+});
+
+test('a non-string receipt time cannot establish the history baseline through coercion', async (t) => {
+  const run = listener(t, [
+    Response.json([{ ...message('malformed'), time: [message('old').time] }]),
+    Response.json([timed('baseline', '01')]),
+    Response.json([timed('fresh', '02')]),
+  ]);
+  await nextTurn();
+  await run.poll();
+  await run.poll();
+  assert.deepEqual(run.delivered, ['fresh']);
+});
