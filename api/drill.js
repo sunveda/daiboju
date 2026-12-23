@@ -15,11 +15,12 @@ let archiveWind;
 
 // Installed at startup by the local CLI. Requests can select only a saved report.
 export function configureWindArchive(history, range) {
-  archiveWind = { ...history, range };
+  // A single report URL can cover many areas. Bind a choice to this exact CLI load.
+  archiveWind = { ...history, range, archiveId: randomUUID() };
 }
 
-function previewForecast(forecast) {
-  return json({ ok: true, forecast: { ...forecast, cumulativeHours: [24, 48, 72, 96, 120], intervalHours: 3 },
+function previewForecast(forecast, archiveId) {
+  return json({ ok: true, archiveId, forecast: { ...forecast, cumulativeHours: [24, 48, 72, 96, 120], intervalHours: 3 },
     events: [], previews: [], deliveries: [] });
 }
 
@@ -79,7 +80,7 @@ export function GET(request) {
       .map(([key, s]) => [key, s.municipalTimelines])),
     forecastAreas: { [windScenario]: windAreas.map(({code, name, district, districtCode}) =>
       ({ code, name, district, districtCode })) },
-    ...(archiveWind && { windHistory: { areaCode: archiveWind.areaCode, range: archiveWind.range,
+    ...(archiveWind && { windHistory: { archiveId: archiveWind.archiveId, areaCode: archiveWind.areaCode, range: archiveWind.range,
       pendingDownloads: archiveWind.pendingDownloads, reports: archiveWind.reports.map(
         ({ source, issuedAt, eventId, serial, infoType, status, storm }) => ({ source, issuedAt, eventId, serial, infoType, status, storm })) } }),
     scenarios: {
@@ -95,11 +96,14 @@ export async function POST(request) {
   const body = await readJson(request);
   if (!checkSecret(body?.secret, 'DRILL_SECRET')) return json({ error: 'Wrong drill secret' }, 401);
   if (typeof body.scenario !== 'string') return json({ error: 'Unknown scenario' }, 400);
-  if (body.scenario === archiveWindScenario && archiveWind) {
+  if (body.scenario === archiveWindScenario) {
+    if (!archiveWind || body.archiveId !== archiveWind.archiveId)
+      return json({ error: 'Typhoon archive changed. Reload the drill console.' }, 409);
     const report = archiveWind.reports.find(r => r.source === body.bulletinId);
     if (!report || Object.hasOwn(body, 'areaCode')) return json({ error: 'Choose a bulletin from the loaded typhoon archive' }, 400);
-    if (report.notice) return json({ ok: true, forecastNotice: report, events: [], previews: [], deliveries: [] });
-    return previewForecast(report);
+    if (report.notice) return json({ ok: true, archiveId: archiveWind.archiveId, forecastNotice: report, events: [], previews: [], deliveries: [] });
+    if (report.area?.code !== archiveWind.areaCode) return json({ error: 'Forecast area differs from the loaded archive.' }, 409);
+    return previewForecast(report, archiveWind.archiveId);
   }
   if (body.scenario === windScenario) {
     const area = windAreas.find(a => a.code === body.areaCode);

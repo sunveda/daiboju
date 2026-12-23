@@ -540,12 +540,15 @@ test('a locally loaded typhoon archive previews only the selected saved report',
   // Isolate the dev server's startup configuration from the bundled catalog tests.
   const local = await import('../api/drill.js?archive-history-test');
   const scenario = 'jma-local-typhoon-history';
-  const run = (args) => local.POST(post('/api/drill', { secret: 'drill-secret', scenario, ...args }));
+  const run = (args) => local.POST(post('/api/drill', { secret: 'drill-secret', scenario,
+    archiveId: windHistory.archiveId, ...args }));
   const area = { code: '460031', cumulative: [0, 93, 99, 99, 99] };
   const rows = [{ source: 'saved.xml', area, serial: '13' },
     { source: 'cancel.xml', infoType: '取消', notice: 'Report metadata only.' }];
   local.configureWindArchive({ areaCode: area.code, pendingDownloads: 1, reports: rows }, '2020-09-30');
   const { windHistory } = await local.GET().json();
+  assert.ok(windHistory.archiveId);
+  assert.equal((await local.GET().json()).windHistory.archiveId, windHistory.archiveId);
   assert.equal(windHistory.areaCode, area.code);
   assert.equal(windHistory.pendingDownloads, 1);
   assert.equal(windHistory.reports.length, 2);
@@ -555,12 +558,41 @@ test('a locally loaded typhoon archive previews only the selected saved report',
     assert.equal((await run(args)).status, 400);
   }
   const issuance = await (await run({ bulletinId: 'saved.xml' })).json();
+  assert.equal(issuance.archiveId, windHistory.archiveId);
   assert.deepEqual(issuance.forecast.area, area);
   assert.deepEqual(issuance.deliveries, []);
   const cancellation = await (await run({ bulletinId: 'cancel.xml' })).json();
+  assert.equal(cancellation.archiveId, windHistory.archiveId);
   assert.equal(cancellation.forecastNotice.infoType, '取消');
   assert.equal(Object.hasOwn(cancellation, 'forecast'), false);
   assert.deepEqual(cancellation.events, []);
+});
+
+test('a tab cannot reuse a bulletin URL after reloading a typhoon archive', async () => {
+  const local = await import('../api/drill.js?archive-restart');
+  const scenario = 'jma-local-typhoon-history';
+  const load = async (code) => {
+    local.configureWindArchive({ areaCode: code, pendingDownloads: 0,
+      reports: [{ source: 'shared.xml', area: { code } }] }, '2020-09-30');
+    return (await local.GET().json()).windHistory.archiveId;
+  };
+  const run = (archiveId, secret = 'drill-secret') => local.POST(post('/api/drill',
+    { scenario, archiveId, secret, bulletinId: 'shared.xml' }));
+  assert.equal((await run('old')).status, 409);
+  const first = await load('460031');
+  const second = await load('460031');
+  const current = await load('472000');
+  assert.notEqual(first, second);
+  assert.notEqual(second, current);
+  assert.equal((await run(first, 'wrong')).status, 401);
+  for (const stale of [undefined, null, first, second, [current]]) {
+    const response = await run(stale);
+    assert.equal(response.status, 409);
+    assert.deepEqual(Object.keys(await response.json()), ['error']);
+  }
+  const result = await (await run(current)).json();
+  assert.equal(result.forecast.area.code, '472000');
+  assert.deepEqual(result.deliveries, []);
 });
 
 test('municipal heavy-rain previews follow each area through escalation, downgrade and cancellation', async () => {
