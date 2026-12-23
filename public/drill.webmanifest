@@ -1,0 +1,15 @@
+{
+  "name": "Daiboju Drill",
+  "short_name": "Daiboju Drill",
+  "description": "Disaster alerts for Japan in your language",
+  "start_url": "./?drill=1",
+  "scope": "./",
+  "display": "standalone",
+  "background_color": "#f6f3ee",
+  "theme_color": "#d9381e",
+  "icons": [
+    { "src": "icon.svg", "sizes": "any", "type": "image/svg+xml" },
+    { "src": "icon-192.png", "sizes": "192x192", "type": "image/png" },
+    { "src": "icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any maskable" }
+  ]
+}
