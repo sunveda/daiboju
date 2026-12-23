@@ -22,7 +22,7 @@ Read `SPEC.md` first. The work queue is in SPEC.md §12.
 - `npm run keys` · generate secrets
 
 ## Conventions
-- Handlers in `api/*.js` export `GET` / `POST` taking a Web `Request` and returning a `Response`. `server.mjs` runs them on Cloud Run (primary) and in `npm run dev`; Vercel can run them too.
+- Handlers in `api/*.js` export `GET` / `POST` taking a Web `Request` and returning a `Response`. `server.mjs` runs them on Cloud Run and in `npm run dev`.
 - New API routes must be added to `API_ROUTES` (and `CORS_ROUTES` if the browser calls them) in `server.mjs`.
 - Shared code lives in `api/_lib/` (underscore = not deployed as a function).
 - Commit as small, focused changes with clear messages.

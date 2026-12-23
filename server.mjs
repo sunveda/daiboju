@@ -1,11 +1,12 @@
 // Daiboju production server for Google Cloud Run (also used by `npm run dev`).
 // One process serves everything:
-//   /api/<name>  → api/<name>.js (Web Request → Response handlers; same files Vercel would run)
+//   /api/<name>  → api/<name>.js (Web Request → Response handlers)
 //   /health      → liveness + listener state (/healthz is reserved by Cloud Run)
 //   everything else → public/ (clean URLs: /go → go.html)
 // With LISTENER=1 it also holds the P2P地震情報 WebSocket and ingests alerts in-process,
 // so no separate worker is needed. Run it as ONE always-on instance (see DEPLOY.md).
 // No dependencies beyond web-push (loaded only when sending push).
+import { validateDataKey } from './api/_lib/crypto.js';
 import http from 'node:http';
 import { readFile, stat } from 'node:fs/promises';
 import { existsSync } from 'node:fs';
@@ -36,6 +37,7 @@ function corsHeaders(origin) {
 let listener = null;
 
 export function createServer() {
+  validateDataKey();
   const port = Number(process.env.PORT || 8080);
   return http.createServer(async (req, res) => {
     const url = new URL(req.url, `http://localhost:${port}`);

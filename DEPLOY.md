@@ -70,6 +70,8 @@ and set `PUBLIC_URL=https://sunveda.tech/app/daiboju` on the service, so message
 
 With no Upstash variables set, subscribers are kept **in memory** in the single instance. That is fine for the demo, and it means nothing persists: a redeploy forgets everyone. For real use, add Upstash Redis (`UPSTASH_REDIS_REST_URL` env + `UPSTASH_REDIS_REST_TOKEN` secret). A Firestore store is a natural next step on Google Cloud (implement the small interface in `api/_lib/store.js`).
 
-## Vercel (alternative)
+## Contact data key
 
-The same `api/` handlers also run on Vercel (`vercel.json`). There, the listener can't hold a WebSocket, so run `worker/` separately (it forwards to `/api/ingest`).
+The server checks `DATA_KEY` before listening. The Cloud Run script uses the existing `daiboju-data-key` secret or creates one for a new installation. If startup fails, check that the correct secret version is mounted and contains a base64-encoded 32-byte key. Preserve the original key for existing records. Changing it requires a data migration.
+
+Only `npm run dev` with dry-run channels and in-memory storage can generate a temporary key. It lasts for that process. Set `DATA_KEY` explicitly for persistent storage, listener mode or live delivery.

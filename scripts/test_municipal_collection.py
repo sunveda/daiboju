@@ -115,6 +115,7 @@ OpenerDirector.open = open_fixture
                         if server.poll() is None:
                             server.terminate()
                             server.wait(timeout=5)
+                self.assertNotIn(env["DRILL_SECRET"], log.read_text())
                 with closing(sqlite3.connect(database)) as saved:
                     self.assertEqual([(DATA + name, report)], saved.execute("SELECT url, body FROM reports").fetchall())
 

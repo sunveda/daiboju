@@ -6,6 +6,7 @@ import { createInterface } from 'node:readline';
 import { promisify } from 'node:util';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { prepareLocalKey } from './local-key.mjs';
 
 const root = fileURLToPath(new URL('..', import.meta.url));
 const envFile = join(root, '.env.local');
@@ -16,6 +17,7 @@ if (existsSync(envFile)) {
   }
 }
 process.env.CHANNELS_DRY_RUN ??= '1';
+prepareLocalKey(process.env);
 process.env.SIGNUP_OPEN ??= '1';
 process.env.DRILL_SECRET ||= 'drill';
 process.env.INGEST_SECRET ||= 'ingest';
@@ -97,7 +99,7 @@ const { createServer } = await import('../server.mjs');
 const server = createServer();
 function listen() {
   server.listen(Number(process.env.PORT), () =>
-    console.log(`Daiboju dev server → http://localhost:${server.address().port}  (drill secret: ${process.env.DRILL_SECRET})`));
+    console.log(`Daiboju dev server → http://localhost:${server.address().port}`));
 }
 
 if (collectMunicipal) {
