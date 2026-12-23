@@ -265,7 +265,7 @@ for (const [key, label] of Object.entries(scenarios)) {
       select.onchange = () => { clearResults(); $('status').textContent = ''; };
       b.onclick = () => {
         if (!select.value) { select.focus(); $('status').textContent = 'Choose a bulletin first.'; return; }
-        run(key, b, {bulletinId: select.value});
+        run(key, b, {bulletinId: select.value, archiveId: windHistory.archiveId});
       };
       group.append(select, b);
     }
@@ -398,6 +398,17 @@ async function run(scenario, button, selection = {}, issue = null) {
       activeFollowedReplay = null;
       $('status').textContent = 'Replay result did not match the selected bulletin. Refresh the archive before trying again.';
       return;
+    }
+    if (scenario === 'jma-local-typhoon-history') {
+      const expected = windHistory.reports.find(report => report.source === selection.bulletinId);
+      const actual = r?.forecast ?? r?.forecastNotice;
+      if (!windHistory.archiveId || r?.archiveId !== windHistory.archiveId || r.ok !== true ||
+          !expected || !actual || !!r.forecast === !!r.forecastNotice ||
+          (r.forecast && actual.area?.code !== windHistory.areaCode) ||
+          !['source', 'issuedAt', 'eventId', 'serial', 'infoType', 'status'].every(key => actual[key] === expected[key])) {
+        $('status').textContent = 'Forecast did not match the selected archive and area. Reload the drill console.';
+        return;
+      }
     }
     if (r.forecastNotice) {
       const f = r.forecastNotice;
