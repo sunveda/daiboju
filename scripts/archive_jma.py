@@ -92,6 +92,7 @@ def remember_feed(db, feed, titles, url, request):
         root = parse_xml(body)
         if root.tag != ATOM + "feed":
             raise ValueError("Expected a JMA Atom feed")
+        incomplete = set()
         for entry in root.findall(ATOM + "entry"):
             title = entry.findtext(ATOM + "title")
             if title not in titles:
@@ -102,6 +103,8 @@ def remember_feed(db, feed, titles, url, request):
                 if node.get("type") == "application/xml"
             ]
             if len(links) != 1 or not REPORT_URL.fullmatch(links[0]):
+                # A conditional request could hide a repaired link with the same Last-Modified.
+                incomplete.add(title)
                 errors.append(
                     {
                         "url": url,
@@ -115,7 +118,7 @@ def remember_feed(db, feed, titles, url, request):
             )
         db.executemany(
             "INSERT OR REPLACE INTO feeds VALUES(?,?,?)",
-            ((validator_key, title, modified) for title in titles),
+            ((validator_key, title, None if title in incomplete else modified) for title in titles),
         )
     return errors
 

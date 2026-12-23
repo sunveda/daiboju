@@ -313,6 +313,8 @@ python3 scripts/archive_jma.py capture "$archive" weather \
 
 Each poll requests the fast feed once and checks the long-term feed when backfill is due. An unreadable XML encoding is reported against its feed URL. The collector keeps the last successful validator and continues with the other feed and queued reports. The download limit and pending count cover unique report URLs across the selection. A report listed under two selected titles is downloaded once and can be found with either title using `list`. Adding a new title or combining titles last seen at different feed revisions triggers an unconditional refresh of that feed. Single-title commands and existing archives continue to work.
 
+If a selected entry lacks exactly one official XML link, the collector reports the error and queues the other valid links. It clears the stored Last-Modified for that title on the affected feed. The next poll including that title fetches this feed unconditionally, so a repaired link can be discovered even at the same revision. Other titles and the other feed retain their own revisions. Saved reports still download only once.
+
 To inspect the archive between runs, list its local products and download counts:
 
 ```sh
@@ -321,7 +323,7 @@ python3 scripts/archive_jma.py inventory "$archive"
 
 Each product is identified by its feed and exact Atom title. `saved` counts downloaded report URLs. `pending` counts discovered URLs without a saved report, including the `retryPending` subset with a recorded failed download for that product. The totals count each URL once even when multiple products reference it. A successfully polled selection with no discovered entries appears with zero counts. This command opens the database read-only and works offline. These counts describe the local archive only.
 
-Run `inventory "$archive" --feed-versions` to see which feed revisions the collector observed for each title. The optional `feedLastModified` object contains the stored HTTP Last-Modified values for the current feed (`current`) and the long-term feed (`backfill`). A null value means the collector processed that feed without a Last-Modified header. An absent key means the archive has no recorded version for that feed and title. Bulletin issue times come from the saved reports.
+Run `inventory "$archive" --feed-versions` to see which feed revisions the collector observed for each title. The optional `feedLastModified` object contains the stored HTTP Last-Modified values for the current feed (`current`) and the long-term feed (`backfill`). A null value means the feed had no Last-Modified header or the title had an incomplete entry and needs a fresh read. An absent key means the archive has no recorded version for that feed and title. Bulletin issue times come from the saved reports.
 
 To copy an active collector, choose a new local filename and run SQLite’s online backup through the archive CLI. The snapshot includes committed reports, pending entries, retry times and feed validators. It works while a capture transaction is open, including in write-ahead logging mode. The destination filesystem must support hard links. A completed snapshot appears at the destination in one step. An existing destination is preserved.
 

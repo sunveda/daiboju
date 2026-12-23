@@ -905,6 +905,60 @@ class ArchiveTests(unittest.TestCase):
                          {"saved": [], "pending": 0, "errors": []})
         self.assertEqual(self.validators[-1], "fixture-mtime")
 
+    def test_partial_feed_reloads_only_affected_title_and_feed_at_same_revision(self):
+        for broken_feed in (FEEDS["weather"], LONG_FEEDS["weather"]):
+            with self.subTest(feed=broken_feed), closing(open_archive(":memory:")) as db:
+                calls = []
+                fixed = False
+                revision = "Mon, 01 Jun 2026 08:00:00 GMT"
+
+                def request(url, modified=None):
+                    calls.append((url, modified))
+                    if url in (R1, R2):
+                        return REPORT, None
+                    if modified == revision:
+                        return None, revision
+                    if url != broken_feed:
+                        return atom([]), revision
+                    link = R2 if fixed else "https://example.invalid/rejected.xml"
+                    return atom([(TITLE, R1), (TITLE, link), (LANDSLIDE, R1)]), revision
+
+                def poll(titles):
+                    return capture(db, "weather", titles, limit=5, request=request, backfill=True)
+
+                partial = poll([TITLE, LANDSLIDE])
+                self.assertEqual(partial["saved"], [R1])
+                self.assertEqual([error["url"] for error in partial["errors"]], [broken_feed])
+                versions = {row["title"]: row["feedLastModified"]
+                            for row in archive_jma.archive_inventory(db, feed_versions=True)["products"]}
+                expected = {"current": revision, "backfill": revision}
+                self.assertEqual(versions[LANDSLIDE], expected)
+                missing = "current" if broken_feed == FEEDS["weather"] else "backfill"
+                self.assertEqual(versions[TITLE], {**expected, missing: None})
+
+                calls.clear()
+                fixed = True
+                self.assertEqual(poll(TITLE), {"saved": [R2], "pending": 0, "errors": []})
+                feeds = [FEEDS["weather"], LONG_FEEDS["weather"]]
+                self.assertEqual(calls, [(url, None if url == broken_feed else revision)
+                                         for url in feeds] + [(R2, None)])
+                calls.clear()
+                self.assertEqual(poll([TITLE, LANDSLIDE]), {"saved": [], "pending": 0, "errors": []})
+                self.assertEqual(calls, [(url, revision) for url in feeds])
+
+    def test_ambiguous_entry_invalidates_even_a_previously_stored_revision(self):
+        self.feed = atom([])
+        capture(self.db, "weather", TITLE, request=self.request)
+        root = ET.fromstring(atom([(TITLE, R1)]))
+        ET.SubElement(root[0], ATOM + "link", href=R2, type="application/xml")
+        self.feed = ET.tostring(root)
+        result = capture(self.db, "weather", TITLE, request=self.request)
+        self.assertEqual(len(result["errors"]), 1)
+        self.assertEqual(self.downloads, [])
+        self.feed = atom([(TITLE, R2)])
+        self.assertEqual(capture(self.db, "weather", TITLE, request=self.request)["saved"], [R2])
+        self.assertEqual(self.validators, [None, "fixture-mtime", None])
+
     def test_broken_feed_does_not_replace_validator_or_discard_pending_work(self):
         capture(self.db, "weather", TITLE, request=self.request)
         self.feed = b"<wrong/>"
