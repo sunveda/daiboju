@@ -597,6 +597,8 @@ def main():
     download = commands.add_parser("download", help="fetch a batch of queued reports without polling the feed")
     retry = commands.add_parser("retry", help="retry earlier failed downloads from an existing archive")
     pending.add_argument("--retries-only", action="store_true", help="preview only earlier failed downloads")
+    pending.add_argument("--retry-times", action="store_true",
+                         help="also show each URL's last attempt in Japan time")
     for command in (pending, retry):
         command.add_argument("--min-retry-age", type=int, metavar="SECONDS",
                              help="retry-only batches: skip failures newer than this many seconds")
@@ -717,7 +719,11 @@ def main():
                 queue = next_downloads(db, args.feed, args.title, args.limit,
                                        retries_only=args.retries_only, reserve_retry=reserve_retry,
                                        min_retry_age=min_retry_age)
-                print(json.dumps([{"url": url, "lastAttemptUnix": attempt} for url, attempt in queue], indent=2))
+                rows = [{"url": url, "lastAttemptUnix": attempt} for url, attempt in queue]
+                if args.retry_times:
+                    for row in rows:
+                        row["lastAttemptJst"] = retry_time_jst(row["lastAttemptUnix"])
+                print(json.dumps(rows, indent=2))
                 return 0
             if args.command == "inventory":
                 report = archive_inventory(db, feed_versions=args.feed_versions, retry_times=args.retry_times)

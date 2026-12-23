@@ -385,9 +385,11 @@ python3 scripts/archive_jma.py download "$archive" weather "$title" --limit 5
 When new reports keep arriving, use `--reserve-retry` with `pending`, `download`, or `capture` (including `--watch`). Set `--limit` to at least two. In a batch of five, up to four new URLs go first and the oldest failed URL gets the next attempt. Any remaining slots go to other failures in order of last attempt. If there are no failures, all five slots can serve new URLs. Each URL counts once across the selected titles. The limit and polling interval stay the same.
 
 ```sh
-python3 scripts/archive_jma.py pending "$archive" weather "$title" --limit 5 --reserve-retry
+python3 scripts/archive_jma.py pending "$archive" weather "$title" --limit 5 --reserve-retry --retry-times
 python3 scripts/archive_jma.py download "$archive" weather "$title" --limit 5 --reserve-retry
 ```
+
+The optional `--retry-times` flag on `pending` adds `lastAttemptJst` alongside `lastAttemptUnix` for each selected URL. Both are null for an untried download. The Japan time includes milliseconds and the UTC offset. This read-only preview uses the same batch size and order with or without the flag.
 
 For a batch limited to failed URLs, omit `--reserve-retry`. After a download failure, preview the retry queue and retry a batch from the existing archive. These commands use the same selection and order. The retry requests only previously failed report URLs, oldest attempt first, and leaves the feed validators and untried backlog in place.
 

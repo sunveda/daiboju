@@ -643,6 +643,35 @@ class ArchiveTests(unittest.TestCase):
         self.assertEqual(result["saved"], [entry["url"] for entry in expected])
         self.assertEqual(json.loads(subprocess.check_output(command)), [])
 
+    def test_pending_retry_times_match_the_selected_batch_without_writes(self):
+        fresh = BASE + "/data/fresh.xml"
+        with self.db:
+            self.db.executemany("INSERT INTO entries VALUES (?, ?, ?, ?)", [
+                ("weather", TITLE, R1, 500), ("weather", LANDSLIDE, R1, 701.125),
+                ("weather", TITLE, R2, 700), ("weather", TITLE, fresh, 0),
+            ])
+
+        def preview(*flags):
+            args = ["archive_jma.py", "pending", str(self.path), "weather", TITLE, LANDSLIDE,
+                    "--retry-times", "--limit", "2", *flags]
+            out = io.StringIO()
+            with patch.object(sys, "argv", args), patch("archive_jma.time.time", return_value=1000), \
+                    patch("archive_jma.fetch", side_effect=self.fail), redirect_stdout(out):
+                self.assertEqual(main(), 0)
+            return json.loads(out.getvalue())
+
+        before = self.path.read_bytes()
+        oldest = {"url": R2, "lastAttemptUnix": 700, "lastAttemptJst": "1970-01-01T09:11:40.000+09:00"}
+        self.assertEqual(preview("--reserve-retry"), [
+            {"url": fresh, "lastAttemptUnix": None, "lastAttemptJst": None}, oldest,
+        ])
+        self.assertEqual(preview("--retries-only"), [
+            oldest, {"url": R1, "lastAttemptUnix": 701.125, "lastAttemptJst": "1970-01-01T09:11:41.125+09:00"},
+        ])
+        self.assertEqual(preview("--retries-only", "--min-retry-age", "300"), [oldest])
+        self.assertEqual(preview("--retries-only", "--min-retry-age", "301"), [])
+        self.assertEqual(self.path.read_bytes(), before)
+
     def test_download_fetches_discovered_reports_in_preview_order_without_a_feed_request(self):
         script = Path(__file__).with_name("archive_jma.py")
         with self.db:
