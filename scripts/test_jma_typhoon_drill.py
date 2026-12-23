@@ -1,5 +1,8 @@
 from contextlib import closing
 import json
+import subprocess
+import sys
+import tempfile
 import unittest
 import zipfile
 from datetime import date
@@ -7,7 +10,7 @@ from pathlib import Path
 from xml.etree import ElementTree as ET
 
 from archive_jma import open_archive, weather_snapshot
-from build_jma_typhoon_drill import MEMBER, TITLE, W, build_sample, decode_report, forecast_history, render
+from build_jma_typhoon_drill import MEMBER, TITLE, W, build_sample, decode_report, forecast_areas, forecast_history, render
 
 ROOT = Path(__file__).resolve().parents[1]
 FIXTURE = ROOT / "test/fixtures/jma/typhoon-vpta50.zip"
@@ -66,6 +69,67 @@ class TyphoonForecastTests(unittest.TestCase):
         self.assertEqual(rows[1]["infoType"], "取消")
         self.assertIn("notice", rows[1])
         self.assertNotIn("area", rows[1])
+
+    def test_area_index_matches_history_and_counts_unusable_reports_separately(self):
+        day = date(2021, 3, 19)
+        root = ET.fromstring(self.raw)
+        head = root.find("{*}Head")
+        head.find("{*}ReportDateTime").text = "2021-03-18T15:00:00Z"
+        docs = [("normal", self.raw), ("midnight", ET.tostring(root)),
+                ("damaged", self.raw.replace(b'refID="1"', b'refID="2"', 1))]
+        for kind in ("取消", "訂正"):
+            head.find("{*}InfoType").text = kind
+            docs.append((kind, ET.tostring(root)))
+        head.find("{*}ReportDateTime").text = "2021-03-19T15:00:00Z"
+        docs.append(("tomorrow", ET.tostring(root)))
+        result = forecast_areas(iter(docs), day, day)
+        self.assertEqual((result["validatedReports"], result["metadataOnlyReports"]), (2, 3))
+        areas = result["areas"]
+        self.assertEqual(len(areas), 375)
+        self.assertEqual([a["code"] for a in areas], sorted({a["code"] for a in areas}))
+        selected, = [a for a in areas if a["code"] == "460031"]
+        rows = forecast_history(docs, "460031", day, day)
+        self.assertEqual(selected, {"code": "460031", "name": "種子島地方",
+                                    "districtCode": "460100", "district": "鹿児島県（奄美地方除く）",
+                                    "reports": sum("area" in row for row in rows)})
+
+    def test_area_index_does_not_merge_changed_names_or_infer_missing_coverage(self):
+        renamed = self.raw.replace("種子島地方".encode(), b"renamed")
+        docs = [("old", self.raw), ("new", renamed)]
+        areas = forecast_areas(docs, date.min, date.max)["areas"]
+        self.assertEqual([(a["name"], a["reports"]) for a in areas if a["code"] == "460031"],
+                         [("renamed", 1), ("種子島地方", 1)])
+        self.assertEqual(forecast_areas(docs, date.min, date.min),
+                         {"areas": [], "validatedReports": 0, "metadataOnlyReports": 0})
+        with self.assertRaisesRegex(ValueError, "End date"):
+            forecast_areas([], date.max, date.min)
+        with self.assertRaisesRegex(ValueError, "broken.xml"):
+            forecast_areas([("broken.xml", b"<")], date.min, date.max)
+
+    def test_area_command_uses_read_only_product_snapshot_and_single_day(self):
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / "test archive.sqlite"
+            with closing(open_archive(path)) as db, db:
+                for url, title in (("source", TITLE), ("pending", TITLE), ("other", "other")):
+                    db.execute("INSERT INTO entries(feed,title,url) VALUES ('weather',?,?)", (title, url))
+                db.execute("INSERT INTO reports VALUES ('source',?)", (self.raw,))
+            original = path.read_bytes()
+
+            def run(*args):
+                return json.loads(subprocess.check_output(
+                    [sys.executable, str(ROOT / "scripts/archive_jma.py"), args[0], str(path), *args[1:]]))
+
+            empty = run("typhoon-areas", "2021-03-18")
+            self.assertEqual(empty, {"areas": [], "validatedReports": 0, "metadataOnlyReports": 0,
+                                     "pendingDownloads": 1})
+            index = run("typhoon-areas", "2021-03-18", "2021-03-19")
+            self.assertEqual(len(index["areas"]), 375)
+            self.assertEqual(index["pendingDownloads"], 1)
+            first = index["areas"][0]
+            history = run("typhoon-history", first["code"], "2021-03-19")
+            self.assertEqual(history["reports"][0]["area"]["name"], first["name"])
+            self.assertEqual(history["pendingDownloads"], 1)
+            self.assertEqual(path.read_bytes(), original)
 
     def test_archive_never_substitutes_a_different_area_or_an_invalid_table(self):
         docs = [("sample", self.raw)]
