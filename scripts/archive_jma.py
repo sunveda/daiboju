@@ -3,6 +3,7 @@
 import argparse
 import hashlib
 import json
+import math
 import os
 import re
 import sqlite3
@@ -133,12 +134,16 @@ def pending_entries(titles):
                (SELECT 1 FROM reports r WHERE r.url=e.url)"""
 
 
+def grouped_pending(titles):
+    return ("SELECT e.url, NULLIF(MAX(attempted), 0) AS last_attempt, MIN(e.rowid) AS discovered "
+            + pending_entries(titles) + " GROUP BY e.url")
+
+
 def next_downloads(db, feed, titles, limit, *, retries_only=False, reserve_retry=False,
-                   min_retry_age=None):
+                   min_retry_age=None, now=None):
     if min_retry_age is not None and (not retries_only or min_retry_age <= 0):
         raise ValueError("A minimum retry age requires a positive interval and a retry-only batch")
-    grouped = ("SELECT e.url, NULLIF(MAX(attempted), 0) AS last_attempt, MIN(e.rowid) AS discovered "
-               + pending_entries(titles) + " GROUP BY e.url")
+    grouped = grouped_pending(titles)
     if reserve_retry:
         if retries_only or limit < 2:
             raise ValueError("A reserved retry needs a mixed batch of at least two reports")
@@ -161,12 +166,43 @@ def next_downloads(db, feed, titles, limit, *, retries_only=False, reserve_retry
     if min_retry_age is not None:
         # Filter after grouping. A more recent attempt under another selected title counts.
         retry_filter += " AND last_attempt <= ?"
-        params.append(time.time() - min_retry_age)
+        params.append((time.time() if now is None else now) - min_retry_age)
     return db.execute(
         f"SELECT url, last_attempt FROM ({grouped})" + retry_filter
         + " ORDER BY last_attempt, discovered LIMIT ?",
         (*params, limit),
     ).fetchall()
+
+
+def preview_pending(db, args):
+    # Keep the optional totals and the selected batch on the same read-only snapshot and clock.
+    now = time.time() if args.min_retry_age is not None else None
+    if args.retry_summary:
+        db.execute("BEGIN")
+    queue = next_downloads(db, args.feed, args.title, args.limit, retries_only=args.retries_only,
+                           reserve_retry=args.reserve_retry, min_retry_age=args.min_retry_age, now=now)
+    rows = [{"url": url, "lastAttemptUnix": attempt} for url, attempt in queue]
+    if args.retry_times:
+        for row in rows:
+            row["lastAttemptJst"] = retry_time_jst(row["lastAttemptUnix"])
+    if not args.retry_summary:
+        return rows
+    cutoff = now - args.min_retry_age
+    untried, ready, waiting, earliest, latest, invalid = db.execute(f"""
+        WITH queue AS ({grouped_pending(args.title)})
+        SELECT COUNT(*) - COUNT(last_attempt),
+               COUNT(CASE WHEN last_attempt > 0 AND last_attempt <= ? THEN 1 END),
+               COUNT(CASE WHEN last_attempt > ? THEN 1 END),
+               MIN(CASE WHEN last_attempt > ? THEN last_attempt END),
+               MAX(last_attempt),
+               COUNT(CASE WHEN last_attempt < 0 OR typeof(last_attempt) NOT IN ('integer','real','null')
+                          THEN 1 END)
+        FROM queue
+    """, (args.feed, *args.title, cutoff, cutoff, cutoff)).fetchone()
+    if invalid or (latest is not None and not math.isfinite(latest)):
+        raise ValueError("Invalid retry timestamp in the local archive")
+    return {"batch": rows, "ready": ready, "waiting": waiting, "untried": untried,
+            "nextReadyInSeconds": math.ceil(earliest - cutoff) if waiting else None}
 
 
 def capture(db, feed, title, limit=1, request=fetch, *, backfill=False, reserve_retry=False):
@@ -597,6 +633,8 @@ def main():
     download = commands.add_parser("download", help="fetch a batch of queued reports without polling the feed")
     retry = commands.add_parser("retry", help="retry earlier failed downloads from an existing archive")
     pending.add_argument("--retries-only", action="store_true", help="preview only earlier failed downloads")
+    pending.add_argument("--retry-summary", action="store_true",
+                         help="with --min-retry-age, count ready and waiting retries and show the next wait")
     pending.add_argument("--retry-times", action="store_true",
                          help="also show each URL's last attempt in Japan time")
     for command in (pending, retry):
@@ -675,6 +713,8 @@ def main():
         drill.add_argument("end", type=date.fromisoformat, nargs="?", help="last JST date (inclusive, defaults to first)")
     args = parser.parse_args()
     min_retry_age = getattr(args, "min_retry_age", None)
+    if args.command == "pending" and args.retry_summary and min_retry_age is None:
+        parser.error("--retry-summary requires --retries-only and --min-retry-age")
     if min_retry_age is not None:
         if args.command == "pending" and not args.retries_only:
             parser.error("--min-retry-age requires --retries-only for pending")
@@ -716,14 +756,7 @@ def main():
                 print(contents)
                 return int(failed)
             if args.command == "pending":
-                queue = next_downloads(db, args.feed, args.title, args.limit,
-                                       retries_only=args.retries_only, reserve_retry=reserve_retry,
-                                       min_retry_age=min_retry_age)
-                rows = [{"url": url, "lastAttemptUnix": attempt} for url, attempt in queue]
-                if args.retry_times:
-                    for row in rows:
-                        row["lastAttemptJst"] = retry_time_jst(row["lastAttemptUnix"])
-                print(json.dumps(rows, indent=2))
+                print(json.dumps(preview_pending(db, args), indent=2))
                 return 0
             if args.command == "inventory":
                 report = archive_inventory(db, feed_versions=args.feed_versions, retry_times=args.retry_times)
