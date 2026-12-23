@@ -9,7 +9,7 @@ async function mountConsole() {
   const html = readFileSync(new URL('../public/demo.html', import.meta.url), 'utf8');
   const script = html.match(/<script type="module">([\s\S]*?)<\/script>/)[1];
   const controls = new Map([...html.matchAll(/ id="([^"]+)"/g)].map(([, id]) =>
-    [id, { replaceChildren() { this.textContent = ''; } }]));
+    [id, { replaceChildren() { this.textContent = ''; }, removeAttribute(name) { delete this[name]; } }]));
   const get = id => controls.get(id);
   const select = {
     options: [], selectedIndex: -1,

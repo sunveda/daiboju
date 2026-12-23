@@ -11,7 +11,8 @@ async function openConsole(reports) {
   const html = readFileSync(new URL('../public/demo.html', import.meta.url), 'utf8');
   const script = html.match(/<script type="module">([\s\S]*?)<\/script>/)[1];
   const controls = new Map([...html.matchAll(/ id="([^"]+)"/g)].map(([, id]) =>
-    [id, { replaceChildren(...children) { this.children = children; } }]));
+    [id, { replaceChildren(...children) { this.children = children; },
+      removeAttribute(name) { delete this[name]; } }]));
   const get = id => controls.get(id);
   const scenario = 'jma-local-typhoon-history';
   const windHistory = { archiveId: 'original', areaCode: '460031', reports,
@@ -119,6 +120,51 @@ function forecast(row, forecastStart, values) {
   return { ok: true, archiveId: 'original', forecast: { ...row, forecastStart, area,
     intervalHours: 3, cumulativeHours: [24, 48, 72, 96, 120] } };
 }
+
+const reportBase = 'https://www.data.jma.go.jp/developer/xml/data/';
+test('points to both exact JMA documents and removes stale links on selection or failure', async () => {
+  const before = { ...previous, source: reportBase + '20200930_A-13.xml' };
+  const after = { ...current, source: reportBase + '20200930_A-14.xml' };
+  const { get, select, compare, replay } = await openConsole([before, after]);
+  select.value = after.source;
+  select.onchange();
+  const early = forecast(before, '2020-09-30T12:00:00+09:00', Array(40).fill(0));
+  const late = forecast(after, '2020-09-30T15:00:00+09:00', Array(40).fill(0));
+  const checkLinks = (selected, earlier) => {
+    assert.equal(get('forecast-link').href, selected);
+    assert.equal(get('forecast-origin').hidden, !selected);
+    assert.equal(get('wind-link').href, earlier);
+    assert.equal(get('wind-origin').hidden, !earlier);
+  };
+  await compare(late, early);
+  checkLinks(after.source, before.source);
+  await replay(late);
+  checkLinks(after.source);
+  await compare(late, early);
+  await compare(late, { ...early, archiveId: 'replaced' });
+  checkLinks();
+  await compare(late, early);
+  select.value = before.source;
+  select.onchange();
+  checkLinks();
+  await replay({ ok: true, archiveId: 'original', forecastNotice: { ...before, notice: 'Metadata only' } });
+  checkLinks(before.source);
+});
+
+test('displays the archived notice without linking an unrecognized document location', async () => {
+  for (const source of ['saved.xml', 'https://example.invalid/data/name.xml',
+    reportBase.replace('https:', 'http:') + 'name.xml', reportBase + '../name.xml',
+    reportBase + 'name.xml?other', reportBase + 'name.xml#note', reportBase + 'nested/name.xml']) {
+    const notice = { ...report, source };
+    const { select, get, replay } = await openConsole([notice]);
+    select.value = source;
+    select.onchange();
+    await replay({ ok: true, archiveId: 'original', forecastNotice: { ...notice, notice: 'Metadata only' } });
+    assert.equal(get('bulletin-detail').hidden, false);
+    assert.equal(get('forecast-origin').hidden, true);
+    assert.equal(get('forecast-link').href, undefined);
+  }
+});
 
 test('filters periods by start date in Japan, with partial days across the year boundary', async () => {
   const { select, get, replay, lastRequest } = await openConsole([previous]);

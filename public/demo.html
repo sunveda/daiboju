@@ -72,7 +72,7 @@
   <p id="status" class="muted" role="status" aria-live="polite"></p>
 
   <p id="bulletin-detail" hidden></p>
-  <p id="forecast-origin" hidden><a id="forecast-link" target="_blank" rel="noopener">Open archived JMA source XML</a></p>
+  <p id="forecast-origin" hidden><a id="forecast-link" target="_blank" rel="noopener noreferrer">Open selected JMA bulletin (XML)</a></p>
 
   <section class="card forecast" id="forecast" hidden>
     <h2>Typhoon wind forecast</h2>
@@ -81,6 +81,7 @@
     <div id="wind-comparison" hidden>
       <h3>Changes from the preceding saved bulletin</h3>
       <p id="wind-baseline" class="small muted"></p>
+      <p id="wind-origin" hidden><a id="wind-link" target="_blank" rel="noopener noreferrer">Open earlier JMA bulletin (XML)</a></p>
       <p id="wind-counts"></p>
       <table id="wind-changes"><caption>Changed three-hour periods (JST)</caption>
         <thead><tr><th scope="col">Period</th><th scope="col">Earlier</th><th scope="col">Selected</th></tr></thead>
@@ -395,7 +396,8 @@ for (const [key, label] of Object.entries(scenarios)) {
 
 function clearResults() {
   activeFollowedReplay = null;
-  $('forecast-origin').hidden = true;
+  showForecastSource(null);
+  showForecastSource(null, 'wind');
   $('forecast').hidden = true;
   $('forecast-periods').open = false;
   $('forecast-day').onchange = null;
@@ -414,10 +416,14 @@ function formatJst(value) {
   return jstClock.format(new Date(value));
 }
 
-function showForecastSource(source) {
-  if (!source) return;
-  $('forecast-link').href = safeLink(source);
-  $('forecast-origin').hidden = false;
+function showForecastSource(source, prefix = 'forecast') {
+  // Match the archive collector's REPORT_URL. A saved label alone is not a trusted link.
+  const valid = typeof source === 'string' &&
+    /^https:\/\/www\.data\.jma\.go\.jp\/developer\/xml\/data\/[A-Za-z0-9_-]+\.xml$/.test(source);
+  const link = $(prefix + '-link');
+  if (valid) link.href = source;
+  else link.removeAttribute('href');
+  $(prefix + '-origin').hidden = !valid;
 }
 
 function showForecast(forecast) {
@@ -503,6 +509,7 @@ function showWindChanges(earlier, selected) {
   $('wind-differences').replaceChildren(...rows);
   $('wind-changes').hidden = !rows.length;
   $('wind-comparison').hidden = false;
+  showForecastSource(earlier.source, 'wind');
 }
 
 async function run(scenario, button, selection = {}, issue = null, prior = null) {
@@ -576,6 +583,7 @@ async function run(scenario, button, selection = {}, issue = null, prior = null)
     }
   } catch (err) {
     if (followedReplay && activeFollowedReplay !== followedReplay) return;
+    if (scenario === 'jma-local-typhoon-history') clearResults();
     $('status').textContent = `Error: ${err.message}`;
   } finally {
     document.querySelectorAll('.scen button, .scen select').forEach((b) => (b.disabled = false));
