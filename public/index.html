@@ -6,11 +6,11 @@
 <title>Daiboju · Disaster alerts in your language</title>
 <meta name="description" content="When an earthquake, tsunami, typhoon or flood hits Japan, Daiboju tells you what to do, in your language. No account. No tracking.">
 <meta name="theme-color" content="#c8201a">
-<link rel="manifest" href="manifest.webmanifest">
-<script>
-if (new URLSearchParams(location.search).has('drill')) {
-  document.querySelector('link[rel="manifest"]').href = 'drill.webmanifest';
-}
+<script id="install-manifest">
+  const manifest = document.createElement('link');
+  manifest.rel = 'manifest';
+  manifest.href = new URLSearchParams(location.search).has('drill') ? 'drill.webmanifest' : 'manifest.webmanifest';
+  document.head.append(manifest);
 </script>
 <link rel="icon" type="image/svg+xml" href="icon.svg">
 <link rel="apple-touch-icon" href="apple-touch-icon.png">
@@ -62,8 +62,16 @@ if (new URLSearchParams(location.search).has('drill')) {
       <span class="num" aria-hidden="true">3</span>
       <legend class="label" style="float:left;padding:0">How to reach you</legend>
       <div class="channels" id="channels"></div>
-      <p id="installPush" class="small" hidden>For browser alerts on iPhone or iPad (iOS or iPadOS 16.4 or later), open this page in Safari. Tap Share and choose Add to Home Screen. If shown, turn on Open as Web App, then tap Add. Open Daiboju from its new icon, select Browser and tap Turn on alerts.</p>
     </fieldset>
+
+    <details id="iosPushHelp" hidden>
+      <summary>Set up browser alerts on iPhone or iPad</summary>
+      <ol>
+        <li>On iOS or iPadOS 16.4 or later, open this page in Safari. Tap Share, then Add to Home Screen.</li>
+        <li>If you see Open as Web App, turn it on. Tap Add.</li>
+        <li>Open Daiboju from the Home Screen, select your area and Browser, then tap Turn on alerts. Allow notifications when prompted.</li>
+      </ol>
+    </details>
 
     <div id="contactBox" hidden style="margin-top:14px">
       <label for="contact" id="contactLabel" class="sr">Contact</label>
@@ -92,8 +100,10 @@ if (new URLSearchParams(location.search).has('drill')) {
 </main>
 
 <script type="module">
-import { browserPushSetup, subscribeBrowserPush } from './browser-push.js';
+import { browserAlertSetup, subscribeBrowserPush } from './browser-alerts.js';
+import { confirmsSignup, lineCodeExpiresAt } from './signup-confirmation.js';
 const $ = (id) => document.getElementById(id);
+
 const API = window.DAIBOJU_API || '';
 const params = new URLSearchParams(location.search);
 // Launch gate: until the privacy policy covers Daiboju, only drill opt-ins (?drill=1) are possible.
@@ -132,8 +142,8 @@ $('pref').add(new Option('Choose your prefecture', ''));
 for (const p of cfg.prefectures) $('pref').add(new Option(`${p.en} · ${p.ja}`, p.code, false, p.code === '13' && params.has('drill')));
 
 // Channels: hide the ones the server has not configured, unless running in dry-run mode.
-const pushSetup = browserPushSetup(window, cfg);
-$('installPush').hidden = pushSetup !== 'install';
+const pushSetup = browserAlertSetup(cfg, { navigator, window });
+$('iosPushHelp').hidden = pushSetup !== 'install';
 let first = true;
 for (const [key, c] of Object.entries(CH)) {
   // Browser push cannot even be simulated without the server's VAPID key (the browser needs it to
@@ -141,7 +151,7 @@ for (const [key, c] of Object.entries(CH)) {
   const needs = { webpush: pushSetup === 'ready', line: Boolean(cfg.lineAddUrl) };
   const available = (cfg.channels[key] || cfg.dryRun) && (needs[key] ?? true);
   const id = `ch-${key}`;
-  const hint = key === 'webpush' && pushSetup === 'install' ? 'Home Screen required' : 'Soon';
+  const hint = key === 'webpush' && pushSetup === 'install' ? 'Home Screen app' : 'Soon';
   $('channels').insertAdjacentHTML('beforeend',
     `<input type="radio" name="ch" id="${id}" value="${key}" ${available ? '' : 'disabled'} ${available && first ? 'checked' : ''}>
      <label for="${id}"><svg class="i" aria-hidden="true"><use href="icons.svg#${c.icon}"/></svg>${c.label}${available ? '' : `<small>${hint}</small>`}</label>`);
@@ -159,15 +169,33 @@ if (params.has('drill')) { $('drillBox').hidden = false; $('drill').checked = tr
 
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
 const httpsUrl = (u) => { try { const x = new URL(u); return x.protocol === 'https:' ? x.href : null; } catch { return null; } };
-const show = (html, err = false) => ($('result').innerHTML = `<div class="notice ${err ? 'err' : ''}">${html}</div>`);
+let lineDeadline = 0;
+let lineTimer;
+function show(html, err = false) {
+  clearTimeout(lineTimer);
+  lineDeadline = 0;
+  $('result').innerHTML = `<div class="notice ${err ? 'err' : ''}">${html}</div>`;
+}
+function showExpiredCode() {
+  show('This LINE code has expired. Submit the form again if you need a new code.');
+}
+function checkLineDeadline() {
+  if (lineDeadline && Date.now() >= lineDeadline) showExpiredCode();
+}
+window.addEventListener('pageshow', checkLineDeadline);
+document.addEventListener('visibilitychange', checkLineDeadline);
 
 $('form').addEventListener('submit', async (e) => {
   e.preventDefault();
+  if ($('submit').disabled) return;
   const ch = channel();
   const body = { channel: ch, lang: $('lang').value, pref: $('pref').value, drill: $('drill').checked };
   if (!body.pref) return show('Please choose your prefecture. · 地域を選択してください。', true);
   if (!ch) return show('No delivery method is available yet.', true);
+  const submittedPrefecture = $('pref').selectedOptions[0].text;
+  const submittedLanguage = $('lang').selectedOptions[0].text;
   $('submit').disabled = true;
+  show(ch === 'line' ? 'Requesting your LINE code…' : 'Saving your alert preferences…');
   try {
     if (ch === 'webpush') {
       const sub = await subscribeBrowserPush(window, cfg.vapidPublicKey);
@@ -180,10 +208,12 @@ $('form').addEventListener('submit', async (e) => {
         if (body.contact.startsWith('0')) body.contact = '+81' + body.contact.slice(1);
       }
     }
+    const requestedAt = Date.now();
     const res = await fetch(API + '/api/subscribe', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body), signal: AbortSignal.timeout(15000) })
       .catch((e) => { throw new Error(e.name === 'TimeoutError' ? 'The alert service did not answer. Please try again in a moment.' : 'Could not reach the alert service. Please try again.'); });
-    const data = await res.json();
-    if (!res.ok) throw new Error(data.error || 'Something went wrong');
+    const data = await res.json().catch(() => null);
+    if (!res.ok) throw new Error(data?.error || 'Something went wrong');
+    if (!confirmsSignup(data, ch)) throw new Error('Could not confirm your sign-up. Please try again.');
     if (ch === 'webpush') {
       try {
         const cache = await caches.open('daiboju');
@@ -191,12 +221,24 @@ $('form').addEventListener('submit', async (e) => {
         await cache.put('push-registration', new Response(JSON.stringify({ api: new URL(API || '.', location.href).href.replace(/\/$/, ''), lang: body.lang, pref: body.pref, drill: body.drill })));
       } catch { /* renewal is best-effort */ }
     }
+    const drillSummary = body.drill ? 'Drill messages included.' : 'Drill messages off.';
+    const deliveryNote = cfg.dryRun === true ? ' Alert delivery is simulated.' :
+      cfg.dryRun === false ? '' : ' Live alert delivery is unconfirmed.';
     if (ch === 'line') {
-      show(`<strong>One more step.</strong> Send this code to Daiboju on LINE within 15 minutes:
+      const expiresAt = lineCodeExpiresAt(data, requestedAt);
+      const remaining = expiresAt - Date.now();
+      if (remaining <= 0) return showExpiredCode();
+      const deadline = new Date(expiresAt);
+      show(`<strong>One more step.</strong> To link your preferences for ${esc(submittedPrefecture)}, in ${esc(submittedLanguage)}, send this code to Daiboju on LINE before <time datetime="${deadline.toISOString()}">${esc(deadline.toLocaleTimeString())}</time>:
         <div class="code">${esc(data.code)}</div>
+        <p>${drillSummary}${deliveryNote}</p>
         ${httpsUrl(data.lineAddUrl) ? `<a class="btn safe" href="${esc(httpsUrl(data.lineAddUrl))}" target="_blank" rel="noopener">Open LINE · LINEを開く</a>` : '<span class="small muted">(LINE account link not configured yet)</span>'}`);
+      lineDeadline = expiresAt;
+      lineTimer = setTimeout(() => {
+        if (lineDeadline === expiresAt) showExpiredCode();
+      }, remaining);
     } else {
-      show(`<strong>You're set.</strong> Alerts for ${esc($('pref').selectedOptions[0].text)}, in ${esc($('lang').selectedOptions[0].text)}.
+      show(`<strong>Preferences saved.</strong> Alerts for ${esc(submittedPrefecture)}, in ${esc(submittedLanguage)}. ${drillSummary}${deliveryNote}
         <br><a class="small" href="${esc(API)}/api/unsubscribe?id=${encodeURIComponent(data.id)}&t=${encodeURIComponent(data.unsubToken)}">Delete my data</a>`);
     }
   } catch (err) {

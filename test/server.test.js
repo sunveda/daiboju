@@ -3,6 +3,7 @@ import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
+import { runInNewContext } from 'node:vm';
 
 process.env.CHANNELS_DRY_RUN = '1';
 process.env.DATA_KEY = randomBytes(32).toString('base64');
@@ -27,6 +28,27 @@ test('serves pages with clean URLs and health', async () => {
   assert.match(go.headers.get('content-type'), /text\/html/);
   assert.equal((await fetch(`${base}/sw.js`)).headers.get('cache-control'), 'no-cache');
   assert.deepEqual(await (await fetch(`${base}/health`)).json(), { ok: true, listener: 'off' });
+});
+
+test('the served signup page selects exactly one manifest without copying invitation parameters', async () => {
+  const page = await (await fetch(base + '/')).text();
+  const script = page.match(/<script id="install-manifest">([\s\S]*?)<\/script>/)?.[1];
+  assert.ok(script);
+  assert.doesNotMatch(page, /<link\b[^>]*rel=["']manifest["']/i);
+  for (const [search, expected] of [
+    ['', 'manifest.webmanifest'],
+    ['?other=drill', 'manifest.webmanifest'],
+    ['?drill', 'drill.webmanifest'],
+    ['?invite=example&drill=1', 'drill.webmanifest'],
+  ]) {
+    const links = [];
+    const document = {
+      createElement(tag) { assert.equal(tag, 'link'); return {}; },
+      head: { append(link) { links.push(link); } },
+    };
+    runInNewContext(script, { location: { search }, URLSearchParams, document });
+    assert.deepEqual(links, [{ rel: 'manifest', href: expected }]);
+  }
 });
 
 test('the installable drill opens drill sign-up under the same deployment directory', async () => {

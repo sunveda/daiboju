@@ -1,6 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { browserPushSetup, subscribeBrowserPush } from '../public/browser-push.js';
+import { browserAlertSetup, subscribeBrowserPush } from '../public/browser-alerts.js';
+const browserPushSetup = (window, cfg) => browserAlertSetup(cfg, { navigator: window.navigator, window });
 
 const config = { vapidPublicKey: 'AQID', channels: { webpush: true }, dryRun: false };
 function browser(standalone, displayMode = false) {
@@ -8,7 +9,7 @@ function browser(standalone, displayMode = false) {
     navigator: { standalone, serviceWorker: {} },
     matchMedia: () => ({ matches: displayMode }),
     PushManager: class {},
-    Notification: { requestPermission: () => Promise.resolve('granted') },
+    Notification: { permission: 'default', requestPermission: () => Promise.resolve('granted') },
   };
 }
 
@@ -41,7 +42,7 @@ test('asks on the submit gesture and waits for an active worker before subscribi
   assert.deepEqual(calls, ['permission', 'sw.js', 'subscribe']);
   for (const permission of ['default', 'denied']) {
     b.Notification.requestPermission = async () => permission;
-    await assert.rejects(subscribeBrowserPush(b, config.vapidPublicKey), /blocked/);
+    await assert.rejects(subscribeBrowserPush(b, config.vapidPublicKey), /blocked|still off/);
     assert.deepEqual(calls, ['permission', 'sw.js', 'subscribe']);
   }
 });

@@ -11,12 +11,16 @@ permissions:
 jobs:
   test:
     runs-on: ubuntu-24.04
+    env:
+      CHANNELS_DRY_RUN: '1'
+      LISTENER: '0'
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
       - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
         with:
           node-version: 22
           package-manager-cache: false
+      - run: npm ci
       - name: Run application tests
         run: npm test
       - name: Verify saved JMA bulletins
@@ -33,3 +37,51 @@ jobs:
             exit 1
           fi
           grep -q '^Error: DATA_KEY is not set' "$RUNNER_TEMP/startup.log"
+      - name: Build and start the production container
+        run: |
+          docker build --tag daiboju:ci .
+          export DATA_KEY="$(openssl rand -base64 32)"
+          container=$(docker run --detach --network none --env DATA_KEY --env LISTENER --env CHANNELS_DRY_RUN daiboju:ci)
+          trap 'docker rm --force "$container" >/dev/null' EXIT
+          for attempt in {1..15}; do
+            if docker exec "$container" node --input-type=module -e '
+              const response = await fetch("http://127.0.0.1:8080/health");
+              const health = await response.json();
+              if (!response.ok || health.ok !== true || health.listener !== "off") process.exit(1);
+            '; then
+              break
+            fi
+            if [ "$attempt" = 15 ]; then
+              docker logs "$container"
+              exit 1
+            fi
+            sleep 1
+          done
+          docker exec -i "$container" node --input-type=module <<'NODE'
+          import assert from 'node:assert/strict';
+          const page = await fetch('http://127.0.0.1:8080/');
+          assert.equal(page.status, 200);
+          const html = await page.text();
+          const modulePaths = Array.from(html.matchAll(/\bfrom\s+['"](\.\/[^'"]+\.js)['"]/g), match => match[1]);
+          async function loadSignupModule(path) {
+            assert.ok(modulePaths.includes(path), `Signup page must import ${path}`);
+            const response = await fetch(new URL(path, page.url));
+            assert.equal(response.status, 200);
+            assert.match(response.headers.get('content-type') ?? '', /javascript/);
+            const code = Buffer.from(await response.arrayBuffer()).toString('base64');
+            return import('data:text/javascript;base64,' + code);
+          }
+          const { browserAlertSetup, subscribeBrowserPush } = await loadSignupModule('./browser-alerts.js');
+          assert.equal(typeof subscribeBrowserPush, 'function');
+          const drill = await fetch(new URL('./drill.webmanifest', page.url));
+          assert.equal(drill.status, 200);
+          assert.equal((await drill.json()).start_url, './?drill=1');
+          const iosSafari = {
+            navigator: { userAgent: 'iPhone' },
+            window: { matchMedia: () => ({ matches: false }) }
+          };
+          assert.equal(browserAlertSetup({ vapidPublicKey: 'fixture', channels: { webpush: true } }, iosSafari), 'install');
+          const { confirmsSignup } = await loadSignupModule('./signup-confirmation.js');
+          assert.equal(confirmsSignup({ ok: true, channel: 'line', code: '012345' }, 'line'), true);
+          assert.equal(confirmsSignup({ ok: true, channel: 'line' }, 'line'), false);
+          NODE
