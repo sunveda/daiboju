@@ -1,9 +1,11 @@
+import { randomBytes } from 'node:crypto';
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 
 process.env.CHANNELS_DRY_RUN = '1';
+process.env.DATA_KEY = randomBytes(32).toString('base64');
 process.env.ALLOWED_ORIGINS = 'https://sunveda.tech';
 const { createServer } = await import('../server.mjs');
 
@@ -19,6 +21,9 @@ test('serves pages with clean URLs and health', async () => {
   assert.equal((await fetch(`${base}/`)).status, 200);
   const go = await fetch(`${base}/go`);
   assert.equal(go.status, 200);
+  assert.equal(go.headers.get('referrer-policy'), 'no-referrer');
+  assert.equal(go.headers.get('x-content-type-options'), 'nosniff');
+  assert.equal(go.headers.get('permissions-policy'), 'geolocation=(self), camera=(), microphone=()');
   assert.match(go.headers.get('content-type'), /text\/html/);
   assert.equal((await fetch(`${base}/sw.js`)).headers.get('cache-control'), 'no-cache');
   assert.deepEqual(await (await fetch(`${base}/health`)).json(), { ok: true, listener: 'off' });

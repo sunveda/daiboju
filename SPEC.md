@@ -39,12 +39,12 @@ Foreign residents, tourists, students and workers in Japan who cannot read Japan
  JMA (Japan Meteorological Agency)
    │  official earthquake / tsunami / EEW data
    ▼
- P2P地震情報 (api.p2pquake.net)  ──WebSocket──►  worker/listener.mjs   (Google Cloud Run, always on)
+ P2P地震情報 (api.p2pquake.net)  ──WebSocket──►  worker/p2p.mjs   (Google Cloud Run, always on)
                                  ◄─poll /history while socket is down      │
-                                                                           │ POST /api/ingest  (Bearer INGEST_SECRET)
+                                                                           │ direct ingest (same process)
  JMA XML weather feed (TODO §12.1) ──► adapter ──────────────────────────► │
                                                                            ▼
- ┌──────────────────────────── Vercel (this repo) ───────────────────────────────┐
+ ┌──────────────────────────── Cloud Run (this repo) ────────────────────────────┐
  │ /api/ingest → fromP2P() → events → pipeline.handleEvents()                     │
  │      stage 1: templates.stage1Text()            ──► channels.send() ─┐         │
  │      stage 2: decideAction() → argon.argonGuidance() (per pref×lang) │         │
@@ -60,7 +60,7 @@ Foreign residents, tourists, students and workers in Japan who cannot read Japan
    sub:*, area:*, lookup:*, evt:*, guide:*…    GSI evacuation-site tiles + Google Maps directions link
 ```
 
-On **Cloud Run** (the primary deployment) the listener runs inside the same always-on service as the API (`server.mjs`, `LISTENER=1`, min/max instances 1, CPU always allocated) and calls the ingest code directly. On Vercel, functions can't hold a WebSocket, so `worker/listener.mjs` runs separately and POSTs to `/api/ingest`.
+On **Cloud Run** (the primary deployment) the listener runs inside the same always-on service as the API (`server.mjs`, `LISTENER=1`, min/max instances 1, CPU always allocated) and calls the ingest code directly. A standalone listener can instead POST to `/api/ingest` when the in-process listener is disabled.
 
 ---
 
@@ -95,7 +95,7 @@ worker/
   listener.mjs      P2P WebSocket → /api/ingest, with polling fallback and /healthz (standalone worker only; the Cloud Run service uses /health)
   Dockerfile        for Cloud Run
 scripts/
-  dev.mjs           local server that mimics Vercel (no dependencies)
+  dev.mjs           local entry point for server.mjs
   keys.mjs          generates DATA_KEY, secrets and a VAPID key pair
 test/
   pipeline.test.js  node:test suite (no network)
@@ -233,8 +233,8 @@ Changing this table is a **safety decision**: get it reviewed by someone with di
 
 ```bash
 npm install            # only web-push
-npm test               # 10 tests, no network
-npm run keys           # prints secrets + VAPID pair → .env.local and Vercel
+npm test               # offline suite
+npm run keys           # prints secrets + VAPID pair → .env.local
 npm run dev            # http://localhost:3000   (drill secret defaults to "drill")
 ```
 
@@ -243,13 +243,11 @@ Local check: open `/?drill=1`, sign up any email, open `/demo`, enter the drill 
 ### Deploy
 **Primary: Google Cloud Run** — one always-on service (`server.mjs`) serves the pages and API and runs the P2P listener in-process (`LISTENER=1`). From Cloud Shell: `./scripts/deploy-cloudrun.sh`. Full steps, secrets and channel setup: **[DEPLOY.md](DEPLOY.md)**.
 
-Alternative: Vercel runs the same `api/` handlers (`vercel.json`), with `worker/listener.mjs` deployed separately because Vercel can't hold a WebSocket.
-
 ### Hosting the pages on sunveda.tech
 The pages in `public/` are path-relative and read the API origin from `public/config.js`.
-The same files are served at **https://sunveda.tech/app/daiboju/** (GitHub Pages, repo `sunveda/sunveda.tech`, folder `app/daiboju/`) with a `config.js` that points at the Vercel deployment.
-- Vercel env: `BASE_URL` = the Vercel URL (unsubscribe links), `PUBLIC_URL=https://sunveda.tech/app/daiboju` (links in messages).
-- `vercel.json` allows CORS from `https://sunveda.tech` for the browser-facing endpoints (`config`, `subscribe`, `unsubscribe`, `guidance`, `drill`). `ingest` and `line-webhook` stay server-to-server.
+The same files are served at **https://sunveda.tech/app/daiboju/** (GitHub Pages, repo `sunveda/sunveda.tech`, folder `app/daiboju/`) with a `config.js` that points at the Cloud Run service.
+- Cloud Run env: `BASE_URL` = the Cloud Run service URL (unsubscribe links), `PUBLIC_URL=https://sunveda.tech/app/daiboju` (links in messages).
+- `server.mjs` allows CORS from `https://sunveda.tech` for the browser-facing endpoints (`config`, `subscribe`, `unsubscribe`, `guidance`, `drill`). `ingest` and `line-webhook` stay server-to-server.
 - **Launch gate:** `window.DAIBOJU_SIGNUP_OPEN` in `config.js`. The sunveda.tech copy sets it to `false` until that site's privacy policy covers Daiboju; the page then shows "Sign-up opens soon" and sends nothing.
 - **Sync:** after changing `public/`, copy every file except `config.js` into `sunveda.tech/app/daiboju/` and open a PR there (assigned to `sunveda`, footer version updated).
 
@@ -259,7 +257,7 @@ The same files are served at **https://sunveda.tech/app/daiboju/** (GitHub Pages
 
 | Time | Person A | Person B |
 |---|---|---|
-| 0–15 | Deploy to Vercel, add Upstash, set env | Get Gemini key, run `npm test`, check §7 "verify" items with one drill |
+| 0–15 | Deploy to Cloud Run, add Upstash, set env | Get Gemini key, run `npm test`, check §7 "verify" items with one drill |
 | 15–45 | §12.3 web push end to end on both phones | §12.1 JMA weather adapter OR polish Argon prompt across 5 languages |
 | 45–70 | Cloud Run listener live | Translate sign-up page UI (§12.5) |
 | 70–90 | Rehearse the 60-second demo | |

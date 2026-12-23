@@ -18,7 +18,7 @@ export function GET() {
   }, 200, { 'Cache-Control': 'no-store' }); // dryRun and signupOpen must reflect the current mode
 }
 
-// CORS preflight for the pages hosted at sunveda.tech/app/daiboju (headers come from vercel.json).
+// CORS preflight for the pages hosted at sunveda.tech/app/daiboju (headers come from server.mjs).
 export function OPTIONS() {
   return new Response(null, { status: 204 });
 }

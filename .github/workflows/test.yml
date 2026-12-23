@@ -21,3 +21,15 @@ jobs:
         run: npm test
       - name: Verify saved JMA bulletins
         run: python3 -m unittest discover -s scripts -p 'test_*.py' -v
+      - name: Check the production entry point without a contact key
+        env:
+          NODE_ENV: production
+          K_SERVICE: daiboju
+          PORT: 0
+        run: |
+          unset DATA_KEY
+          if timeout 10 node server.mjs > "$RUNNER_TEMP/startup.log" 2>&1; then
+            echo "The service should reject a missing contact key" >&2
+            exit 1
+          fi
+          grep -q '^Error: DATA_KEY is not set' "$RUNNER_TEMP/startup.log"

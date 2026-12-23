@@ -35,7 +35,7 @@ export async function GET(request) {
   }, 200, { 'Cache-Control': 'public, max-age=30' });
 }
 
-// CORS preflight for the pages hosted at sunveda.tech/app/daiboju (headers come from vercel.json).
+// CORS preflight for the pages hosted at sunveda.tech/app/daiboju (headers come from server.mjs).
 export function OPTIONS() {
   return new Response(null, { status: 204 });
 }
