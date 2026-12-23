@@ -18,7 +18,8 @@
   #follow-choices { display: grid; gap: 8px; margin-bottom: 8px; min-width: 0; }
   #follow-choices select { margin-bottom: 0; min-width: 0; }
   #follow-position { margin: 0; }
-  #follow-navigation { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 12rem), 1fr)); gap: 8px; }
+  #follow-navigation, .wind-navigation { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 12rem), 1fr)); gap: 8px; }
+  .wind-navigation { margin-bottom: 8px; }
   .scen .btn { margin: 0; text-align: left; justify-content: flex-start; }
   .lanes { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; }
   @media (max-width: 760px) { .lanes { grid-template-columns: 1fr; } }
@@ -262,12 +263,43 @@ for (const [key, label] of Object.entries(scenarios)) {
         select.add(new Option([formatJst(r.issuedAt) + ' JST', r.storm, r.eventId, r.serial && ('#' + r.serial),
           r.status, r.infoType].filter(Boolean).join(' · '), r.source));
       }
-      select.onchange = () => { clearResults(); $('status').textContent = ''; };
+      const position = Object.assign(document.createElement('p'), { className: 'small', role: 'status', hidden: true });
+      const navigation = Object.assign(document.createElement('div'), { className: 'wind-navigation', hidden: true });
+      const step = textContent => Object.assign(document.createElement('button'),
+        { className: 'btn ghost', type: 'button', textContent, hidden: true });
+      const previous = step('Previous for this event');
+      const next = step('Next for this event');
+      navigation.append(previous, next);
+      function move(report) {
+        if (!report) return;
+        select.value = report.source;
+        select.onchange();
+        select.focus();
+      }
+      select.onchange = () => {
+        clearResults();
+        $('status').textContent = '';
+        const current = windHistory.reports.find(r => r.source === select.value);
+        // Preserve archive order, including corrections with the same serial. Keep exercises separate.
+        const related = current?.eventId?.trim() && current.status?.trim()
+          ? windHistory.reports.filter(r => r.eventId === current.eventId && r.status === current.status)
+          : [];
+        const index = related.indexOf(current);
+        previous.hidden = index <= 0;
+        next.hidden = index < 0 || index + 1 >= related.length;
+        previous.onclick = () => move(related[index - 1]);
+        next.onclick = () => move(related[index + 1]);
+        navigation.hidden = previous.hidden && next.hidden;
+        position.hidden = !current;
+        position.textContent = !current ? '' : index < 0
+          ? 'Event ID or publication status unavailable. Choose another bulletin from the list.'
+          : `Saved bulletin ${index + 1} of ${related.length} for ${current.eventId} (${current.status}) in this period. The archive may have gaps.`;
+      };
       b.onclick = () => {
         if (!select.value) { select.focus(); $('status').textContent = 'Choose a bulletin first.'; return; }
         run(key, b, {bulletinId: select.value, archiveId: windHistory.archiveId});
       };
-      group.append(select, b);
+      group.append(select, position, navigation, b);
     }
     $('scen').append(group);
   } else if (forecastAreas[key]) {
