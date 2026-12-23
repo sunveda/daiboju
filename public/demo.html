@@ -101,6 +101,10 @@ const { scenarios, bulletins = {}, municipalTimelines = {}, forecastAreas = {}, 
   $('status').textContent = `The Daiboju API is not reachable (${err.message}). Drills need a deployed API.`;
   return { scenarios: {} };
 });
+function sameIssue(expected, actual) {
+  return !!expected && !!actual && actual.id === expected.id && actual.issuedAt === expected.issuedAt &&
+    actual.status === expected.status && actual.level === expected.level;
+}
 let activeFollowedReplay = null;
 let followExpired = false;
 function expireFollow() {
@@ -137,7 +141,7 @@ if (municipalFollow) {
       (newer === 0 ? 'Latest saved bulletin' : newer + ' newer saved bulletin' + (newer === 1 ? '' : 's'));
   }
   let loading = false;
-  let displayedIds = '';
+  let displayed = [];
   $('follow-archive').hidden = false;
   $('follow-heading').textContent = `Following saved ${municipalFollow.hazard} bulletins · ${municipalFollow.areaCode}`;
   summary.textContent = 'Reading the local archive…';
@@ -159,8 +163,8 @@ if (municipalFollow) {
       if (!municipalFollow.followId || data.followId !== municipalFollow.followId ||
           data.hazard !== municipalFollow.hazard || data.areaCode !== municipalFollow.areaCode) return expireFollow();
       const rows = data.bulletins;
-      const ids = rows.map(row => row.id).join(',');
-      if (ids !== displayedIds) {
+      if (new Set(rows.map(row => row.id)).size !== rows.length) throw new Error('Ambiguous bulletin');
+      if (rows.length !== displayed.length || rows.some((row, index) => !sameIssue(row, displayed[index]))) {
         const previous = select.value;
         select.replaceChildren(new Option('Choose a saved bulletin', ''));
         for (const row of rows) {
@@ -169,15 +173,15 @@ if (municipalFollow) {
         }
         select.value = rows.some(row => row.id === previous) ? previous : '';
       }
-      if (activeFollowedReplay && !rows.some(row => row.id === activeFollowedReplay.id)) invalidateReplay();
-      displayedIds = ids;
+      if (activeFollowedReplay && !rows.some(row => sameIssue(activeFollowedReplay.issue, row))) invalidateReplay();
+      displayed = rows;
       updatePosition();
       $('follow-choices').hidden = !rows.length;
       summary.textContent = `${data.municipality ?? data.areaCode} · ${data.start} to ${data.end} JST · ${rows.length} saved for this area · ${data.pendingDownloads} pending for this product · checked ${formatJst(Date.now())} JST`;
     } catch {
       if (followExpired) return;
       invalidateReplay();
-      displayedIds = '';
+      displayed = [];
       select.replaceChildren();
       updatePosition();
       $('follow-choices').hidden = true;
@@ -204,8 +208,9 @@ if (municipalFollow) {
   };
   latest.onclick = () => selectSaved(select.options.length - 1);
   $('follow-replay').onclick = () => {
-    if (!select.value) { select.focus(); return; }
-    run('jma-follow-municipality', $('follow-replay'), { bulletinId: select.value, followId: municipalFollow.followId });
+    const issue = displayed.find(row => row.id === select.value);
+    if (!issue) { select.focus(); return; }
+    run('jma-follow-municipality', $('follow-replay'), { bulletinId: issue.id, followId: municipalFollow.followId }, issue);
   };
   refresh();
   setInterval(refresh, 60000);
@@ -346,10 +351,10 @@ function showForecast(forecast) {
   $('status').textContent = forecast.source ? 'Historical issuance · later bulletins may revise these values · 0 alerts sent' : 'Archived forecast preview · 0 alerts sent';
 }
 
-async function run(scenario, button, selection = {}) {
+async function run(scenario, button, selection = {}, issue = null) {
   document.querySelectorAll('.scen button, .scen select').forEach((b) => (b.disabled = true));
   clearResults();
-  const followedReplay = scenario === 'jma-follow-municipality' ? { id: selection.bulletinId } : null;
+  const followedReplay = scenario === 'jma-follow-municipality' ? { issue } : null;
   activeFollowedReplay = followedReplay;
   $('status').textContent = `Running “${button.textContent}”…`;
   try {
@@ -358,6 +363,12 @@ async function run(scenario, button, selection = {}) {
     if (followedReplay && activeFollowedReplay !== followedReplay) return;
     if (followedReplay && res.status === 409) return expireFollow();
     if (!res.ok) throw new Error(r.error);
+    if (followedReplay && (r?.ok !== true || r.forecastNotice || r.forecast ||
+        !sameIssue(followedReplay.issue, r.bulletin) || r.bulletin.municipality?.code !== municipalFollow.areaCode)) {
+      activeFollowedReplay = null;
+      $('status').textContent = 'Replay result did not match the selected bulletin. Refresh the archive before trying again.';
+      return;
+    }
     if (r.forecastNotice) {
       const f = r.forecastNotice;
       $('alert-lanes').hidden = true;
