@@ -11,7 +11,7 @@ from contextlib import closing
 from datetime import date
 from pathlib import Path
 
-from archive_jma import BASE, FEEDS, capture, drill_history, open_archive
+from archive_jma import BASE, FEEDS, capture, drill_history, open_archive, weather_queue_snapshot
 from build_jma_rain_drill import PRODUCTS
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -22,6 +22,24 @@ DAY = date(2026, 11, 27)
 
 
 class ArchiveDrillTests(unittest.TestCase):
+    def test_retry_totals_and_documents_share_one_product_snapshot(self):
+        rain = PRODUCTS["rain"][0]
+        with closing(open_archive(":memory:")) as db:
+            db.executemany("INSERT INTO entries(feed,title,url,attempted) VALUES('weather',?,?,?)", [
+                (rain, "saved", 12), (rain, "retry", 34.25), (rain, "new", 0),
+                (rain, "another", 68),
+                (PRODUCTS["landslide"][0], "other", 1),
+            ])
+            db.execute("INSERT INTO reports VALUES('saved',?)", (b"saved",))
+            documents, pending, retries, oldest = weather_queue_snapshot(db, rain)
+            db.execute("INSERT INTO reports VALUES('retry',?)", (b"recovered",))
+            self.assertEqual((pending, retries, oldest, list(documents)), (3, 2, 34.25, [("saved", b"saved")]))
+            self.assertEqual(weather_queue_snapshot(db, rain)[1:], (2, 1, 68))
+            db.execute("INSERT INTO reports VALUES('another',?)", (b"second",))
+            documents, pending, retries, oldest = weather_queue_snapshot(db, rain)
+            self.assertEqual((pending, retries, oldest, list(documents)),
+                             (1, 0, None, [("another", b"second"), ("retry", b"recovered"), ("saved", b"saved")]))
+
     def test_collected_products_replay_the_published_lifecycles(self):
         reports = {RAIN: (FIXTURES / RAIN).read_bytes()}
         for filename in ("nago-landslide.zip", "nago-rain-followups.zip"):
@@ -51,6 +69,7 @@ class ArchiveDrillTests(unittest.TestCase):
                     "drill-history", path, hazard, CODE, DAY.isoformat(), "2026-11-28"])
                 result = json.loads(output)
                 self.assertEqual((result.pop("pendingDownloads"), result.pop("unlistedReports")), (0, 0))
+                self.assertEqual(result.pop("retryPending"), 0)
                 listing = json.loads(subprocess.check_output([sys.executable, ROOT / "scripts/archive_jma.py",
                     "drill-areas", path, hazard, DAY.isoformat(), "2026-11-28"]))
                 self.assertEqual(listing["pendingDownloads"], 0)
@@ -85,7 +104,7 @@ class ArchiveDrillTests(unittest.TestCase):
             self.assertEqual((result["pendingDownloads"], result["unlistedReports"]), (1, 1))
             self.assertEqual([r["issuedAt"] for r in result["bulletins"]], ["2026-11-26T15:00:00Z"])
             empty = drill_history(db, "rain", "0123456", DAY, DAY, allow_empty=True)
-            self.assertEqual(empty, {"municipality": None, "bulletins": [], "unlistedReports": 3, "pendingDownloads": 1})
+            self.assertEqual(empty, {"municipality": None, "bulletins": [], "unlistedReports": 3, "pendingDownloads": 1, "retryPending": 0})
             with self.assertRaisesRegex(ValueError, "No saved rain report.*1 pending"):
                 drill_history(db, "rain", "0123456", DAY, DAY)
             with self.assertRaisesRegex(ValueError, "End date precedes"):

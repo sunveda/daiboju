@@ -90,6 +90,58 @@ class ArchiveTests(unittest.TestCase):
         self.assertNotEqual(result.returncode, 0)
         self.assertFalse(missing.exists())
 
+    def test_retry_times_are_local_read_only_and_use_the_latest_attempt_of_each_unsaved_url(self):
+        command = [sys.executable, archive_jma.__file__, "inventory", self.path, "--retry-times"]
+        def read():
+            return json.loads(subprocess.check_output(command + ["--feed-versions"]))
+        def times(row):
+            return row["oldestRetryAttemptJst"], row["latestRetryAttemptJst"]
+
+        self.assertEqual(times(read()["totals"]), (None, None))
+        before_midnight = 1795791599.125
+        midnight = 1795791600
+        later = 1795792080
+        with self.db:
+            self.db.execute("INSERT INTO feeds VALUES ('weather', ?, 'seen')", (TITLE,))
+            self.db.executemany("INSERT INTO entries VALUES (?, ?, ?, ?)", [
+                ("weather", TITLE, R1, before_midnight),
+                ("weather", LANDSLIDE, R1, later),
+                ("weather", TITLE, R2, midnight),
+                ("weather", TITLE, BASE + "/data/fresh.xml", 0),
+                ("volcano", TITLE, BASE + "/data/saved.xml", 1),
+            ])
+            self.db.execute("INSERT INTO reports VALUES (?, ?)", (BASE + "/data/saved.xml", REPORT))
+        original = self.path.read_bytes()
+        data = read()
+        by_product = {(row["feed"], row["title"]): row for row in data["products"]}
+        self.assertEqual(by_product["weather", TITLE]["feedLastModified"], {"current": "seen"})
+        self.assertEqual(times(by_product["volcano", TITLE]), (None, None))
+        first = "2026-11-27T23:59:59.125+09:00"
+        second = "2026-11-28T00:00:00.000+09:00"
+        last = "2026-11-28T00:08:00.000+09:00"
+        self.assertEqual(times(by_product["weather", TITLE]), (first, second))
+        self.assertEqual(times(by_product["weather", LANDSLIDE]), (last, last))
+        self.assertEqual(times(data["totals"]), (second, last))
+        self.assertEqual(data["totals"]["retryPending"], 2)
+        self.assertEqual(self.path.read_bytes(), original)
+        self.assertEqual(next_downloads(self.db, "weather", [TITLE, LANDSLIDE], 5, retries_only=True),
+                         [(R2, midnight), (R1, later)])
+        with self.db:
+            self.db.execute("INSERT INTO reports VALUES (?, ?)", (R2, REPORT))
+            self.assertEqual(times(read()["totals"]), (second, last))
+        self.assertEqual(times(read()["totals"]), (last, last))
+        with self.db:
+            self.db.execute("INSERT INTO reports VALUES (?, ?)", (R1, REPORT))
+        self.assertEqual(times(read()["totals"]), (None, None))
+        self.assertEqual(read()["totals"]["pending"], 1)
+
+    def test_unrepresentable_retry_times_fail_only_the_optional_report(self):
+        with self.db:
+            self.db.execute("INSERT INTO entries VALUES (?, ?, ?, ?)", ("weather", TITLE, R1, 1e100))
+        self.assertEqual(archive_jma.archive_inventory(self.db)["totals"]["retryPending"], 1)
+        with self.assertRaisesRegex(ValueError, "Invalid retry timestamp"):
+            archive_jma.archive_inventory(self.db, retry_times=True)
+
     def test_inventory_reports_versions_only_for_observed_feed_and_title_pairs(self):
         early = "Mon, 01 Jun 2026 08:00:00 GMT"
         later = "Mon, 01 Jun 2026 09:00:00 GMT"
@@ -591,6 +643,35 @@ class ArchiveTests(unittest.TestCase):
         self.assertEqual(result["saved"], [entry["url"] for entry in expected])
         self.assertEqual(json.loads(subprocess.check_output(command)), [])
 
+    def test_pending_retry_times_match_the_selected_batch_without_writes(self):
+        fresh = BASE + "/data/fresh.xml"
+        with self.db:
+            self.db.executemany("INSERT INTO entries VALUES (?, ?, ?, ?)", [
+                ("weather", TITLE, R1, 500), ("weather", LANDSLIDE, R1, 701.125),
+                ("weather", TITLE, R2, 700), ("weather", TITLE, fresh, 0),
+            ])
+
+        def preview(*flags):
+            args = ["archive_jma.py", "pending", str(self.path), "weather", TITLE, LANDSLIDE,
+                    "--retry-times", "--limit", "2", *flags]
+            out = io.StringIO()
+            with patch.object(sys, "argv", args), patch("archive_jma.time.time", return_value=1000), \
+                    patch("archive_jma.fetch", side_effect=self.fail), redirect_stdout(out):
+                self.assertEqual(main(), 0)
+            return json.loads(out.getvalue())
+
+        before = self.path.read_bytes()
+        oldest = {"url": R2, "lastAttemptUnix": 700, "lastAttemptJst": "1970-01-01T09:11:40.000+09:00"}
+        self.assertEqual(preview("--reserve-retry"), [
+            {"url": fresh, "lastAttemptUnix": None, "lastAttemptJst": None}, oldest,
+        ])
+        self.assertEqual(preview("--retries-only"), [
+            oldest, {"url": R1, "lastAttemptUnix": 701.125, "lastAttemptJst": "1970-01-01T09:11:41.125+09:00"},
+        ])
+        self.assertEqual(preview("--retries-only", "--min-retry-age", "300"), [oldest])
+        self.assertEqual(preview("--retries-only", "--min-retry-age", "301"), [])
+        self.assertEqual(self.path.read_bytes(), before)
+
     def test_download_fetches_discovered_reports_in_preview_order_without_a_feed_request(self):
         script = Path(__file__).with_name("archive_jma.py")
         with self.db:
@@ -711,6 +792,127 @@ class ArchiveTests(unittest.TestCase):
                 main()
             self.assertEqual(stopped.exception.code, 2)
             self.assertIn("--reserve-retry requires", errors.getvalue())
+
+    def test_retry_summary_counts_distinct_urls_before_limit_and_explains_empty_batches(self):
+        fresh = BASE + "/data/untried.xml"
+        extra = BASE + "/data/extra.xml"
+        with self.db:
+            self.db.executemany("INSERT INTO entries VALUES (?, ?, ?, ?)", [
+                ("weather", TITLE, R1, 300), ("weather", LANDSLIDE, R1, 700.125),
+                ("weather", TITLE, fresh, 0), ("weather", TITLE, R2, 700),
+                ("weather", LANDSLIDE, extra, 550), ("volcano", TITLE, extra, 950),
+                ("weather", "other", BASE + "/data/other.xml", 600),
+            ])
+
+        def preview(now, *options):
+            args = ["archive_jma.py", "pending", str(self.path), "weather", TITLE, LANDSLIDE,
+                    "--retries-only", "--min-retry-age", "300", "--retry-times", *options]
+            out = io.StringIO()
+            with patch.object(sys, "argv", args), patch("archive_jma.time.time", return_value=now) as clock, \
+                    patch("archive_jma.fetch", side_effect=self.fail), redirect_stdout(out):
+                self.assertEqual(main(), 0)
+                clock.assert_called_once_with()
+            return json.loads(out.getvalue())
+
+        before = self.path.read_bytes()
+        self.assertEqual(preview(800, "--retry-summary"), {
+            "batch": [], "ready": 0, "waiting": 3, "untried": 1, "nextReadyInSeconds": 50,
+        })
+        batch = preview(1000)
+        self.assertEqual([item["url"] for item in batch], [extra])
+        self.assertEqual(preview(1000, "--retry-summary"), {
+            "batch": batch, "ready": 2, "waiting": 1, "untried": 1, "nextReadyInSeconds": 1,
+        })
+        ready = preview(1000.125, "--retry-summary", "--limit", "5")
+        self.assertEqual([item["url"] for item in ready["batch"]], [extra, R2, R1])
+        self.assertEqual((ready["ready"], ready["waiting"], ready["nextReadyInSeconds"]), (3, 0, None))
+        self.assertEqual(self.path.read_bytes(), before)
+        with self.db:
+            self.db.executemany("INSERT INTO reports VALUES (?, ?)", [(url, REPORT) for url in (extra, R1, R2)])
+        self.assertEqual(preview(1001, "--retry-summary"), {
+            "batch": [], "ready": 0, "waiting": 0, "untried": 1, "nextReadyInSeconds": None,
+        })
+
+    def test_retry_summary_uses_one_snapshot_even_when_a_collector_saves_the_batch(self):
+        self.db.execute("PRAGMA journal_mode=WAL")
+        with self.db:
+            self.db.execute("INSERT INTO entries VALUES (?, ?, ?, ?)", ("weather", TITLE, R1, 5))
+
+        def concurrent_save(*args, **kwargs):
+            batch = next_downloads(*args, **kwargs)
+            with self.db:
+                self.db.execute("INSERT INTO reports VALUES (?, ?)", (R1, REPORT))
+            return batch
+
+        args = ["archive_jma.py", "pending", str(self.path), "weather", TITLE,
+                "--retries-only", "--min-retry-age", "30", "--retry-summary"]
+        out = io.StringIO()
+        with patch.object(sys, "argv", args), redirect_stdout(out), \
+                patch("archive_jma.next_downloads", side_effect=concurrent_save):
+            self.assertEqual(main(), 0)
+        summary = json.loads(out.getvalue())
+        self.assertEqual((summary["ready"], summary["batch"]), (1, [{"url": R1, "lastAttemptUnix": 5}]))
+        self.assertEqual(next_downloads(self.db, "weather", [TITLE], 1), [])
+
+    def test_retry_summary_rejects_invalid_times_outside_the_batch(self):
+        args = ["archive_jma.py", "pending", str(self.path), "weather", TITLE,
+                "--retries-only", "--min-retry-age", "30", "--retry-summary"]
+        for invalid in (-1, "missing", float("inf")):
+            with self.db:
+                self.db.execute("INSERT OR REPLACE INTO entries VALUES (?, ?, ?, ?)",
+                                ("weather", TITLE, R1, invalid))
+            with patch.object(sys, "argv", args), self.assertRaisesRegex(ValueError, "Invalid retry timestamp"):
+                main()
+
+    def test_retry_summary_requires_a_minimum_age_before_accessing_the_archive(self):
+        args = ["archive_jma.py", "pending", str(self.path), "weather", TITLE, "--retries-only", "--retry-summary"]
+        with patch.object(sys, "argv", args), patch.object(sys, "stderr", io.StringIO()) as errors, \
+                patch("sqlite3.connect", side_effect=self.fail), self.assertRaises(SystemExit) as stopped:
+            main()
+        self.assertEqual(stopped.exception.code, 2)
+        self.assertIn("--retry-summary requires", errors.getvalue())
+
+    def test_minimum_retry_age_uses_latest_selected_attempt_and_keeps_recent_work_pending(self):
+        fresh = BASE + "/data/fresh.xml"
+        with self.db:
+            self.db.executemany("INSERT INTO entries VALUES (?, ?, ?, ?)", [
+                ("weather", TITLE, fresh, 0), ("weather", TITLE, R1, 650),
+                ("weather", LANDSLIDE, R1, 700.5), ("weather", LANDSLIDE, R2, 700),
+            ])
+
+        def run(command, now, fetcher):
+            args = ["archive_jma.py", command, str(self.path), "weather", TITLE, LANDSLIDE,
+                    "--min-retry-age", "300", "--limit", "5"]
+            if command == "pending":
+                args.append("--retries-only")
+            out = io.StringIO()
+            with patch.object(sys, "argv", args), patch("archive_jma.time.time", return_value=now), \
+                    patch("archive_jma.fetch", side_effect=fetcher) as request, redirect_stdout(out):
+                code = main()
+            return code, json.loads(out.getvalue()), [call.args[0] for call in request.call_args_list]
+
+        before = self.path.read_bytes()
+        self.assertEqual(run("pending", 1000, self.fail), (0, [{"url": R2, "lastAttemptUnix": 700}], []))
+        self.assertEqual(self.path.read_bytes(), before)
+        code, receipt, attempts = run("retry", 1000, OSError("offline"))
+        self.assertEqual((code, receipt["pending"], attempts), (1, 3, [R2]))
+        self.assertEqual(run("retry", 1000, self.fail), (0, {"saved": [], "pending": 3, "errors": []}, []))
+        self.assertEqual(run("retry", 1000.5, lambda url: (REPORT, None)),
+                         (0, {"saved": [R1], "pending": 2, "errors": []}, [R1]))
+        self.assertEqual(run("pending", 1300, self.fail), (0, [{"url": R2, "lastAttemptUnix": 1000}], []))
+
+    def test_minimum_retry_age_rejects_wrong_modes_and_invalid_durations_before_open(self):
+        missing = self.path.with_name("missing.db")
+        for cmd, seconds in [("pending", "60"), ("retry", "0"), ("retry", "-1"),
+                             ("retry", "1.5"), ("retry", "9" * 100), ("capture", "30")]:
+            args = ["archive_jma.py", cmd, str(missing), "weather", TITLE, "--min-retry-age", seconds]
+            errors = io.StringIO()
+            with self.subTest(args=args), patch.object(sys, "argv", args), patch.object(sys, "stderr", errors):
+                with self.assertRaises(SystemExit) as stopped:
+                    main()
+                self.assertEqual(stopped.exception.code, 2)
+                self.assertIn("--min-retry-age", errors.getvalue())
+                self.assertFalse(missing.exists())
 
     def test_retry_only_revisits_prior_failures_and_preserves_new_work(self):
         script = Path(__file__).with_name("archive_jma.py")

@@ -323,6 +323,8 @@ python3 scripts/archive_jma.py inventory "$archive"
 
 Each product is identified by its feed and exact Atom title. `saved` counts downloaded report URLs. `pending` counts discovered URLs without a saved report, including the `retryPending` subset with a recorded failed download for that product. The totals count each URL once even when multiple products reference it. A successfully polled selection with no discovered entries appears with zero counts. This command opens the database read-only and works offline. These counts describe the local archive only.
 
+Run `inventory "$archive" --retry-times` to inspect download delays offline. For each product and for the archive as a whole, `oldestRetryAttemptJst` and `latestRetryAttemptJst` show the earliest and latest of the last attempts on unsaved reports. Each time includes the date and the Japan time offset. The fields are null when no retries remain. Saved reports and untried downloads do not enter this calculation. When several products reference a URL, the totals use its most recent attempt across those products. Combine this option with `--feed-versions` to compare local attempts with the stored feed revisions. Neither timestamp establishes when a warning was issued.
+
 Run `inventory "$archive" --feed-versions` to see which feed revisions the collector observed for each title. The optional `feedLastModified` object contains the stored HTTP Last-Modified values for the current feed (`current`) and the long-term feed (`backfill`). A null value means the feed had no Last-Modified header or the title had an incomplete entry and needs a fresh read. An absent key means the archive has no recorded version for that feed and title. Bulletin issue times come from the saved reports.
 
 To copy an active collector, choose a new local filename and run SQLite’s online backup through the archive CLI. The snapshot includes committed reports, pending entries, retry times and feed validators. It works while a capture transaction is open, including in write-ahead logging mode. The destination filesystem must support hard links. A completed snapshot appears at the destination in one step. An existing destination is preserved.
@@ -383,9 +385,11 @@ python3 scripts/archive_jma.py download "$archive" weather "$title" --limit 5
 When new reports keep arriving, use `--reserve-retry` with `pending`, `download`, or `capture` (including `--watch`). Set `--limit` to at least two. In a batch of five, up to four new URLs go first and the oldest failed URL gets the next attempt. Any remaining slots go to other failures in order of last attempt. If there are no failures, all five slots can serve new URLs. Each URL counts once across the selected titles. The limit and polling interval stay the same.
 
 ```sh
-python3 scripts/archive_jma.py pending "$archive" weather "$title" --limit 5 --reserve-retry
+python3 scripts/archive_jma.py pending "$archive" weather "$title" --limit 5 --reserve-retry --retry-times
 python3 scripts/archive_jma.py download "$archive" weather "$title" --limit 5 --reserve-retry
 ```
+
+The optional `--retry-times` flag on `pending` adds `lastAttemptJst` alongside `lastAttemptUnix` for each selected URL. Both are null for an untried download. The Japan time includes milliseconds and the UTC offset. This read-only preview uses the same batch size and order with or without the flag.
 
 For a batch limited to failed URLs, omit `--reserve-retry`. After a download failure, preview the retry queue and retry a batch from the existing archive. These commands use the same selection and order. The retry requests only previously failed report URLs, oldest attempt first, and leaves the feed validators and untried backlog in place.
 
@@ -393,6 +397,17 @@ For a batch limited to failed URLs, omit `--reserve-retry`. After a download fai
 python3 scripts/archive_jma.py pending "$archive" weather "$title" --retries-only --limit 5
 python3 scripts/archive_jma.py retry "$archive" weather "$title" --limit 5
 ```
+
+To skip recent failures during manual recovery, add `--min-retry-age` with a positive whole number of seconds. This example selects failures at least five minutes old.
+
+```sh
+python3 scripts/archive_jma.py pending "$archive" weather "$title" --retries-only --min-retry-age 300 --limit 5 --retry-summary
+python3 scripts/archive_jma.py retry "$archive" weather "$title" --min-retry-age 300 --limit 5
+```
+
+Each command checks the clock once when selecting the batch. The latest attempt for a shared URL across the selected titles determines its age. More URLs can become eligible between preview and retry. Recent failures and untried downloads still count toward the pending total. An empty batch returns immediately. Omitting the option keeps the original retry order without a minimum age. Automatic collection is unchanged.
+
+The optional `--retry-summary` on a minimum-age preview wraps the usual list in `batch`. The counts cover all distinct pending URLs for the selected products before applying the limit. `ready` counts eligible failures, `waiting` counts failures still inside the minimum age, and `untried` counts new downloads. `nextReadyInSeconds` gives the wait for the first of the waiting URLs to become eligible, rounded up to whole seconds. It is null when none are waiting. An empty batch with a positive wait means a later check can find work. The preview never sleeps, writes to the archive or requests a feed.
 
 The receipt lists newly saved URLs and errors. Its pending count includes untried URLs. A repeated failure moves that URL behind older retries. A subsequent successful download makes the same URL available under all titles that reference it.
 
@@ -590,9 +605,17 @@ mkdir -p .jma-replay
 npm run dev -- --collect-and-follow .jma-replay/bulletins.sqlite rain 4720900
 ```
 
+When new reports keep arriving, add `--reserve-retry` immediately after `--collect-and-follow` to keep an older failure moving through the queue.
+
+```sh
+npm run dev -- --collect-and-follow --reserve-retry .jma-replay/bulletins.sqlite rain 4720900
+```
+
+The default gives new downloads priority. With the option enabled, the oldest outstanding failure takes one of the five slots when five or more new downloads are waiting. If fewer new reports are waiting, the remaining slots can still retry failures. With no failures all five slots remain available for new reports. Both **collect and follow** and **follow archive** show how many pending downloads are awaiting a retry. The retry count is included in the pending total. Both counts cover the whole product across dates and areas. A pending download has no known municipal coverage until the report is saved. The read-only console never starts a collector.
+
 The command creates or reopens the SQLite archive and starts the console as soon as the database is ready. It checks the fast weather feed at most once per minute, checks the long-term feed on startup and hourly, and downloads up to five queued reports per poll. The terminal shows saved URLs, pending counts and feed errors. Collection continues while the browser is closed. Ctrl-C stops both processes. If a separate collector already writes the archive, use `--follow-archive` to open just the console.
 
-Open `/demo`. The console rereads yesterday’s and today’s JST bulletins every minute while the page is open. **Refresh saved bulletins** checks again on demand. The count of pending downloads covers the entire selected product. The archive shows a separate count of saved reports in the date range that omit the selected municipality. These add no bulletin and do not indicate cancellation. Use `landslide` in the same command to collect and follow the R06 landslide product.
+Open `/demo`. The console rereads yesterday’s and today’s JST bulletins every minute while the page is open. **Refresh saved bulletins** checks again on demand. The count of pending downloads covers the entire selected product. For reports awaiting retry, the console shows the earliest last attempt in Japan time. This is the time the collector tried to download a report. It tells you neither when a warning was issued nor when a download first failed. The time disappears once the retry queue clears. The archive shows a separate count of saved reports in the date range that omit the selected municipality. These add no bulletin and do not indicate cancellation. Use `landslide` in the same command to collect and follow the R06 landslide product.
 
 The selector shows the latest saved issue time before you choose a bulletin. After selection it shows your position and how many newer saved bulletins are available. Use **Previous bulletin** and **Next bulletin** to step through adjacent saved issues for this area in chronological order. **Select latest saved bulletin** jumps to the last issue before your first selection or when two or more newer bulletins are available. With just one newer issue, **Next bulletin** takes you there. Each move clears the previous preview and returns focus to the selector. Only **Replay selected bulletin** starts a drill. The most recent saved entry may be a cancellation. The archive can lag behind live conditions.
 

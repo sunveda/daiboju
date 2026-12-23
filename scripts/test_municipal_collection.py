@@ -16,6 +16,7 @@ from pathlib import Path
 from urllib.request import Request, urlopen
 from zipfile import ZipFile
 
+from archive_jma import open_archive
 from build_jma_rain_drill import PRODUCTS
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -56,6 +57,8 @@ def open_fixture(self, request, **kwargs):
     url = request.full_url
     if url.endswith(('/feed/extra.xml', '/feed/extra_l.xml')):
         path = fixtures / 'feed'
+    elif url.startswith({DATA + "pending-"!r}):
+        raise OSError("offline download failure")
     elif url == {DATA + name!r}:
         path = fixtures / 'report'
     else:
@@ -70,7 +73,15 @@ OpenerDirector.open = open_fixture
                        "DRILL_SECRET": "test-municipal", "GEMINI_API_KEY": "",
                        "UPSTASH_REDIS_REST_URL": "", "UPSTASH_REDIS_REST_TOKEN": "",
                        "KV_REST_API_URL": "", "KV_REST_API_TOKEN": ""}
-                command = ["node", "scripts/dev.mjs", "--collect-and-follow", str(database),
+                options = []
+                if hazard == "rain":
+                    # Five new reports would otherwise keep the older failure out of this poll.
+                    options.append("--reserve-retry")
+                    with closing(open_archive(database)) as db, db:
+                        db.executemany("INSERT INTO entries(feed,title,url,attempted) VALUES('weather',?,?,?)",
+                                       [(product[0], DATA + name, 1)] +
+                                       [(product[0], DATA + f"pending-{i}.xml", 0) for i in range(5)])
+                command = ["node", "scripts/dev.mjs", "--collect-and-follow", *options, str(database),
                            hazard, "4720900", "2026-11-27"]
                 log = directory / "console.log"
                 with log.open("w") as output, subprocess.Popen(
@@ -90,8 +101,16 @@ OpenerDirector.open = open_fixture
                         url = f"http://127.0.0.1:{port[1]}/api/drill"
                         with urlopen(url + "?follow=municipal", timeout=5) as response:
                             snapshot = json.load(response)
-                        self.assertEqual((hazard, "4720900", 0), (
-                            snapshot["hazard"], snapshot["areaCode"], snapshot["pendingDownloads"]))
+                        self.assertEqual((hazard, "4720900"), (snapshot["hazard"], snapshot["areaCode"]))
+                        self.assertEqual((snapshot["pendingDownloads"], snapshot["retryPending"]),
+                                         (5, 4) if hazard == "rain" else (0, 0))
+                        if hazard == "rain":
+                            with closing(open_archive(database)) as db:
+                                oldest, = db.execute("SELECT MIN(attempted) FROM entries WHERE attempted > 0 "
+                                                     "AND url NOT IN (SELECT url FROM reports)").fetchone()
+                            self.assertEqual(snapshot["oldestRetryAttemptMs"], int(oldest * 1000))
+                        else:
+                            self.assertNotIn("oldestRetryAttemptMs", snapshot)
                         issue, = snapshot["bulletins"]
                         request = Request(url, json.dumps({"secret": "test-municipal",
                             "scenario": "jma-follow-municipality", "followId": snapshot["followId"],
@@ -135,6 +154,20 @@ with patch.object(archive_jma, 'capture', return_value={'saved': [], 'pending': 
             self.assertEqual(result.returncode, 0, result.stderr)
             self.assertEqual([{"ready": True}, {"saved": [], "pending": 0, "errors": []}],
                              [json.loads(line) for line in result.stdout.splitlines()])
+
+    def test_retry_option_requires_one_managed_collector_and_correct_position(self):
+        with tempfile.TemporaryDirectory() as folder:
+            database = Path(folder) / "unused.sqlite"
+            args = [str(database), "rain", "4720900"]
+            for command in (["--follow-archive", "--reserve-retry", *args],
+                            ["--collect-and-follow", "--reserve-retry", "--reserve-retry", *args],
+                            ["--collect-and-follow", *args, "--reserve-retry"]):
+                with self.subTest(command=command):
+                    result = subprocess.run(["node", "scripts/dev.mjs", *command], cwd=ROOT,
+                                            capture_output=True, text=True, timeout=5)
+                    self.assertNotEqual(result.returncode, 0)
+                    self.assertIn("Place --reserve-retry once", result.stderr)
+                    self.assertFalse(database.exists())
 
     def test_private_sqlite_databases_do_not_start_a_collector(self):
         for database in ("", ":memory:"):
