@@ -113,7 +113,7 @@ Runtime: Node 22, ES modules, **one dependency** (`web-push`, loaded lazily only
 | `area:{prefCode}` | set of subscriber ids | none | Fan-out index. |
 | `lookup:{ch}:{hmac}` | subscriber id | none | Find by contact without storing it in clear (re-subscribe replaces, LINE STOP). |
 | `renew:{lookup key}` | JSON `{lang, pref, drill}` | 30 days | Single-use preferences after Web Push delivery reports an expired address. An explicit deletion leaves no note. |
-| `pending:{6-digit code}` | JSON `{lang, pref, drill}` | 15 min | LINE linking. |
+| `pending:{6-digit code}` | JSON `{lang, pref, drill}` | 15 min | LINE linking. Signup reserves an unused code before returning it. |
 | `evt:{eventId}` | internal event JSON | 3 days | For `/go`. |
 | `guide:{eventId}:{pref}:{lang}` | guidance JSON | 3 days | What Argon (or the fallback) wrote. |
 | `s1:{hazard}:{pref}` | event id | 10 min | One first alert per hazard per prefecture (EEW + intensity report = one quake). |
@@ -210,7 +210,7 @@ Changing this table is a **safety decision**: get it reviewed by someone with di
 | Channel | Provider | Stored contact | Setup | Notes |
 |---|---|---|---|---|
 | Web Push | browser + `web-push` | PushSubscription | `npm run keys` → VAPID keys | Most private. iOS needs the site added to Home Screen. |
-| LINE | Messaging API | LINE userId | official account; webhook `/api/line-webhook`; channel secret + access token; `LINE_ADD_URL` | Sign-up shows a 6-digit code to send to the bot. Free plan has a monthly push limit: check before launch. |
+| LINE | Messaging API | LINE userId | official account; webhook `/api/line-webhook`; channel secret + access token; `LINE_ADD_URL` | Sign-up shows a 6-digit code and its deadline. When the code expires, the page removes it and explains how to request another. Free plan has a monthly push limit: check before launch. |
 | Email | Resend | email | API key + verified sending domain | |
 | SMS | Twilio | +E.164 | account SID, token, Japanese-capable sender | Most reliable when data networks are congested; costs per message. |
 | WhatsApp | Twilio | +E.164 | WhatsApp sender | **Business-initiated messages need pre-approved templates.** Plain text works only within 24 h of the user's last message. Needs template work before launch (§12). |
@@ -235,7 +235,7 @@ Changing this table is a **safety decision**: get it reviewed by someone with di
 ## 10. Running it
 
 ```bash
-npm install            # only web-push
+npm ci                 # install the locked dependencies
 npm test               # offline suite
 npm run keys           # prints secrets + VAPID pair → .env.local
 npm run dev            # http://localhost:3000   (drill secret defaults to "drill")
@@ -275,7 +275,7 @@ In priority order. Each item lists where to work and how to know it's done.
 
 1. **JMA adapter for typhoon, heavy rain, landslide and volcano bulletins.** Poll the [随時 feed](https://www.data.jma.go.jp/developer/xml/feed/extra.xml) for weather warnings and the [地震火山 feed](https://www.data.jma.go.jp/developer/xml/feed/eqvol.xml) for volcanic warnings. Track new entries across polls and fetch each new report once. Select the supported report version and verify the area, warning level and issue/update/cancellation semantics against its JMA documentation before converting it to an internal event (§5). The [archived municipal rain replay](#replay-an-archived-municipal-heavy-rain-warning) exercises both stages with an issued warning. The [archived rain history](#replay-an-archived-municipal-rain-warning-through-cancellation) follows an escalation, downgrade and cancellation. The [municipal archive monitor](#follow-a-municipality-while-the-collector-runs) picks up newly saved bulletins during a drill. Automatic live delivery still needs update and cancellation handling.
 2. **Verify the external assumptions** in §7 and §9 (thinking level spelling still open, GSI CORS and property names checked in §9). Verified 2026-11-12 on Cloud Run: the P2P WebSocket `wss://api.p2pquake.net/v2/ws` connects.
-3. **Web push on real phones**, including iOS (requires "Add to Home Screen"). Show a short how-to on iOS.
+3. **Web push on real phones**, including iOS (requires "Add to Home Screen"). The sign-up form now explains Home Screen installation on iPhone and iPad when browser delivery is configured. Installing from a drill invitation opens drill sign-up. The installed app requests notification permission from the submit tap. A stalled permission prompt, worker or browser subscription offers a retry. Receipt on a physical device still needs verification. [WebKit](https://webkit.org/blog/13878/web-push-for-web-apps-on-ios-and-ipados/) · [Apple’s installation steps](https://support.apple.com/guide/iphone/open-as-web-app-iphea86e5236/ios)
 4. **Cancellation and updates.** When P2P sends `cancelled: true` (EEW or tsunami), send a short "cancelled / 解除" message to the same prefectures. When a tsunami warning is downgraded, send the new action.
 5. **Translate the sign-up page** (`index.html`) into the 7 template languages; the `/go` page is already done.
 6. **Native-speaker review** of every stage-1 text and the `/go` UI strings, then add Nepali, Indonesian, Thai, Tagalog and Burmese (common resident languages). A language is offered only when it has both first-alert templates and `/go` labels (see `LANGUAGES` in `templates.js`).
