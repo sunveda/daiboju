@@ -62,6 +62,8 @@ Foreign residents, tourists, students and workers in Japan who cannot read Japan
 
 On **Cloud Run** (the primary deployment) the listener runs inside the same always-on service as the API (`server.mjs`, `LISTENER=1`, min/max instances 1, CPU always allocated) and calls the ingest code directly. A standalone listener can instead POST to `/api/ingest` when the in-process listener is disabled.
 
+The P2P listener seeds its recent IDs from the first valid history response containing a supported report. Empty pages and pages containing only unrelated codes leave startup recovery pending. Reports are ordered by provider receipt time, with position relative to a matching ID and time used only to break ties. If history is unavailable at startup, the WebSocket still receives live reports and the listener retries history every ten seconds, including while connected. When history contains the most recently observed live ID, the listener forwards newer entries in chronological order. When the ID is outside the returned window, the listener compares provider receipt times and forwards only strictly later records. With no live report to establish that boundary, it seeds its IDs from the snapshot and resumes normal fallback polling on disconnect. A gap before the first usable baseline can therefore remain unknown. The configured history window contains up to 20 reports. Both deployment modes use this procedure. [P2P JSON and WebSocket API](https://www.p2pquake.net/develop/json_api_v2/)
+
 ---
 
 ## 3. Repository layout
@@ -285,7 +287,7 @@ In priority order. Each item lists where to work and how to know it's done.
 9. **Scale the fan-out.** Sending is done inside one function call; fine for thousands. Beyond that, enqueue per-chunk jobs (Upstash QStash or Cloud Tasks) and keep stage 1 first.
 10. **WhatsApp templates** (see §8) and SMS cost controls.
 11. **Legal:** privacy policy page (APPI), terms, a clear "not an official warning service" statement, and contact.
-12. **Observability:** log delivery counts and Argon latency per event; alert the team if the service's `/health` shows `connected:false` for more than 2 minutes.
+12. **Observability.** The listener now reports continuous socket downtime and whether it has received usable history. An external monitor still needs to notify the team when `listener.disconnectedOverTwoMinutes` is true. Delivery counts and Argon latency also need monitoring. See [listener status](DEPLOY.md#listener-status).
 
 ---
 
