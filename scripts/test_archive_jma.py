@@ -608,6 +608,110 @@ class ArchiveTests(unittest.TestCase):
             self.assertEqual(json.loads(output.getvalue()), {"saved": expected, "pending": 0, "errors": []})
         self.assertEqual([item["url"] for item in preview], [R2, R1])
 
+    def test_reservation_fills_every_available_slot_and_keeps_discovery_order(self):
+        urls = [BASE + f"/data/q{i}.xml" for i in range(8)]
+        for untried in range(len(urls) + 1):
+            with self.db:
+                self.db.execute("DELETE FROM entries")
+                self.db.executemany("INSERT INTO entries VALUES (?, ?, ?, ?)", [
+                    ("weather", TITLE, url, 0 if i < untried else 99)
+                    for i, url in enumerate(urls)
+                ])
+            for limit in (2, 3, 5, 8, 20):
+                with self.subTest(untried=untried, limit=limit):
+                    expected = urls[:limit]
+                    if limit <= untried < len(urls):
+                        expected[-1] = urls[untried]
+                    batch = next_downloads(self.db, "weather", [TITLE], limit, reserve_retry=True)
+                    self.assertEqual([url for url, _ in batch], expected)
+
+    def test_reservation_reaches_each_watch_poll_without_extra_requests(self):
+        with self.db:
+            self.db.execute("INSERT INTO entries VALUES (?, ?, ?, ?)", ("weather", TITLE, R1, 10))
+        fresh = [BASE + f"/data/poll{i}.xml" for i in range(4)]
+        self.feed = atom([(TITLE, url) for url in fresh])
+        def request(url, modified=None):
+            if url == R1:
+                self.downloads.append(url)
+                raise OSError("offline")
+            return self.request(url, modified)
+        args = ["archive_jma.py", "capture", str(self.path), "weather", TITLE,
+                "--watch", "--limit", "2", "--reserve-retry"]
+        with (
+            patch.object(sys, "argv", args),
+            patch("archive_jma.capture", side_effect=lambda *a, **kw: capture(*a, request=request, **kw)),
+            patch("archive_jma.time.sleep", side_effect=[None, KeyboardInterrupt]),
+            redirect_stdout(io.StringIO()),
+            self.assertRaises(KeyboardInterrupt),
+        ):
+            main()
+        self.assertEqual(self.downloads, [fresh[0], R1, fresh[1], R1])
+        self.assertEqual(self.validators, [None, "fixture-mtime"])
+
+    def test_reserved_retry_keeps_preview_and_download_in_sync_across_titles(self):
+        fresh = [BASE + f"/data/fresh{i}.xml" for i in range(3)]
+        with self.db:
+            self.db.executemany("INSERT INTO entries VALUES (?, ?, ?, ?)", [
+                ("weather", TITLE, R1, 15), ("weather", LANDSLIDE, R1, 0),
+                ("weather", TITLE, R2, 4), ("volcano", TITLE, BASE + "/data/other.xml", 1),
+                *(("weather", TITLE, url, 0) for url in fresh),
+            ])
+        script = Path(__file__).with_name("archive_jma.py")
+        args = [str(self.path), "weather", TITLE, LANDSLIDE, "--limit", "3"]
+        before = self.path.read_bytes()
+        def preview(*options):
+            return json.loads(subprocess.check_output([sys.executable, script, "pending", *args, *options]))
+        self.assertEqual([r["url"] for r in preview()], fresh)
+        expected = [fresh[0], fresh[1], R2]
+        batch = preview("--reserve-retry")
+        self.assertEqual([r["url"] for r in batch], expected)
+        self.assertEqual(batch[-1]["lastAttemptUnix"], 4)
+        self.assertEqual(self.path.read_bytes(), before)
+        with (patch.object(sys, "argv", [str(script), "download", *args, "--reserve-retry"]),
+              patch("archive_jma.fetch", side_effect=self.request), redirect_stdout(io.StringIO())):
+            self.assertEqual(main(), 0)
+        self.assertEqual(self.downloads, expected)
+        self.assertEqual(preview("--reserve-retry"), [
+            {"url": fresh[2], "lastAttemptUnix": None}, {"url": R1, "lastAttemptUnix": 15},
+        ])
+
+    def test_reserved_retry_rotates_past_failures_during_continuous_discovery(self):
+        with self.db:
+            self.db.executemany("INSERT INTO entries VALUES (?, ?, ?, ?)", [
+                ("weather", TITLE, R1, 1), ("weather", TITLE, R2, 2),
+            ])
+        self.assertEqual(next_downloads(self.db, "weather", [TITLE], 2, reserve_retry=True),
+                         [(R1, 1), (R2, 2)])
+
+        def request(url, modified=None):
+            if url in (R1, R2):
+                raise OSError("offline")
+            return self.request(url, modified)
+
+        fresh = [BASE + f"/data/fresh{i}.xml" for i in range(4)]
+        for i, retry_url in enumerate([R1, R2]):
+            self.feed = atom([(TITLE, url) for url in fresh[i * 2:i * 2 + 2]])
+            result = capture(self.db, "weather", TITLE, 2, request, reserve_retry=True)
+            self.assertEqual(result["saved"], [fresh[i]])
+            self.assertEqual(result["errors"], [{"url": retry_url, "message": "offline"}])
+        self.assertEqual(next_downloads(self.db, "weather", [TITLE], 2), [(fresh[2], None), (fresh[3], None)])
+
+    def test_reserved_retry_rejects_incompatible_options_before_opening_a_database(self):
+        for command, options in [
+            ("capture", []), ("download", []), ("pending", ["--limit", "2", "--retries-only"]),
+        ]:
+            args = ["archive_jma.py", command, str(self.path), "weather", TITLE, "--reserve-retry", *options]
+            with (
+                patch.object(sys, "argv", args),
+                patch.object(sys, "stderr", io.StringIO()) as errors,
+                patch("archive_jma.open_archive", side_effect=AssertionError("opened database")),
+                patch("sqlite3.connect", side_effect=AssertionError("opened database")),
+                self.assertRaises(SystemExit) as stopped,
+            ):
+                main()
+            self.assertEqual(stopped.exception.code, 2)
+            self.assertIn("--reserve-retry requires", errors.getvalue())
+
     def test_retry_only_revisits_prior_failures_and_preserves_new_work(self):
         script = Path(__file__).with_name("archive_jma.py")
         fresh = BASE + "/data/fresh.xml"
@@ -831,7 +935,7 @@ class ArchiveTests(unittest.TestCase):
         times = [0, 60, 3599, 3600, 10810]
         history = []
 
-        def poll(*args, backfill):
+        def poll(*args, backfill, reserve_retry):
             history.append(backfill)
             return {"saved": [], "pending": 0, "errors": []}
 
@@ -918,7 +1022,7 @@ class ArchiveTests(unittest.TestCase):
     def test_busy_startup_retries_historical_discovery_on_the_next_poll(self):
         checks = []
 
-        def poll(*args, backfill):
+        def poll(*args, backfill, reserve_retry):
             checks.append(backfill)
             if len(checks) == 1:
                 raise sqlite3.OperationalError("database is locked")

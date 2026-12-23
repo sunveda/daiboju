@@ -133,16 +133,35 @@ def pending_entries(titles):
                (SELECT 1 FROM reports r WHERE r.url=e.url)"""
 
 
-def next_downloads(db, feed, titles, limit, *, retries_only=False):
-    retry_filter = " HAVING MAX(attempted) > 0" if retries_only else ""
+def next_downloads(db, feed, titles, limit, *, retries_only=False, reserve_retry=False):
+    grouped = ("SELECT e.url, NULLIF(MAX(attempted), 0) AS last_attempt, MIN(e.rowid) AS discovered "
+               + pending_entries(titles) + " GROUP BY e.url")
+    if reserve_retry:
+        if retries_only or limit < 2:
+            raise ValueError("A reserved retry needs a mixed batch of at least two reports")
+        # Rank distinct URLs within each pool in the same SQLite snapshot.
+        # Only displace the final new report when an older failure is waiting.
+        return db.execute(f"""
+            WITH queue AS ({grouped}), ranked AS (
+                SELECT *, ROW_NUMBER() OVER (
+                    PARTITION BY last_attempt IS NULL ORDER BY last_attempt, discovered
+                ) AS position FROM queue
+            )
+            SELECT url, last_attempt FROM ranked
+            ORDER BY CASE WHEN last_attempt IS NULL AND position < ? THEN 0
+                          WHEN last_attempt IS NOT NULL AND position = 1 THEN 1
+                          ELSE 2 END, last_attempt, discovered
+            LIMIT ?
+        """, (feed, *titles, limit, limit)).fetchall()
+    retry_filter = " WHERE last_attempt > 0" if retries_only else ""
     return db.execute(
-        "SELECT e.url, NULLIF(MAX(attempted), 0) " + pending_entries(titles)
-        + " GROUP BY e.url" + retry_filter + " ORDER BY MAX(attempted), MIN(e.rowid) LIMIT ?",
+        f"SELECT url, last_attempt FROM ({grouped})" + retry_filter
+        + " ORDER BY last_attempt, discovered LIMIT ?",
         (feed, *titles, limit),
     ).fetchall()
 
 
-def capture(db, feed, title, limit=1, request=fetch, *, backfill=False):
+def capture(db, feed, title, limit=1, request=fetch, *, backfill=False, reserve_retry=False):
     titles = frozenset([title] if isinstance(title, str) else title)
     if not titles or not all(isinstance(item, str) and item.strip() for item in titles):
         raise ValueError("Provide at least one nonempty Atom entry title")
@@ -156,7 +175,7 @@ def capture(db, feed, title, limit=1, request=fetch, *, backfill=False):
         except (OSError, HTTPException, ValueError, ET.ParseError) as exc:
             errors.append({"url": url, "message": str(exc)})
 
-    result = download_pending(db, feed, titles, limit, request)
+    result = download_pending(db, feed, titles, limit, request, reserve_retry=reserve_retry)
     result["errors"] = errors + result["errors"]
     return result
 
@@ -350,10 +369,10 @@ def compare_reports(expected, hashes, errors):
     }
 
 
-def download_pending(db, feed, titles, limit, request, *, retries_only=False):
+def download_pending(db, feed, titles, limit, request, *, retries_only=False, reserve_retry=False):
     errors, saved = [], []
     params = (feed, *titles)
-    batch = next_downloads(db, feed, titles, limit, retries_only=retries_only)
+    batch = next_downloads(db, feed, titles, limit, retries_only=retries_only, reserve_retry=reserve_retry)
     for url, last_attempt in batch:
         with db:
             db.execute("BEGIN IMMEDIATE")
@@ -383,13 +402,13 @@ def download_pending(db, feed, titles, limit, request, *, retries_only=False):
     return {"saved": saved, "pending": remaining, "errors": errors}
 
 
-def run_capture(db, feed, title, limit, watch, *, backfill=False, stop_event=None):
+def run_capture(db, feed, title, limit, watch, *, backfill=False, stop_event=None, reserve_retry=False):
     next_backfill = None
     while True:
         started = time.monotonic()
         try:
             include_history = backfill and (next_backfill is None or started >= next_backfill)
-            result = capture(db, feed, title, limit, backfill=include_history)
+            result = capture(db, feed, title, limit, backfill=include_history, reserve_retry=reserve_retry)
             if include_history:
                 next_backfill = started + BACKFILL_SECONDS
         except sqlite3.OperationalError as exc:
@@ -522,6 +541,9 @@ def main():
     download = commands.add_parser("download", help="fetch a batch of queued reports without polling the feed")
     retry = commands.add_parser("retry", help="retry earlier failed downloads from an existing archive")
     pending.add_argument("--retries-only", action="store_true", help="preview only earlier failed downloads")
+    for command in (poll, pending, download):
+        command.add_argument("--reserve-retry", action="store_true",
+                             help="reserve one slot for the oldest failure when --limit is at least 2")
     for command in (poll, pending, download, retry):
         command.add_argument("database")
         command.add_argument("feed", choices=FEEDS)
@@ -586,9 +608,13 @@ def main():
         drill.add_argument("start", type=date.fromisoformat, help="first JST date (YYYY-MM-DD)")
         drill.add_argument("end", type=date.fromisoformat, nargs="?", help="last JST date (inclusive, defaults to first)")
     args = parser.parse_args()
+    reserve_retry = getattr(args, "reserve_retry", False)
+    if reserve_retry and (args.limit < 2 or getattr(args, "retries_only", False)):
+        parser.error("--reserve-retry requires --limit of at least 2 and cannot use --retries-only")
     if args.command in ("retry", "download"):
         with closing(sqlite3.connect(Path(args.database).resolve().as_uri() + "?mode=rw", uri=True, timeout=30)) as db:
-            result = download_pending(db, args.feed, args.title, args.limit, fetch, retries_only=args.command == "retry")
+            result = download_pending(db, args.feed, args.title, args.limit, fetch,
+                                      retries_only=args.command == "retry", reserve_retry=reserve_retry)
         print(json.dumps(result, ensure_ascii=False))
         return int(bool(result["errors"]))
     if args.command in ("backup", "verify", "pending", "inventory", "read", "list", "municipal-history", "drill-history", "drill-areas", "weather-flashes", "typhoon-history"):
@@ -617,7 +643,8 @@ def main():
                 print(contents)
                 return int(failed)
             if args.command == "pending":
-                queue = next_downloads(db, args.feed, args.title, args.limit, retries_only=args.retries_only)
+                queue = next_downloads(db, args.feed, args.title, args.limit,
+                                       retries_only=args.retries_only, reserve_retry=reserve_retry)
                 print(json.dumps([{"url": url, "lastAttemptUnix": attempt} for url, attempt in queue], indent=2))
                 return 0
             if args.command == "inventory":
@@ -681,7 +708,8 @@ def main():
                 Thread(target=until_parent_exits, daemon=True).start()
             return run_capture(db, "weather", PRODUCTS[args.hazard][0], 5, True,
                                backfill=True, stop_event=stopped)
-        return run_capture(db, args.feed, args.title, args.limit, args.watch, backfill=args.backfill)
+        return run_capture(db, args.feed, args.title, args.limit, args.watch,
+                           backfill=args.backfill, reserve_retry=reserve_retry)
 
 
 if __name__ == "__main__":
