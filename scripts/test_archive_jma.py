@@ -90,6 +90,58 @@ class ArchiveTests(unittest.TestCase):
         self.assertNotEqual(result.returncode, 0)
         self.assertFalse(missing.exists())
 
+    def test_retry_times_are_local_read_only_and_use_the_latest_attempt_of_each_unsaved_url(self):
+        command = [sys.executable, archive_jma.__file__, "inventory", self.path, "--retry-times"]
+        def read():
+            return json.loads(subprocess.check_output(command + ["--feed-versions"]))
+        def times(row):
+            return row["oldestRetryAttemptJst"], row["latestRetryAttemptJst"]
+
+        self.assertEqual(times(read()["totals"]), (None, None))
+        before_midnight = 1795791599.125
+        midnight = 1795791600
+        later = 1795792080
+        with self.db:
+            self.db.execute("INSERT INTO feeds VALUES ('weather', ?, 'seen')", (TITLE,))
+            self.db.executemany("INSERT INTO entries VALUES (?, ?, ?, ?)", [
+                ("weather", TITLE, R1, before_midnight),
+                ("weather", LANDSLIDE, R1, later),
+                ("weather", TITLE, R2, midnight),
+                ("weather", TITLE, BASE + "/data/fresh.xml", 0),
+                ("volcano", TITLE, BASE + "/data/saved.xml", 1),
+            ])
+            self.db.execute("INSERT INTO reports VALUES (?, ?)", (BASE + "/data/saved.xml", REPORT))
+        original = self.path.read_bytes()
+        data = read()
+        by_product = {(row["feed"], row["title"]): row for row in data["products"]}
+        self.assertEqual(by_product["weather", TITLE]["feedLastModified"], {"current": "seen"})
+        self.assertEqual(times(by_product["volcano", TITLE]), (None, None))
+        first = "2026-11-27T23:59:59.125+09:00"
+        second = "2026-11-28T00:00:00.000+09:00"
+        last = "2026-11-28T00:08:00.000+09:00"
+        self.assertEqual(times(by_product["weather", TITLE]), (first, second))
+        self.assertEqual(times(by_product["weather", LANDSLIDE]), (last, last))
+        self.assertEqual(times(data["totals"]), (second, last))
+        self.assertEqual(data["totals"]["retryPending"], 2)
+        self.assertEqual(self.path.read_bytes(), original)
+        self.assertEqual(next_downloads(self.db, "weather", [TITLE, LANDSLIDE], 5, retries_only=True),
+                         [(R2, midnight), (R1, later)])
+        with self.db:
+            self.db.execute("INSERT INTO reports VALUES (?, ?)", (R2, REPORT))
+            self.assertEqual(times(read()["totals"]), (second, last))
+        self.assertEqual(times(read()["totals"]), (last, last))
+        with self.db:
+            self.db.execute("INSERT INTO reports VALUES (?, ?)", (R1, REPORT))
+        self.assertEqual(times(read()["totals"]), (None, None))
+        self.assertEqual(read()["totals"]["pending"], 1)
+
+    def test_unrepresentable_retry_times_fail_only_the_optional_report(self):
+        with self.db:
+            self.db.execute("INSERT INTO entries VALUES (?, ?, ?, ?)", ("weather", TITLE, R1, 1e100))
+        self.assertEqual(archive_jma.archive_inventory(self.db)["totals"]["retryPending"], 1)
+        with self.assertRaisesRegex(ValueError, "Invalid retry timestamp"):
+            archive_jma.archive_inventory(self.db, retry_times=True)
+
     def test_inventory_reports_versions_only_for_observed_feed_and_title_pairs(self):
         early = "Mon, 01 Jun 2026 08:00:00 GMT"
         later = "Mon, 01 Jun 2026 09:00:00 GMT"

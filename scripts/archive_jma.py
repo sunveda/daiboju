@@ -10,7 +10,7 @@ import sys
 import time
 import xml.etree.ElementTree as ET
 from contextlib import closing
-from datetime import date
+from datetime import date, datetime, timedelta, timezone
 from http.client import HTTPException
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -468,13 +468,32 @@ def weather_snapshot(db, title):
     return documents, pending
 
 
-def archive_inventory(db, *, feed_versions=False):
+def retry_time_jst(timestamp):
+    if timestamp is None:
+        return None
+    try:
+        return datetime.fromtimestamp(timestamp, timezone(timedelta(hours=9))).isoformat(timespec="milliseconds")
+    except (OSError, OverflowError, TypeError, ValueError) as exc:
+        raise ValueError("Invalid retry timestamp in the local archive") from exc
+
+
+def archive_inventory(db, *, feed_versions=False, retry_times=False):
     # Backfill validators use a feed URL while current-feed validators use the short name.
     feed_keys = [(feed, LONG_FEEDS[feed]) for feed in FEEDS]
     placeholders = ", ".join("(?, ?)" for _ in feed_keys)
     counts = """count(DISTINCT saved_url),
                 count(DISTINCT CASE WHEN saved_url IS NULL THEN url END),
                 count(DISTINCT CASE WHEN saved_url IS NULL AND attempted > 0 THEN url END)"""
+    # For shared URLs use the same most recent attempt as the multi-title download queue.
+    # Skip grouping by URL for the default inventory, which only needs distinct counts.
+    total_source = "inventory"
+    if retry_times:
+        total_source = "by_url"
+        counts += """,
+                MIN(CASE WHEN saved_url IS NULL AND attempted > 0 THEN attempted END),
+                MAX(CASE WHEN saved_url IS NULL AND attempted > 0 THEN attempted END)"""
+    else:
+        counts += ", NULL, NULL"
     # One read snapshot for both the per-title and unique archive-wide counts.
     rows = db.execute(f"""
         WITH known_feeds(feed, backfill) AS (VALUES {placeholders}),
@@ -485,9 +504,12 @@ def archive_inventory(db, *, feed_versions=False):
             SELECT p.feed, p.title, e.url, e.attempted, r.url AS saved_url
             FROM products p LEFT JOIN entries e ON e.feed=p.feed AND e.title=p.title
             LEFT JOIN reports r ON r.url=e.url
+        ), by_url AS (
+            SELECT url, saved_url, MAX(attempted) AS attempted
+            FROM inventory GROUP BY url, saved_url
         ), counts_by_product AS (
             SELECT feed, title, {counts} FROM inventory GROUP BY feed, title
-            UNION ALL SELECT NULL, NULL, {counts} FROM inventory
+            UNION ALL SELECT NULL, NULL, {counts} FROM {total_source}
         )
         SELECT c.*, fast.title, fast.modified, retained.title, retained.modified
         FROM counts_by_product c
@@ -497,8 +519,12 @@ def archive_inventory(db, *, feed_versions=False):
         ORDER BY c.feed, c.title
     """, [value for pair in feed_keys for value in pair])
     products = []
-    for feed, title, saved, pending, retry, fast_title, fast_modified, retained_title, retained_modified in rows:
+    for (feed, title, saved, pending, retry, oldest, latest,
+         fast_title, fast_modified, retained_title, retained_modified) in rows:
         summary = {"saved": saved, "pending": pending, "retryPending": retry}
+        if retry_times:
+            summary["oldestRetryAttemptJst"] = retry_time_jst(oldest)
+            summary["latestRetryAttemptJst"] = retry_time_jst(latest)
         if feed is None:
             totals = summary
         else:
@@ -598,6 +624,8 @@ def main():
     verify.add_argument("--against", type=Path, metavar="MANIFEST", help="compare saved report bytes with a trusted SHA-256 manifest")
     inventory = commands.add_parser("inventory", help="inspect saved and pending downloads for every archived product")
     inventory.add_argument("database")
+    inventory.add_argument("--retry-times", action="store_true",
+                           help="show the oldest and latest outstanding download attempts in Japan time")
     inventory.add_argument("--feed-versions", action="store_true", help="include the stored HTTP Last-Modified for each observed feed")
     ls = commands.add_parser(
         "list", help="list saved report URLs for an exact feed and title"
@@ -671,7 +699,8 @@ def main():
                 print(json.dumps([{"url": url, "lastAttemptUnix": attempt} for url, attempt in queue], indent=2))
                 return 0
             if args.command == "inventory":
-                print(json.dumps(archive_inventory(db, feed_versions=args.feed_versions), ensure_ascii=False, indent=2))
+                report = archive_inventory(db, feed_versions=args.feed_versions, retry_times=args.retry_times)
+                print(json.dumps(report, ensure_ascii=False, indent=2))
                 return 0
             if args.command == "typhoon-history":
                 docs, pending = weather_snapshot(db, WIND_TITLE)
