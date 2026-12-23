@@ -34,15 +34,17 @@ export function createListenerMonitor({ readHealth, notify, now = () => performa
   let incident = null;
   const pending = [];
   return async function check() {
-    const { state, disconnectedForMs = 0 } = await readHealth();
+    const { state, disconnectedForMs } = await readHealth();
     const time = now();
     if (state === 'connected') {
       if (incident) pending.push({ incident, event: 'listener_recovered', state });
       since = null;
       incident = null;
     } else {
-      // A restart of this monitor should not give an ongoing outage a new grace period.
-      since = Math.min(since ?? time, time - disconnectedForMs);
+      // A shorter duration can mean a reconnect between probes. Only carry the
+      // previous clock forward if this probe lacks a verified listener duration.
+      if (disconnectedForMs !== undefined) since = time - disconnectedForMs;
+      else since ??= time;
       if (time - since > OUTAGE_MS && !incident) {
         incident = randomUUID();
         pending.push({ incident, event: 'listener_outage', state });

@@ -106,3 +106,25 @@ test('an inconsistent or invalid duration cannot trigger an immediate incident',
   while (durations.length) await check();
   assert.deepEqual(notices, []);
 });
+
+test('a shorter listener clock starts a new grace period even if probes missed the reconnect', async () => {
+  const notices = [];
+  let time = 0;
+  let state = 'disconnected';
+  let disconnectedForMs = 119000;
+  const check = createListenerMonitor({
+    readHealth: async () => ({ state, disconnectedForMs }),
+    now: () => time,
+    notify: async (notice) => { notices.push(notice); return true; },
+  });
+  await check();
+  time += 10000; disconnectedForMs = 1000; await check();
+  assert.deepEqual(notices, []);
+  time += 119000; disconnectedForMs = 120000; await check();
+  assert.deepEqual(notices, []);
+  time += 1; disconnectedForMs = 120001; await check();
+  time += 10000; disconnectedForMs = 0; await check();
+  assert.deepEqual(notices.map(n => n.event), ['listener_outage']);
+  state = 'connected'; await check();
+  assert.deepEqual(notices.map(n => n.event), ['listener_outage', 'listener_recovered']);
+});
