@@ -287,7 +287,7 @@ In priority order. Each item lists where to work and how to know it's done.
 
 ### Inspect weather bulletins locally
 
-Save a copy of the official [随時 Atom feed](https://www.data.jma.go.jp/developer/xml/feed/extra.xml) and inspect it with `python3 scripts/inspect_jma.py extra.xml`. The output lists exact titles and counts. For a linked report, run the same command with the saved report XML to see its publication status, information type, schema version and warning groups. The tool reads files or stdin and needs only Python 3. Run its offline fixtures with `python3 -m unittest discover -s scripts -p 'test_inspect_jma.py'`.
+Save a copy of the official [随時 Atom feed](https://www.data.jma.go.jp/developer/xml/feed/extra.xml) and inspect it with `python3 scripts/inspect_jma.py extra.xml`. The output lists exact titles and counts. For a linked report, run the same command with the saved report XML to see its publication status, information type, schema version and warning groups. The tool reads files or stdin and needs only Python 3. If the XML declares an unknown encoding, the inspector exits with an input error. In municipal-history mode the error identifies the source file or stdin. Run its offline fixtures with `python3 -m unittest discover -s scripts -p 'test_inspect_jma.py'`.
 
 On 2026-11-29 the feed contained H27, R06 and other warning formats at the same time. A [Niigata H27 bulletin](https://www.data.jma.go.jp/developer/xml/data/20261129014820_0_VPWW54_150000.xml) reported information-kind version `1.2_2` and separate warning groups for prefectural, subdivision and municipal areas. The listener still needs a supported-format and geographic matching policy, update/cancellation handling and deduplication before live delivery. JMA publishes volcanic bulletins in the earthquake/volcano feed. [JMA feed guide](https://xml.kishou.go.jp/xmlpull.html)
 
@@ -311,7 +311,9 @@ python3 scripts/archive_jma.py capture "$archive" weather \
   '気象警報・注意報（Ｒ０６）（大雨）' '気象警報・注意報（Ｒ０６）（土砂）' --watch --backfill --limit 5
 ```
 
-Each poll requests the fast feed once and checks the long-term feed when backfill is due. The download limit and pending count cover unique report URLs across the selection. A report listed under two selected titles is downloaded once and can be found with either title using `list`. Adding a new title or combining titles last seen at different feed revisions triggers an unconditional refresh of that feed. Single-title commands and existing archives continue to work.
+Each poll requests the fast feed once and checks the long-term feed when backfill is due. An unreadable XML encoding is reported against its feed URL. The collector keeps the last successful validator and continues with the other feed and queued reports. The download limit and pending count cover unique report URLs across the selection. A report listed under two selected titles is downloaded once and can be found with either title using `list`. Adding a new title or combining titles last seen at different feed revisions triggers an unconditional refresh of that feed. Single-title commands and existing archives continue to work.
+
+If a selected entry lacks exactly one official XML link, the collector reports the error and queues the other valid links. It clears the stored Last-Modified for that title on the affected feed. The next poll including that title fetches this feed unconditionally, so a repaired link can be discovered even at the same revision. Other titles and the other feed retain their own revisions. Saved reports still download only once.
 
 To inspect the archive between runs, list its local products and download counts:
 
@@ -321,7 +323,7 @@ python3 scripts/archive_jma.py inventory "$archive"
 
 Each product is identified by its feed and exact Atom title. `saved` counts downloaded report URLs. `pending` counts discovered URLs without a saved report, including the `retryPending` subset with a recorded failed download for that product. The totals count each URL once even when multiple products reference it. A successfully polled selection with no discovered entries appears with zero counts. This command opens the database read-only and works offline. These counts describe the local archive only.
 
-Run `inventory "$archive" --feed-versions` to see which feed revisions the collector observed for each title. The optional `feedLastModified` object contains the stored HTTP Last-Modified values for the current feed (`current`) and the long-term feed (`backfill`). A null value means the collector processed that feed without a Last-Modified header. An absent key means the archive has no recorded version for that feed and title. Bulletin issue times come from the saved reports.
+Run `inventory "$archive" --feed-versions` to see which feed revisions the collector observed for each title. The optional `feedLastModified` object contains the stored HTTP Last-Modified values for the current feed (`current`) and the long-term feed (`backfill`). A null value means the feed had no Last-Modified header or the title had an incomplete entry and needs a fresh read. An absent key means the archive has no recorded version for that feed and title. Bulletin issue times come from the saved reports.
 
 To copy an active collector, choose a new local filename and run SQLite’s online backup through the archive CLI. The snapshot includes committed reports, pending entries, retry times and feed validators. It works while a capture transaction is open, including in write-ahead logging mode. The destination filesystem must support hard links. A completed snapshot appears at the destination in one step. An existing destination is preserved.
 

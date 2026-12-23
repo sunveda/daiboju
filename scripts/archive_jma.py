@@ -22,7 +22,7 @@ from build_jma_rain_drill import PRODUCTS, project_histories
 from build_jma_typhoon_drill import TITLE as WIND_TITLE, forecast_history
 from jma_exercise_timelines import group_timelines
 from jma_weather_flashes import PRODUCTS as FLASH_PRODUCTS, weather_flash_history
-from inspect_jma import ATOM, inspect_document, municipal_history
+from inspect_jma import ATOM, inspect_document, municipal_history, parse_xml
 
 BASE = "https://www.data.jma.go.jp/developer/xml"
 FEEDS = {"weather": f"{BASE}/feed/extra.xml", "volcano": f"{BASE}/feed/eqvol.xml"}
@@ -89,9 +89,10 @@ def remember_feed(db, feed, titles, url, request):
             if not validator:
                 raise ValueError("Received no Atom feed for a new or changed selection")
             return errors
-        root = ET.fromstring(body)
+        root = parse_xml(body)
         if root.tag != ATOM + "feed":
             raise ValueError("Expected a JMA Atom feed")
+        incomplete = set()
         for entry in root.findall(ATOM + "entry"):
             title = entry.findtext(ATOM + "title")
             if title not in titles:
@@ -102,6 +103,8 @@ def remember_feed(db, feed, titles, url, request):
                 if node.get("type") == "application/xml"
             ]
             if len(links) != 1 or not REPORT_URL.fullmatch(links[0]):
+                # A conditional request could hide a repaired link with the same Last-Modified.
+                incomplete.add(title)
                 errors.append(
                     {
                         "url": url,
@@ -115,7 +118,7 @@ def remember_feed(db, feed, titles, url, request):
             )
         db.executemany(
             "INSERT OR REPLACE INTO feeds VALUES(?,?,?)",
-            ((validator_key, title, modified) for title in titles),
+            ((validator_key, title, None if title in incomplete else modified) for title in titles),
         )
     return errors
 
@@ -163,10 +166,7 @@ def validate_report(body):
         raise ValueError("Expected JMA report bytes")
     if len(body) > MAX_BYTES:
         raise ValueError("XML exceeds archive input limit")
-    try:
-        kind = inspect_document(ET.fromstring(body))["kind"]
-    except LookupError as exc:
-        raise ValueError("Unknown XML encoding") from exc
+    kind = inspect_document(parse_xml(body))["kind"]
     if kind != "report":
         raise ValueError("Expected a JMA report")
 

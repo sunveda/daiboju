@@ -1,4 +1,7 @@
+import subprocess
+import sys
 import unittest
+from pathlib import Path
 import xml.etree.ElementTree as ET
 
 from build_jma_rain_drill import build_sample
@@ -6,6 +9,19 @@ from inspect_jma import inspect_document
 
 
 class InspectionTests(unittest.TestCase):
+    def test_unknown_encoding_is_a_readable_error_in_single_and_history_inspection(self):
+        xml = b'<?xml version="1.0" encoding="unknown-charset"?><Report/>'
+        script = Path(__file__).with_name("inspect_jma.py")
+        for options, message in [
+            ([], "Unknown XML encoding"),
+            (["--municipal-history", "1410000"], "<stdin>: Unknown XML encoding"),
+        ]:
+            with self.subTest(options=options):
+                run = subprocess.run([sys.executable, script, *options], input=xml, capture_output=True)
+                self.assertEqual(run.returncode, 1)
+                self.assertEqual(run.stdout, b"")
+                self.assertEqual(run.stderr.decode().strip(), f"Cannot inspect XML: {message}")
+
     def test_counts_distinct_bulletin_formats(self):
         feed = ET.fromstring('''<feed xmlns="http://www.w3.org/2005/Atom">
           <entry><title>Format A</title></entry><entry><title>Format B</title></entry>

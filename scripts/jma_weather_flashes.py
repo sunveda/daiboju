@@ -2,7 +2,7 @@
 import xml.etree.ElementTree as ET
 from datetime import timedelta, timezone
 
-from inspect_jma import HEAD, WEATHER, inspect_document, report_instant
+from inspect_jma import HEAD, WEATHER, inspect_document, report_instant, parse_xml
 
 PRODUCTS = ("府県気象防災速報", "記録的短時間大雨情報")
 ELEMENT = "{http://xml.kishou.go.jp/jmaxml1/elementBasis1/}"
@@ -43,7 +43,7 @@ def weather_flash_history(documents, start, end):
     rows = []
     for source, expected_title, xml in documents:
         try:
-            root = ET.fromstring(xml)
+            root = parse_xml(xml)
             report = inspect_document(root)
             if report.get("title") != expected_title or expected_title not in PRODUCTS:
                 raise ValueError("Archive title does not match the weather bulletin")

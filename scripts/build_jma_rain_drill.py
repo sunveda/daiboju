@@ -9,7 +9,7 @@ import zipfile
 import xml.etree.ElementTree as ET
 from pathlib import Path
 
-from inspect_jma import MUNICIPAL_GROUP, inspect_document, report_instant
+from inspect_jma import MUNICIPAL_GROUP, inspect_document, report_instant, parse_xml
 from jma_exercise_timelines import municipal_timelines
 
 PREFECTURAL_SAMPLE = "oame_yokohama/VPWW55_JPTF_170925.xml"
@@ -36,7 +36,7 @@ def build_sample(xml):
     digest = hashlib.sha256(xml).hexdigest()
     if digest != SOURCE_DIGESTS[PREFECTURAL_SAMPLE]:
         raise ValueError("Expected the published VPWW55_JPTF_170925.xml sample")
-    report = inspect_document(ET.fromstring(xml), warning_details=True)
+    report = inspect_document(parse_xml(xml), warning_details=True)
     groups = [g for g in report["warningGroups"] if g["type"] == PREFECTURAL_GROUP]
     if len(groups) != 1 or not groups[0]["details"]:
         raise ValueError("Expected one prefectural warning group")
@@ -107,7 +107,7 @@ def archived_items(report, hazard, archive_area=None):
 
 
 def archived_warnings(xml):
-    report = inspect_document(ET.fromstring(xml), warning_details=True)
+    report = inspect_document(parse_xml(xml), warning_details=True)
     report_instant(report)
     issued = report["reportedAt"]
     items = archived_items(report, "rain")
@@ -169,7 +169,7 @@ def project_histories(documents, hazard, jst_dates, area_code=None, *, allow_emp
     unlisted = 0
     jst = timezone(timedelta(hours=9))
     for source, xml in documents:
-        report = inspect_document(ET.fromstring(xml), warning_details=True)
+        report = inspect_document(parse_xml(xml), warning_details=True)
         instant = report_instant(report)
         if jst_dates and not jst_dates[0] <= instant.astimezone(jst).date() <= jst_dates[1]:
             continue

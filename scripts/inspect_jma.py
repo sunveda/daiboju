@@ -14,6 +14,16 @@ HEAD = "{http://xml.kishou.go.jp/jmaxml1/informationBasis1/}"
 WEATHER = "{http://xml.kishou.go.jp/jmaxml1/body/meteorology1/}"
 
 
+def parse_xml(source, *, from_file=False):
+    """Parse XML bytes/text, or stream a file or stdin, with consistent input errors."""
+    try:
+        if from_file:
+            return ET.parse(source).getroot()
+        return ET.fromstring(source)
+    except LookupError as exc:
+        raise ValueError("Unknown XML encoding") from exc
+
+
 def name_and_code(element):
     return {"name": element.findtext(WEATHER + "Name"), "code": element.findtext(WEATHER + "Code")}
 
@@ -94,7 +104,7 @@ def municipal_history(documents, area_code):
     timeline = []
     for source, xml in documents:
         try:
-            report = inspect_document(ET.fromstring(xml), warning_details=True)
+            report = inspect_document(parse_xml(xml), warning_details=True)
             if not report["reportedAt"]:
                 raise ValueError("Missing ReportDateTime")
             instant = datetime.fromisoformat(report["reportedAt"].replace("Z", "+00:00"))
@@ -149,7 +159,7 @@ if __name__ == "__main__":
             result = municipal_history(read_documents(args.files), args.municipal_history)
         else:
             source = args.files[0] if args.files and args.files[0] != "-" else sys.stdin.buffer
-            result = inspect_document(ET.parse(source).getroot(), warning_details=args.warning_details)
+            result = inspect_document(parse_xml(source, from_file=True), warning_details=args.warning_details)
     except (ET.ParseError, ValueError, OSError) as error:
         parser.exit(1, f"Cannot inspect XML: {error}\n")
     print(json.dumps(result, ensure_ascii=False, indent=2))
