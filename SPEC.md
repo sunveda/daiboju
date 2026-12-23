@@ -26,7 +26,7 @@ Foreign residents, tourists, students and workers in Japan who cannot read Japan
 | **AI never sees a person** | Argon is called once per *(event, prefecture, language)*, with official data only. |
 | **Rules decide, AI explains** | `decideAction()` in `api/_lib/hazards.js` is the only place that decides what people should do. Argon is told the action and may not change it. |
 | **Never block on AI** | First alert = templates. Second alert falls back to templates if Argon is missing, slow (25 s timeout) or returns invalid JSON. |
-| **Easy delete** | Every message carries an unsubscribe link that opens a confirmation page (a GET never deletes, so link scanners cannot unsubscribe people); one button press deletes everything. LINE users can send `STOP` or block the account. |
+| **Easy delete** | Every message carries an unsubscribe link that opens a confirmation page (a GET never deletes, so link scanners cannot unsubscribe people); one button press deletes all data for that registration. A link for an inactive registration explains how to use the latest signup confirmation. LINE users can send `STOP` or block the account. |
 | **Drills never reach real users** | Drills go only to subscribers who opted into drills, and every drill message is labelled. |
 
 "Zero knowledge" in the pitch should be phrased as **"no account, no tracking, minimal data"**. A phone number or email is personal data, and "zero-knowledge" has a specific cryptographic meaning that a technical audience may challenge.
@@ -112,6 +112,7 @@ Runtime: Node 22, ES modules, **one dependency** (`web-push`, loaded lazily only
 | `sub:{id}` | JSON `{id, ch, c, lk, lang, pref, drill, t}` | none | Subscriber. `c` = AES-GCM encrypted contact. |
 | `area:{prefCode}` | set of subscriber ids | none | Fan-out index. |
 | `lookup:{ch}:{hmac}` | subscriber id | none | Find by contact without storing it in clear (re-subscribe replaces, LINE STOP). |
+| `renew:{lookup key}` | JSON `{lang, pref, drill}` | 30 days | Single-use preferences after Web Push delivery reports an expired address. An explicit deletion leaves no note. |
 | `pending:{6-digit code}` | JSON `{lang, pref, drill}` | 15 min | LINE linking. |
 | `evt:{eventId}` | internal event JSON | 3 days | For `/go`. |
 | `guide:{eventId}:{pref}:{lang}` | guidance JSON | 3 days | What Argon (or the fallback) wrote. |
@@ -121,7 +122,9 @@ Runtime: Node 22, ES modules, **one dependency** (`web-push`, loaded lazily only
 | `seen:{p2pId}` | `1` | 1 day | P2P messages can repeat. |
 | `rl:sub:{ip}` | counter | 1 h | 30 sign-ups per IP per hour. |
 
-Contact formats: email address; `+E.164` for SMS/WhatsApp; LINE `userId` (opaque, LINE never gives the phone number); Web Push `PushSubscription` JSON.
+Signup, deletion and push renewal check the current lookup and update the subscriber, area membership and renewal note together. The Redis store uses one conditional script per attempted change. The local store applies the same checks in memory. A push renewal returns HTTP 410 when its source is gone and HTTP 409 if a different registration owns the destination. A conflict leaves both registrations unchanged.
+
+Contact formats include an email address, `+E.164` for SMS/WhatsApp, a LINE `userId` (opaque, LINE never gives the phone number) or Web Push `PushSubscription` JSON.
 
 ---
 
