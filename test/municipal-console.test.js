@@ -5,7 +5,7 @@ import { runInNewContext } from 'node:vm';
 import { setImmediate } from 'node:timers/promises';
 
 // Exercise the actual console script with a local archive and no network or timers.
-test('following municipal reports preserves selection and never replays on navigation', async () => {
+async function mountConsole() {
   const html = readFileSync(new URL('../public/demo.html', import.meta.url), 'utf8');
   const script = html.match(/<script type="module">([\s\S]*?)<\/script>/)[1];
   const controls = new Map([...html.matchAll(/ id="([^"]+)"/g)].map(([, id]) =>
@@ -25,14 +25,15 @@ test('following municipal reports preserves selection and never replays on navig
   const cancelled = { id: 'b', issuedAt: '2026-11-27T11:00:00Z', status: '解除', level: null };
   let rows = [issued];
   let followId = 'original';
-  let refresh;
+  let refresh, replay;
   const calls = [];
   await runInNewContext('(async () => {' + script + '\n})()', {
-    window: {}, document: { getElementById: get }, AbortSignal,
+    window: {}, document: { getElementById: get, querySelectorAll: () => [] }, AbortSignal,
     Option: class { constructor(text, value) { this.text = text; this.value = value; } },
     setInterval(fn) { refresh = fn; },
     async fetch(url, options) {
       calls.push(options.method ?? 'GET');
+      if (options.method === 'POST') return Response.json(await replay(JSON.parse(options.body)));
       if (url === '/api/drill') return Response.json({ scenarios: {},
         municipalFollow: { followId, hazard: 'rain', areaCode: '4720900' } });
       if (!rows) return new Response(null, { status: 503 });
@@ -40,6 +41,15 @@ test('following municipal reports preserves selection and never replays on navig
     },
   });
   await setImmediate();
+  return { get, calls, select, issued, updated, cancelled, refresh,
+    setRows(value) { rows = value; },
+    setFollowId(value) { followId = value; },
+    setReplay(handler) { replay = handler; },
+  };
+}
+
+test('following municipal reports preserves selection and never replays on navigation', async () => {
+  const { get, calls, select, issued, updated, cancelled, refresh, setRows, setFollowId } = await mountConsole();
   const position = () => get('follow-position').textContent;
   const previous = get('follow-previous');
   const next = get('follow-next');
@@ -54,7 +64,7 @@ test('following municipal reports preserves selection and never replays on navig
   assert.equal(select.value, 'a');
   assert.equal(latest.hidden, true);
   get('s1').textContent = 'old preview';
-  rows = [issued, updated, cancelled];
+  setRows([issued, updated, cancelled]);
   await refresh();
   assert.equal(select.value, 'a');
   assert.equal(get('s1').textContent, 'old preview');
@@ -84,13 +94,13 @@ test('following municipal reports preserves selection and never replays on navig
   assert.equal(select.value, 'a');
   next.onclick();
   assert.equal(select.value, 'update');
-  rows = [updated, cancelled];
+  setRows([updated, cancelled]);
   await refresh();
   assert.equal(select.value, 'update');
   assert.equal(previous.hidden, true);
   next.onclick();
   assert.equal(select.value, 'b');
-  rows = null;
+  setRows(null);
   await get('follow-refresh').onclick();
   assert.equal(get('follow-choices').hidden, true);
   assert.equal(position(), '');
@@ -99,19 +109,78 @@ test('following municipal reports preserves selection and never replays on navig
   next.onclick();
   previous.onclick();
   assert.equal(select.selectedIndex, -1);
-  rows = [];
+  setRows([]);
   await refresh();
   assert.equal(latest.hidden, true);
-  rows = [cancelled];
+  setRows([cancelled]);
   await refresh();
   assert.equal(select.value, '');
   assert.match(position(), /20:00 JST.*解除/);
   latest.onclick();
-  followId = 'changed';
+  setFollowId('changed');
   await refresh();
   assert.equal(select.value, '');
   assert.equal(get('follow-choices').hidden, true);
   assert.match(get('follow-status').textContent, /Reload/);
   await refresh();
   assert.deepEqual(calls, Array(8).fill('GET'));
+});
+
+test('only displays a replay that matches the selected saved bulletin and municipality', async () => {
+  const { get, calls, issued, setReplay, refresh, setRows } = await mountConsole();
+  const bulletin = { ...issued, municipality: { code: '4720900', name: 'Sample' } };
+  const valid = { ok: true, ms: 1, events: [], deliveries: [], previews: [], bulletin };
+  const replay = get('follow-replay');
+  const replies = [
+    { bulletin: null }, { ok: false }, { forecastNotice: issued },
+    ...[{ id: 'other' }, { issuedAt: '2026-11-27T11:00:00Z' }, { status: '解除' },
+      { level: 4 }, { municipality: { code: '4720100' } }].map(change => ({ bulletin: { ...bulletin, ...change } })),
+  ];
+  const requests = [];
+  for (const change of replies) {
+    get('follow-latest').onclick();
+    setReplay(body => { requests.push(body); return { ...valid, ...change }; });
+    replay.onclick();
+    await setImmediate();
+    assert.match(get('status').textContent, /did not match/);
+    assert.equal(get('bulletin-detail').hidden, true);
+    assert.equal(get('s1').textContent, '');
+    assert.equal(get('s2').textContent, '');
+    await refresh();
+  }
+  assert.equal(requests.length, replies.length);
+  for (const body of requests) assert.deepEqual(body, {
+    scenario: 'jma-follow-municipality', bulletinId: 'a', followId: 'original',
+  });
+  get('follow-latest').onclick();
+  setReplay(() => valid);
+  replay.onclick();
+  await setImmediate();
+  assert.equal(get('bulletin-detail').hidden, false);
+  assert.match(get('bulletin-detail').textContent, /Sample .*4720900/);
+  setRows([{ ...issued, level: 4 }]);
+  await refresh();
+  assert.equal(get('bulletin-detail').hidden, true);
+  assert.equal(calls.filter(method => method === 'POST').length, replies.length + 1);
+});
+
+test('a refresh invalidates a pending replay when the issue changes or becomes ambiguous', async () => {
+  const { get, calls, issued, setReplay, refresh, setRows } = await mountConsole();
+  let resolve;
+  const delayed = new Promise(done => { resolve = done; });
+  setReplay(() => delayed);
+  get('follow-latest').onclick();
+  get('follow-replay').onclick();
+  setRows([{ ...issued, level: 4 }]);
+  await refresh();
+  resolve({ ok: true, ms: 1, events: [], deliveries: [], previews: [],
+    bulletin: { ...issued, municipality: { code: '4720900', name: 'Sample' } } });
+  await setImmediate();
+  assert.equal(get('bulletin-detail').hidden, true);
+  assert.match(get('status').textContent, /no longer available/);
+  setRows([issued, { ...issued, level: 4 }]);
+  await refresh();
+  assert.equal(get('follow-choices').hidden, true);
+  get('follow-replay').onclick();
+  assert.deepEqual(calls, ['GET', 'GET', 'POST', 'GET', 'GET']);
 });
