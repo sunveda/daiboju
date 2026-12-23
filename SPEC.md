@@ -287,7 +287,7 @@ In priority order. Each item lists where to work and how to know it's done.
 9. **Scale the fan-out.** Sending is done inside one function call; fine for thousands. Beyond that, enqueue per-chunk jobs (Upstash QStash or Cloud Tasks) and keep stage 1 first.
 10. **WhatsApp templates** (see §8) and SMS cost controls.
 11. **Legal:** privacy policy page (APPI), terms, a clear "not an official warning service" statement, and contact.
-12. **Observability.** The listener now reports continuous socket downtime and whether it has received usable history. An external monitor still needs to notify the team when `listener.disconnectedOverTwoMinutes` is true. Delivery counts and Argon latency also need monitoring. See [listener status](DEPLOY.md#listener-status).
+12. **Observability.** Each processed stage logs delivery counts and Argon timings, including partial outcomes on interruption. The independent listener monitor reports outages and recovery. A monitor host and team destination still need to be configured. See [listener status](DEPLOY.md#listener-status), [stage metrics](DEPLOY.md#alert-stage-metrics) and [monitoring](DEPLOY.md#monitor-the-listener-connection).
 
 ---
 

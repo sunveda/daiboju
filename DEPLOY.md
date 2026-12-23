@@ -87,3 +87,25 @@ With no Upstash variables set, subscribers are kept **in memory** in the single 
 The server checks `DATA_KEY` before listening. The Cloud Run script uses the existing `daiboju-data-key` secret or creates one for a new installation. If startup fails, check that the correct secret version is mounted and contains a base64-encoded 32-byte key. Preserve the original key for existing records. Changing it requires a data migration.
 
 Only `npm run dev` with dry-run channels and in-memory storage can generate a temporary key. It lasts for that process. Set `DATA_KEY` explicitly for persistent storage, listener mode or live delivery.
+
+## Alert stage metrics
+
+Filter application logs for JSON records whose `metric` is `alert_stage`. The server emits one when a stage completes or throws an error, for both authenticated ingest and the drill console. Match stages using `eventKey` when they have the same source event ID. It is the SHA-256 of that ID. Early warnings and later bulletins with different IDs have different keys.
+
+- `drill`, `hazard`, `stage` and `areas` identify the exercise or live stage and the number of areas processed after filtering and deduplication.
+- `durationMs` measures elapsed pipeline time for this stage, including storage, guidance and channel work. It excludes time before the server began processing the event.
+- `outcome` is `completed` on success, including deduplication. An `interrupted` stage has `areas: null` and reports only the delivery and guidance results recorded before the error. Some deliveries can already have taken place. Historical records omit `outcome` and `durationMs` and were emitted only on completion.
+- `deliveries` counts channel sends accepted by a provider, simulated sends, expired destinations (`gone`) and errors. Provider acceptance does not confirm that a person received the alert.
+- `argon` counts successful and failed model attempts and language/prefecture pairs served directly by a fixed template. A failed attempt includes time spent waiting before fallback. `totalMs` is the sum of attempt durations, including parallel attempts. `maxMs` is the longest single attempt and is null when none ran.
+
+Metrics are best effort. A failed log write does not stop the next stage. Provider error text is excluded from the stage record, cached guidance and drill previews. A failed model request uses fixed guidance with the code `guidance_unavailable`.
+
+An area with zero subscribers can produce zero sends. A repeated, deduplicated stage can also log zero areas. A message discarded before the pipeline produces no stage record.
+
+## Monitor the listener connection
+
+Run `npm run monitor` on an always-on host independent of the listener. Set `MONITOR_HEALTH_URL` to the Cloud Run or standalone listener health URL. Leave `MONITOR_WEBHOOK_URL` unset for local structured logs, or set it via secret configuration to the team's HTTPS receiver. One running monitor per listener avoids duplicate observations.
+
+The monitor checks every ten seconds after each completed poll. It opens an incident once observations have failed to confirm a connection for more than two minutes. The notice reports whether the latest probe found a disconnected socket, a disabled listener or an unavailable health endpoint. A quiet but connected socket stays healthy. If the listener already reports more than two minutes of continuous downtime, the first probe opens an incident immediately. Each valid duration replaces the previous estimate. A shorter duration can mean the socket reconnected between probes. Older responses and inconsistent timing fields continue timing locally from the last estimate or the first failed probe. The next connected observation closes the incident even when history is still loading.
+
+The receiver gets a JSON POST containing `text`, `incident`, `event` and `state`. A 2xx acknowledges delivery. Failed or ambiguous deliveries stay in order and retry with the same `Idempotency-Key` (incident ID plus event name). Deduplicate on that key if a response is lost. Pending notices and incident IDs live in monitor memory. After a restart, the same ongoing outage may produce a new incident ID. No team receiver or monitor host has been provisioned by this change.
