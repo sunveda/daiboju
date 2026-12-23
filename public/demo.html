@@ -15,6 +15,9 @@
   .scen[hidden] { display: none; }
   .bulletin-choice { grid-column: 1 / -1; }
   .bulletin-choice select { margin-bottom: 8px; }
+  #follow-choices { display: grid; gap: 8px; margin-bottom: 8px; min-width: 0; }
+  #follow-choices select { margin-bottom: 0; min-width: 0; }
+  #follow-position { margin: 0; }
   .scen .btn { margin: 0; text-align: left; justify-content: flex-start; }
   .lanes { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; }
   @media (max-width: 760px) { .lanes { grid-template-columns: 1fr; } }
@@ -46,7 +49,9 @@
         <p id="follow-status" class="small muted" role="status"></p>
         <div id="follow-choices" hidden>
           <label for="follow-bulletin">Saved municipal bulletin</label>
-          <select id="follow-bulletin"></select>
+          <select id="follow-bulletin" aria-describedby="follow-position"></select>
+          <p id="follow-position" class="small muted" role="status"></p>
+          <button id="follow-latest" type="button" class="btn ghost" hidden>Select latest saved bulletin</button>
           <button id="follow-replay" class="btn">Replay selected bulletin</button>
         </div>
         <button id="follow-refresh" class="btn ghost">Refresh saved bulletins</button>
@@ -95,6 +100,19 @@ let activeFollowedReplay = null;
 if (municipalFollow) {
   const select = $('follow-bulletin');
   const summary = $('follow-status');
+  const latest = $('follow-latest');
+  const position = $('follow-position');
+  // The local archive returns unique issue times in chronological order.
+  function updatePosition() {
+    const count = select.options.length - 1;
+    const current = select.selectedIndex;
+    const newer = count - current;
+    latest.hidden = count < 1 || newer === 0;
+    if (count < 1) position.textContent = '';
+    else if (current < 1) position.textContent = 'Latest saved: ' + select.options[count].text;
+    else position.textContent = 'Selected ' + current + ' of ' + count + ' · ' +
+      (newer === 0 ? 'Latest saved bulletin' : newer + ' newer saved bulletin' + (newer === 1 ? '' : 's'));
+  }
   let loading = false;
   let displayedIds = '';
   $('follow-archive').hidden = false;
@@ -126,12 +144,14 @@ if (municipalFollow) {
       }
       if (activeFollowedReplay && !rows.some(row => row.id === activeFollowedReplay.id)) invalidateReplay();
       displayedIds = ids;
+      updatePosition();
       $('follow-choices').hidden = !rows.length;
       summary.textContent = `${data.municipality ?? data.areaCode} · ${data.start} to ${data.end} JST · ${rows.length} saved for this area · ${data.pendingDownloads} pending for this product · checked ${formatJst(Date.now())} JST`;
     } catch {
       invalidateReplay();
       displayedIds = '';
       select.replaceChildren();
+      updatePosition();
       $('follow-choices').hidden = true;
       summary.textContent = 'The archive could not be read. Check the collector and dev server log. Refresh to try again.';
     } finally {
@@ -139,7 +159,17 @@ if (municipalFollow) {
     }
   }
   $('follow-refresh').onclick = refresh;
-  select.onchange = () => { clearResults(); $('status').textContent = ''; };
+  select.onchange = () => {
+    clearResults();
+    $('status').textContent = '';
+    updatePosition();
+  };
+  latest.onclick = () => {
+    if (select.options.length < 2) return;
+    select.selectedIndex = select.options.length - 1;
+    select.onchange();
+    select.focus();
+  };
   $('follow-replay').onclick = () => {
     if (!select.value) { select.focus(); return; }
     run('jma-follow-municipality', $('follow-replay'), { bulletinId: select.value });
