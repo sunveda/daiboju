@@ -9,7 +9,7 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from xml.etree import ElementTree as ET
 
-from inspect_jma import HEAD, WEATHER as W, inspect_document
+from inspect_jma import HEAD, WEATHER as W, inspect_document, parse_xml
 
 MEMBER = "76_01_01_200630_VPTA50.xml"
 DIGEST = "28a3d4aebea47cf494f54b870facb808c87e62425cbb1dea0b39a293d498aa6e"
@@ -69,7 +69,7 @@ def build_sample(archive):
 
 def decode_report(raw, filename):
     """Decode a complete, named-storm issuance. Correction/cancellation needs separate semantics."""
-    return decode_forecast(ET.fromstring(raw), filename, hashlib.sha256(raw).hexdigest())
+    return decode_forecast(parse_xml(raw), filename, hashlib.sha256(raw).hexdigest())
 
 
 def decode_forecast(root, filename, digest):
@@ -139,7 +139,7 @@ def forecast_history(documents, code, start, end):
     rows = []
     for source, raw in documents:
         try:
-            root = ET.fromstring(raw)
+            root = parse_xml(raw)
             report = inspect_document(root)
             if report.get("title") != TITLE or report.get("infoKind") != TITLE:
                 raise ValueError("Archive title does not match the typhoon wind probability product")
