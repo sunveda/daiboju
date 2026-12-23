@@ -102,6 +102,19 @@ const { scenarios, bulletins = {}, municipalTimelines = {}, forecastAreas = {}, 
   return { scenarios: {} };
 });
 let activeFollowedReplay = null;
+let followExpired = false;
+function expireFollow() {
+  followExpired = true;
+  if (activeFollowedReplay) {
+    clearResults();
+    $('status').textContent = '';
+  }
+  $('follow-bulletin').replaceChildren();
+  $('follow-position').textContent = '';
+  $('follow-choices').hidden = true;
+  $('follow-refresh').hidden = true;
+  $('follow-status').textContent = 'Municipal archive changed. Reload the drill console before selecting another bulletin.';
+}
 if (municipalFollow) {
   const select = $('follow-bulletin');
   const summary = $('follow-status');
@@ -135,12 +148,16 @@ if (municipalFollow) {
     }
   }
   async function refresh() {
-    if (loading) return;
+    if (loading || followExpired) return;
     loading = true;
     try {
       const response = await fetch(API + '/api/drill?follow=municipal', { signal: AbortSignal.timeout(50000) });
+      if (response.status === 404) return expireFollow();
       if (!response.ok) throw new Error(`HTTP ${response.status}`);
       const data = await response.json();
+      if (followExpired) return;
+      if (!municipalFollow.followId || data.followId !== municipalFollow.followId ||
+          data.hazard !== municipalFollow.hazard || data.areaCode !== municipalFollow.areaCode) return expireFollow();
       const rows = data.bulletins;
       const ids = rows.map(row => row.id).join(',');
       if (ids !== displayedIds) {
@@ -158,6 +175,7 @@ if (municipalFollow) {
       $('follow-choices').hidden = !rows.length;
       summary.textContent = `${data.municipality ?? data.areaCode} · ${data.start} to ${data.end} JST · ${rows.length} saved for this area · ${data.pendingDownloads} pending for this product · checked ${formatJst(Date.now())} JST`;
     } catch {
+      if (followExpired) return;
       invalidateReplay();
       displayedIds = '';
       select.replaceChildren();
@@ -187,7 +205,7 @@ if (municipalFollow) {
   latest.onclick = () => selectSaved(select.options.length - 1);
   $('follow-replay').onclick = () => {
     if (!select.value) { select.focus(); return; }
-    run('jma-follow-municipality', $('follow-replay'), { bulletinId: select.value });
+    run('jma-follow-municipality', $('follow-replay'), { bulletinId: select.value, followId: municipalFollow.followId });
   };
   refresh();
   setInterval(refresh, 60000);
@@ -338,6 +356,7 @@ async function run(scenario, button, selection = {}) {
     const res = await fetch(API + '/api/drill', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ secret: $('secret').value, scenario, ...selection }), signal: AbortSignal.timeout(90000) });
     const r = await res.json();
     if (followedReplay && activeFollowedReplay !== followedReplay) return;
+    if (followedReplay && res.status === 409) return expireFollow();
     if (!res.ok) throw new Error(r.error);
     if (r.forecastNotice) {
       const f = r.forecastNotice;
