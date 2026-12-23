@@ -1,6 +1,7 @@
 // POST { secret, scenario } → runs a drill through the real pipeline.
 // Only subscribers who signed up with "drill" checked receive it, and every message is marked DRILL.
 // Returns the previews (what each language receives) for the stage demo screen.
+import { randomUUID } from 'node:crypto';
 import { baseUrl, checkSecret, json, readJson } from './_lib/http.js';
 import { archivedMunicipalHistory, buildDrill, SCENARIOS } from './_lib/drills.js';
 import { handleEvents } from './_lib/pipeline.js';
@@ -27,14 +28,19 @@ let municipalFollow;
 
 // Only the local dev command can install a reader. Clients supply no path, area or date range.
 export function configureMunicipalFollow(hazard, areaCode, read) {
+  // A single XML digest can describe multiple municipalities. Bind the tab
+  // to this reader, even if the dev server restarts on the same port.
+  const followId = randomUUID();
   let cached;
   let expiresAt = 0;
   async function load() {
     try {
       const { history, start, end } = await read();
+      if (history.bulletins.length && history.municipality?.code !== areaCode)
+        throw new Error('Archive municipality differs from the configured area');
       return {
         scenario: history.bulletins.length ? archivedMunicipalHistory(history, hazard, true) : null,
-        snapshot: { hazard, areaCode, start, end, municipality: history.municipality?.name ?? null,
+        snapshot: { followId, hazard, areaCode, start, end, municipality: history.municipality?.name ?? null,
           pendingDownloads: history.pendingDownloads, unlistedReports: history.unlistedReports,
           bulletins: history.bulletins.map(({ id, issuedAt, status, level }) => ({ id, issuedAt, status, level })) },
       };
@@ -45,7 +51,7 @@ export function configureMunicipalFollow(hazard, areaCode, read) {
       expiresAt = Date.now() + 5000;
     }
   }
-  municipalFollow = { hazard, areaCode, latest() {
+  municipalFollow = { followId, hazard, areaCode, latest() {
     if (!cached || Date.now() >= expiresAt) {
       // Share an in-flight read and briefly reuse its result across tabs and replay requests.
       expiresAt = Infinity;
@@ -65,7 +71,7 @@ export function GET(request) {
     .map(([key, s]) => [key, s.bulletins.filter(b => b.municipality.code === s.defaultArea)]));
   return json({
     bulletins,
-    ...(municipalFollow && { municipalFollow: { hazard: municipalFollow.hazard, areaCode: municipalFollow.areaCode } }),
+    ...(municipalFollow && { municipalFollow: { followId: municipalFollow.followId, hazard: municipalFollow.hazard, areaCode: municipalFollow.areaCode } }),
     municipalTimelines: Object.fromEntries(Object.entries(SCENARIOS).filter(([, s]) => s.municipalTimelines)
       .map(([key, s]) => [key, s.municipalTimelines])),
     forecastAreas: { [windScenario]: windAreas.map(({code, name, district, districtCode}) =>
@@ -99,8 +105,12 @@ export async function POST(request) {
     return previewForecast({ ...windBulletin, area });
   }
   let scenario = Object.hasOwn(SCENARIOS, body.scenario) ? SCENARIOS[body.scenario] : null;
-  if (body.scenario === followedScenario && municipalFollow) {
-    const state = await municipalFollow.latest();
+  if (body.scenario === followedScenario) {
+    const reader = municipalFollow;
+    const stale = () => json({ error: 'Municipal archive changed. Reload the drill console.' }, 409);
+    if (!reader || reader.followId !== body.followId) return stale();
+    const state = await reader.latest();
+    if (reader !== municipalFollow) return stale();
     if (!state) return json({ error: 'Could not verify the municipal archive' }, 503);
     scenario = state.scenario;
   }

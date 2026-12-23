@@ -94,7 +94,8 @@ OpenerDirector.open = open_fixture
                             snapshot["hazard"], snapshot["areaCode"], snapshot["pendingDownloads"]))
                         issue, = snapshot["bulletins"]
                         request = Request(url, json.dumps({"secret": "test-municipal",
-                            "scenario": "jma-follow-municipality", "bulletinId": issue["id"]}).encode(),
+                            "scenario": "jma-follow-municipality", "followId": snapshot["followId"],
+                            "bulletinId": issue["id"]}).encode(),
                             {"Content-Type": "application/json"})
                         with urlopen(request, timeout=5) as response:
                             replay = json.load(response)

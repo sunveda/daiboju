@@ -24,6 +24,7 @@ test('following municipal reports preserves selection and never replays on navig
   const updated = { id: 'update', issuedAt: '2026-11-27T10:30:00Z', status: '継続', level: 4 };
   const cancelled = { id: 'b', issuedAt: '2026-11-27T11:00:00Z', status: '解除', level: null };
   let rows = [issued];
+  let followId = 'original';
   let refresh;
   const calls = [];
   await runInNewContext('(async () => {' + script + '\n})()', {
@@ -33,9 +34,9 @@ test('following municipal reports preserves selection and never replays on navig
     async fetch(url, options) {
       calls.push(options.method ?? 'GET');
       if (url === '/api/drill') return Response.json({ scenarios: {},
-        municipalFollow: { hazard: 'rain', areaCode: '4720900' } });
+        municipalFollow: { followId, hazard: 'rain', areaCode: '4720900' } });
       if (!rows) return new Response(null, { status: 503 });
-      return Response.json({ bulletins: rows, pendingDownloads: 0, areaCode: '4720900' });
+      return Response.json({ followId, hazard: 'rain', bulletins: rows, pendingDownloads: 0, areaCode: '4720900' });
     },
   });
   await setImmediate();
@@ -105,5 +106,12 @@ test('following municipal reports preserves selection and never replays on navig
   await refresh();
   assert.equal(select.value, '');
   assert.match(position(), /20:00 JST.*解除/);
-  assert.deepEqual(calls, Array(7).fill('GET'));
+  latest.onclick();
+  followId = 'changed';
+  await refresh();
+  assert.equal(select.value, '');
+  assert.equal(get('follow-choices').hidden, true);
+  assert.match(get('follow-status').textContent, /Reload/);
+  await refresh();
+  assert.deepEqual(calls, Array(8).fill('GET'));
 });

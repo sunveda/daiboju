@@ -731,8 +731,10 @@ test('followed municipal archive refreshes one shared snapshot and only replays 
     return { start: '2026-11-27', end: '2026-11-28', history };
   });
   const snapshot = () => local.GET(get(path));
+  const { followId } = (await local.GET().json()).municipalFollow;
+  assert.ok(followId);
   const replay = (id, secret = 'drill-secret') => local.POST(post('/api/drill', {
-    secret, scenario: 'jma-follow-municipality', bulletinId: id,
+    secret, scenario: 'jma-follow-municipality', bulletinId: id, followId,
   }));
   const both = await Promise.all([snapshot(), snapshot()]);
   for (const response of both) assert.equal((await response.json()).pendingDownloads, 1);
@@ -743,6 +745,7 @@ test('followed municipal archive refreshes one shared snapshot and only replays 
   assert.equal((await replay(row.id, 'wrong')).status, 401);
   assert.equal(reads, 1);
   const fresh = await (await snapshot()).json();
+  assert.equal(fresh.followId, followId);
   assert.deepEqual(fresh.bulletins.map(b => b.id), [row.id, cancelled.id]);
   const issued = await (await replay(row.id)).json();
   assert.deepEqual(issued.events.map(e => e.stage), [1, 2]);
@@ -761,4 +764,37 @@ test('followed municipal archive refreshes one shared snapshot and only replays 
   history = { ...ready, bulletins: [cancelled], pendingDownloads: 0, unlistedReports: 0 };
   assert.equal((await replay(row.id)).status, 400);
   assert.equal((await replay(cancelled.id)).status, 200);
+});
+
+test('a stale municipal tab cannot replay a shared source under a different reader', async () => {
+  const local = await import('../api/drill.js?municipal-reconfigured');
+  const { default: history } = await import('../api/_lib/jma-nago-rain-history.json', { with: { type: 'json' } });
+  const bulletinId = history.bulletins[0].id;
+  const replay = followId => local.POST(post('/api/drill', {
+    secret: 'drill-secret', scenario: 'jma-follow-municipality', bulletinId, followId,
+  }));
+  const catalog = async () => (await local.GET().json()).municipalFollow;
+  const snapshot = { history, start: '2026-11-27', end: '2026-11-28' };
+  let reads = 0;
+  const install = () => local.configureMunicipalFollow('rain', '4720900', async () => {
+    reads++;
+    return snapshot;
+  });
+  install();
+  const first = await catalog();
+  install();
+  const second = await catalog();
+  assert.notEqual(first.followId, second.followId);
+  for (const stale of [undefined, '', first.followId]) assert.equal((await replay(stale)).status, 409);
+  assert.equal(reads, 0);
+  assert.equal((await replay(second.followId)).status, 200);
+  assert.equal(reads, 1);
+
+  local.configureMunicipalFollow('rain', '4720900', async () => {
+    install();
+    return snapshot;
+  });
+  assert.equal((await replay((await catalog()).followId)).status, 409);
+  local.configureMunicipalFollow('rain', '0000000', async () => snapshot);
+  assert.equal((await replay((await catalog()).followId)).status, 503);
 });
