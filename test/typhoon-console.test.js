@@ -11,7 +11,7 @@ async function openConsole(reports) {
   const html = readFileSync(new URL('../public/demo.html', import.meta.url), 'utf8');
   const script = html.match(/<script type="module">([\s\S]*?)<\/script>/)[1];
   const controls = new Map([...html.matchAll(/ id="([^"]+)"/g)].map(([, id]) =>
-    [id, { replaceChildren() {} }]));
+    [id, { replaceChildren(...children) { this.children = children; } }]));
   const get = id => controls.get(id);
   const scenario = 'jma-local-typhoon-history';
   const windHistory = { archiveId: 'original', areaCode: '460031', reports,
@@ -24,7 +24,7 @@ async function openConsole(reports) {
       getElementById: get, querySelectorAll: () => [],
       createElement(tag) {
         if (tag === 'select') return select = { add() {}, focus() { this.focused = true; } };
-        const element = { append() {} };
+        const element = { append(...children) { this.children = children; } };
         if (tag === 'button') buttons.push(element);
         return element;
       },
@@ -33,7 +33,7 @@ async function openConsole(reports) {
     async fetch(url, options) {
       if (options.method !== 'POST') return Response.json({ scenarios: { [scenario]: 'Inspect' }, windHistory });
       request = JSON.parse(options.body);
-      return response;
+      return Array.isArray(response) ? response.shift() : response;
     },
   });
   const button = name => buttons.find(b => b.textContent === name);
@@ -42,7 +42,12 @@ async function openConsole(reports) {
     button('Inspect').onclick();
     await setImmediate();
   };
-  return { select, get, button, replay, lastRequest: () => request };
+  const compare = async (selected, earlier) => {
+    response = [Response.json(selected), Response.json(earlier)];
+    button('Compare with previous saved forecast').onclick();
+    await setImmediate();
+  };
+  return { select, get, button, replay, compare, lastRequest: () => request };
 }
 
 test('the typhoon console binds its request and hides stale or mismatched responses', async () => {
@@ -103,5 +108,69 @@ test('wind navigation stays within the event and publication status and never in
   for (const value of ['', 'unknown.xml', 'other.xml', 'exercise.xml']) {
     choose(value);
     assert.ok(prev.hidden && next.hidden);
+  }
+});
+
+const previous = { ...report, storm: 'SAMPLE' };
+const current = { ...previous, source: 'new.xml', serial: '14', issuedAt: '2020-09-30T07:00:00Z' };
+function forecast(row, forecastStart, values) {
+  const area = { name: 'Sample area', district: 'Sample district', districtCode: '460000', code: '460031',
+    cumulative: [0, 0, 0, 0, 0], threeHourly: values };
+  return { ok: true, archiveId: 'original', forecast: { ...row, forecastStart, area,
+    intervalHours: 3, cumulativeHours: [24, 48, 72, 96, 120] } };
+}
+
+test('compares only identical absolute periods, preserving zero and excluding unshared endpoints', async () => {
+  const { select, get, button, compare, lastRequest } = await openConsole([previous,
+    { ...report, source: 'other.xml', eventId: 'B' }, current]);
+  select.value = current.source;
+  select.onchange();
+  assert.equal(button('Compare with previous saved forecast').hidden, false);
+  const early = forecast(previous, '2020-09-30T12:00:00+09:00', [97, 0, 56, ...Array(37).fill(0)]);
+  const late = forecast(current, '2020-09-30T06:00:00Z', [10, 0, ...Array(37).fill(0), 83]);
+  await compare(late, early);
+  assert.equal(lastRequest().bulletinId, previous.source);
+  assert.equal(get('wind-comparison').hidden, false);
+  assert.match(get('wind-counts').textContent, /^2 of 39 shared/);
+  const rows = get('wind-differences').children;
+  assert.equal(rows.length, 2);
+  assert.match(rows[0].children[0].textContent, /15:00.*18:00/);
+  assert.deepEqual(rows.map(row => row.children.slice(1).map(cell => cell.textContent)), [['0%', '10%'], ['56%', '0%']]);
+  await compare(late, forecast(previous, early.forecast.forecastStart, [97, 10, ...Array(38).fill(0)]));
+  assert.match(get('wind-counts').textContent, /^0 of 39 shared/);
+  assert.equal(get('wind-changes').hidden, true);
+  select.onchange();
+  assert.equal(get('wind-comparison').hidden, true);
+  assert.equal(get('wind-differences').children.length, 0);
+});
+
+test('comparison refuses stale archives, wrong tables, shifted boundaries and incorrect probabilities', async () => {
+  const { select, get, compare } = await openConsole([previous, current]);
+  select.value = current.source;
+  select.onchange();
+  const early = forecast(previous, '2020-09-30T03:00:00Z', Array(40).fill(0));
+  const late = forecast(current, '2020-09-30T06:00:00Z', Array(40).fill(5));
+  for (const bad of [
+    { ...early, archiveId: 'reloaded' }, late,
+    ...[{ storm: 'other' }, { forecastStart: '2020-09-30T04:00:00Z' },
+      { forecastStart: '2020-09-25T06:00:00Z' }, { intervalHours: 6 },
+      ...[{ code: '472000' }, { name: 'different' }, { threeHourly: Array(39).fill(0) },
+        { threeHourly: Array(40).fill(101) }].map(fields => ({area: { ...early.forecast.area, ...fields }}))
+    ].map(fields => ({ ...early, forecast: { ...early.forecast, ...fields } })),
+  ]) {
+    await compare(late, bad);
+    assert.equal(get('forecast').hidden, true);
+    assert.equal(get('wind-comparison').hidden, true);
+    assert.match(get('status').textContent, /Reload|Inspect the bulletins separately/);
+  }
+});
+
+test('does not compare across corrections, unidentified notices, cancellations or tied issue times', async () => {
+  for (const change of [{ infoType: '訂正' }, { infoType: '取消' }, { eventId: null },
+    { status: null }, { issuedAt: current.issuedAt }]) {
+    const { select, button } = await openConsole([previous, { ...previous, source: 'middle.xml', ...change }, current]);
+    select.value = current.source;
+    select.onchange();
+    assert.equal(button('Compare with previous saved forecast').hidden, true);
   }
 });
