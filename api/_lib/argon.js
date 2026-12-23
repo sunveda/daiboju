@@ -85,8 +85,9 @@ export async function argonGuidance(ctx) {
     if (!validGuidance(g)) throw new Error('invalid guidance shape');
     const { title, summary, steps, avoid, sms } = g;
     return { title, summary, steps, avoid, sms, action: ctx.action, by: model, ms: elapsedMs() };
-  } catch (err) {
-    console.warn(`[argon] fallback for ${ctx.event.id}/${ctx.pref.code}/${ctx.lang}: ${err.message}`);
-    return { ...fallback(), argonError: err.message, ms: elapsedMs() };
+  } catch {
+    // Guidance is cached and can be returned publicly. Keep provider errors out
+    // of both logs and previews. Stage metrics count the failed attempt.
+    return { ...fallback(), argonError: 'guidance_unavailable', ms: elapsedMs() };
   }
 }

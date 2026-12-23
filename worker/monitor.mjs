@@ -9,16 +9,23 @@ const POLL_MS = 10_000;
 export async function readListenerHealth(url) {
   try {
     const response = await fetch(url, { signal: AbortSignal.timeout(5000), redirect: 'error', cache: 'no-store' });
-    if (!response.ok) return 'unavailable';
+    if (!response.ok) return { state: 'unavailable' };
     const health = await response.json();
-    if (health?.ok !== true) return 'unavailable';
+    if (health?.ok !== true) return { state: 'unavailable' };
     // The Cloud Run host nests the listener. The standalone worker exposes the same flag at the root.
     const listener = Object.hasOwn(health, 'listener') ? health.listener : health;
-    if (listener === 'off') return 'off';
-    if (listener?.connected === true) return 'connected';
-    return listener?.connected === false ? 'disconnected' : 'unavailable';
+    if (listener === 'off') return { state: 'off' };
+    if (listener?.connected === true) return { state: 'connected' };
+    if (listener?.connected !== false) return { state: 'unavailable' };
+    // Older listeners do not report a clock. Only trust an internally consistent pair.
+    const { disconnectedForMs, disconnectedOverTwoMinutes } = listener;
+    if (Number.isSafeInteger(disconnectedForMs) && disconnectedForMs >= 0 &&
+        disconnectedOverTwoMinutes === (disconnectedForMs > OUTAGE_MS)) {
+      return { state: 'disconnected', disconnectedForMs };
+    }
+    return { state: 'disconnected' };
   } catch {
-    return 'unavailable';
+    return { state: 'unavailable' };
   }
 }
 
@@ -27,14 +34,15 @@ export function createListenerMonitor({ readHealth, notify, now = () => performa
   let incident = null;
   const pending = [];
   return async function check() {
-    const state = await readHealth();
+    const { state, disconnectedForMs = 0 } = await readHealth();
     const time = now();
     if (state === 'connected') {
       if (incident) pending.push({ incident, event: 'listener_recovered', state });
       since = null;
       incident = null;
     } else {
-      since ??= time;
+      // A restart of this monitor should not give an ongoing outage a new grace period.
+      since = Math.min(since ?? time, time - disconnectedForMs);
       if (time - since > OUTAGE_MS && !incident) {
         incident = randomUUID();
         pending.push({ incident, event: 'listener_outage', state });

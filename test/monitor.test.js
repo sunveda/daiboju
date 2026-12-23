@@ -15,15 +15,15 @@ test('reads both listener health formats and distinguishes a failed probe from a
   const probe = t.mock.method(globalThis, 'fetch', async () => { throw new Error('offline'); });
   for (const [response, expected] of replies) {
     probe.mock.mockImplementationOnce(async () => response);
-    assert.equal(await readListenerHealth('https://health.invalid/health'), expected);
+    assert.equal((await readListenerHealth('https://health.invalid/health')).state, expected);
   }
-  assert.equal(await readListenerHealth('https://health.invalid/health'), 'unavailable');
+  assert.equal((await readListenerHealth('https://health.invalid/health')).state, 'unavailable');
 });
 
 test('ignores transient disconnects and emits one outage and recovery per continuous incident', async () => {
   let time = 0, state = 'disconnected';
   const notices = [];
-  const check = createListenerMonitor({ readHealth: async () => state, now: () => time,
+  const check = createListenerMonitor({ readHealth: async () => ({ state }), now: () => time,
     notify: async (notice) => { notices.push(notice); return true; } });
   await check();
   time = 120_000; await check();
@@ -48,7 +48,7 @@ test('retries the original notice before its recovery and uses stable delivery k
     posts.push({ key: options.headers['Idempotency-Key'], body: JSON.parse(options.body) });
     return new Response(null, { status: posts.length === 1 ? 503 : 204 });
   });
-  const check = createListenerMonitor({ readHealth: async () => state, now: () => time,
+  const check = createListenerMonitor({ readHealth: async () => ({ state }), now: () => time,
     notify: (notice) => deliverNotice('https://receiver.invalid', notice) });
   await check(); time += 120_001; await check();
   state = 'connected'; await check(); await check();
@@ -61,4 +61,48 @@ test('retries the original notice before its recovery and uses stable delivery k
   assert.equal(await deliverNotice(undefined, posts[2].body), true);
   assert.equal(JSON.parse(log.mock.calls[0].arguments[0]).delivery, 'local_log');
   assert.equal(posts.length, 3);
+});
+
+test('a fresh monitor credits confirmed downtime from both health formats and reports recovery once', async (t) => {
+  const recent = { connected: false, disconnectedForMs: 119000, disconnectedOverTwoMinutes: false };
+  const long = { connected: false, disconnectedForMs: 120001, disconnectedOverTwoMinutes: true };
+  const replies = [
+    { ok: true, listener: recent },
+    { ok: true, listener: { connected: false } },
+    { ok: true, listener: { connected: false } },
+    { ok: true, listener: long },
+    { ok: true, listener: { connected: true, historyReady: false } },
+    { ok: true, ...long },
+  ];
+  t.mock.method(globalThis, 'fetch', async () => Response.json(replies.shift()));
+  const notices = [];
+  let time = 500;
+  const check = createListenerMonitor({
+    readHealth: () => readListenerHealth('https://health.invalid/health'),
+    now: () => time,
+    notify: async (notice) => { notices.push(notice); return true; },
+  });
+  await check();
+  time += 1000; await check();
+  assert.deepEqual(notices, []);
+  time += 1; await check();
+  assert.equal(notices.length, 1);
+  await check(); await check(); await check();
+  assert.deepEqual(notices.map(n => n.event), ['listener_outage', 'listener_recovered', 'listener_outage']);
+  assert.equal(notices[0].incident, notices[1].incident);
+  assert.notEqual(notices[0].incident, notices[2].incident);
+});
+
+test('an inconsistent or invalid duration cannot trigger an immediate incident', async (t) => {
+  const durations = ['120001', -1, 120001.5, null, Number.MAX_SAFE_INTEGER + 1, 120001];
+  t.mock.method(globalThis, 'fetch', async () => Response.json({
+    ok: true, connected: false, disconnectedForMs: durations.shift(), disconnectedOverTwoMinutes: durations.length !== 0,
+  }));
+  const notices = [];
+  const check = createListenerMonitor({
+    readHealth: () => readListenerHealth('https://health.invalid/health'), now: () => 0,
+    notify: async (notice) => { notices.push(notice); return true; },
+  });
+  while (durations.length) await check();
+  assert.deepEqual(notices, []);
 });

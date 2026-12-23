@@ -223,6 +223,8 @@ test('each stage logs its own delivery outcomes and model attempts using aggrega
   const { handleEvents } = await import('../api/_lib/pipeline.js');
   const records = [];
   t.mock.method(console, 'info', (line) => records.push(JSON.parse(line)));
+  const warnings = [];
+  t.mock.method(console, 'warn', line => warnings.push(line));
   const base = { id: 'internal-fixture', hazard: 'rain', drill: true, facts: {}, areas: [{ prefCode: '43', level: 4 }] };
   for (const [contact, lang] of [['one@example.test', 'en'], ['two@example.test', 'ja'], ['three@example.test', 'ja']]) {
     await subscribe.POST(post('/api/subscribe', { channel: 'email', contact, lang, pref: '43', drill: true }));
@@ -239,7 +241,10 @@ test('each stage logs its own delivery outcomes and model attempts using aggrega
     if (input.LANGUAGE.endsWith('(ja)')) return Response.json({ error: { message: 'fixture-error' } }, { status: 503 });
     return Response.json({ candidates: [{ content: { parts: [{ text: JSON.stringify(output) }] } }] });
   });
-  await handleEvents([1, 2, 2].map((stage) => ({ ...base, stage })));
+  const report = await handleEvents([1, 2, 2].map((stage) => ({ ...base, stage })));
+  const saved = await _memoryStore.get('guide:internal-fixture:43:ja');
+  assert.equal(JSON.parse(saved).by, 'template');
+  assert.doesNotMatch(JSON.stringify([warnings, saved, report.previews]), /fixture-error|extraneous model field/);
   assert.equal(fetchCalls.mock.callCount(), 2);
   assert.equal(records.length, 3);
   const empty = { attempts: 0, succeeded: 0, failed: 0, templateOnly: 0, totalMs: 0, maxMs: null };
@@ -985,4 +990,15 @@ test('a stale municipal tab cannot replay a shared source under a different read
   assert.equal((await replay((await catalog()).followId)).status, 409);
   local.configureMunicipalFollow('rain', '0000000', async () => snapshot);
   assert.equal((await replay((await catalog()).followId)).status, 503);
+});
+
+test('a failed metrics write cannot stop the next alert stage or replace a processing error', async (t) => {
+  const { handleEvents } = await import('../api/_lib/pipeline.js');
+  t.mock.method(console, 'info', () => { throw new Error('log unavailable'); });
+  const event = { id: 'log-outage', hazard: 'rain', facts: {}, drill: true, areas: [{ prefCode: '43', level: 4 }] };
+  const result = await handleEvents([1, 2].map(stage => ({ ...event, stage })));
+  assert.deepEqual(result.events.map(row => row.stage), [1, 2]);
+  const failure = new Error('storage failure');
+  t.mock.method(_memoryStore, 'set', async () => { throw failure; });
+  await assert.rejects(handleEvents([{ ...event, stage: 1 }]), err => err === failure);
 });

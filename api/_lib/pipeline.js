@@ -26,8 +26,12 @@ export async function handleEvents(events, { baseUrl = '', publicUrl = process.e
       result = event.stage === 1 ? await stage1(event, baseUrl, report) : await stage2(event, baseUrl, publicUrl, report);
       report.events.push({ id: event.id, hazard: event.hazard, stage: event.stage, drill: Boolean(event.drill), ...result });
     } finally {
-      const durationMs = Math.round(performance.now() - started);
-      logStage(event, result?.areas ?? null, durationMs, report.deliveries.slice(firstDelivery), report.previews.slice(firstPreview));
+      try {
+        const durationMs = Math.round(performance.now() - started);
+        logStage(event, result?.areas ?? null, durationMs, report.deliveries.slice(firstDelivery), report.previews.slice(firstPreview));
+      } catch {
+        // A logging failure must not suppress the next alert or mask the original failure.
+      }
     }
   }
   return report;
