@@ -1,8 +1,9 @@
 import { test, beforeEach } from 'node:test';
 import assert from 'node:assert/strict';
-import { createHmac } from 'node:crypto';
+import { createHmac, randomBytes } from 'node:crypto';
 
 process.env.CHANNELS_DRY_RUN = '1';
+process.env.DATA_KEY = randomBytes(32).toString('base64');
 process.env.SIGNUP_OPEN = '1';
 process.env.INGEST_SECRET = 'ingest-secret';
 process.env.DRILL_SECRET = 'drill-secret';

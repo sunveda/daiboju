@@ -1,4 +1,4 @@
-// Standalone listener, for when the API runs somewhere that cannot hold a WebSocket (e.g. Vercel).
+// Standalone listener, for when the API runs somewhere that cannot hold a WebSocket.
 // On Cloud Run you don't need this: server.mjs runs the same listener in-process (LISTENER=1).
 // Forwards each P2P message to INGEST_URL with the bearer INGEST_SECRET.
 import http from 'node:http';

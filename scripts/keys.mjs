@@ -1,4 +1,4 @@
-// Prints fresh secrets for .env.local / Vercel: DATA_KEY, INGEST_SECRET, DRILL_SECRET and a VAPID key pair.
+// Prints fresh secrets for .env.local: DATA_KEY, INGEST_SECRET, DRILL_SECRET and a VAPID key pair.
 import { createECDH, randomBytes } from 'node:crypto';
 
 const ecdh = createECDH('prime256v1');

@@ -3,14 +3,17 @@
 import { createCipheriv, createDecipheriv, createHmac, randomBytes, timingSafeEqual } from 'node:crypto';
 
 function key() {
-  const raw = process.env.DATA_KEY;
-  if (!raw) {
-    if (process.env.VERCEL_ENV === 'production') throw new Error('DATA_KEY is not set');
-    return Buffer.alloc(32, 7); // dev/test only
-  }
+  const raw = process.env.DATA_KEY?.trim();
+  if (!raw) throw new Error('DATA_KEY is not set');
   const k = Buffer.from(raw, 'base64');
-  if (k.length !== 32) throw new Error('DATA_KEY must be 32 bytes, base64-encoded');
+  if (k.length !== 32 || k.toString('base64').replace(/=$/, '') !== raw.replace(/=$/, ''))
+    throw new Error('DATA_KEY must be 32 bytes, base64-encoded');
   return k;
+}
+
+// Validate before opening the HTTP port or starting the listener.
+export function validateDataKey() {
+  key();
 }
 
 export function encrypt(text) {
