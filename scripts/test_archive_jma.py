@@ -764,6 +764,48 @@ class ArchiveTests(unittest.TestCase):
             self.assertEqual(stopped.exception.code, 2)
             self.assertIn("--reserve-retry requires", errors.getvalue())
 
+    def test_minimum_retry_age_uses_latest_selected_attempt_and_keeps_recent_work_pending(self):
+        fresh = BASE + "/data/fresh.xml"
+        with self.db:
+            self.db.executemany("INSERT INTO entries VALUES (?, ?, ?, ?)", [
+                ("weather", TITLE, fresh, 0), ("weather", TITLE, R1, 650),
+                ("weather", LANDSLIDE, R1, 700.5), ("weather", LANDSLIDE, R2, 700),
+            ])
+
+        def run(command, now, fetcher):
+            args = ["archive_jma.py", command, str(self.path), "weather", TITLE, LANDSLIDE,
+                    "--min-retry-age", "300", "--limit", "5"]
+            if command == "pending":
+                args.append("--retries-only")
+            out = io.StringIO()
+            with patch.object(sys, "argv", args), patch("archive_jma.time.time", return_value=now), \
+                    patch("archive_jma.fetch", side_effect=fetcher) as request, redirect_stdout(out):
+                code = main()
+            return code, json.loads(out.getvalue()), [call.args[0] for call in request.call_args_list]
+
+        before = self.path.read_bytes()
+        self.assertEqual(run("pending", 1000, self.fail), (0, [{"url": R2, "lastAttemptUnix": 700}], []))
+        self.assertEqual(self.path.read_bytes(), before)
+        code, receipt, attempts = run("retry", 1000, OSError("offline"))
+        self.assertEqual((code, receipt["pending"], attempts), (1, 3, [R2]))
+        self.assertEqual(run("retry", 1000, self.fail), (0, {"saved": [], "pending": 3, "errors": []}, []))
+        self.assertEqual(run("retry", 1000.5, lambda url: (REPORT, None)),
+                         (0, {"saved": [R1], "pending": 2, "errors": []}, [R1]))
+        self.assertEqual(run("pending", 1300, self.fail), (0, [{"url": R2, "lastAttemptUnix": 1000}], []))
+
+    def test_minimum_retry_age_rejects_wrong_modes_and_invalid_durations_before_open(self):
+        missing = self.path.with_name("missing.db")
+        for cmd, seconds in [("pending", "60"), ("retry", "0"), ("retry", "-1"),
+                             ("retry", "1.5"), ("retry", "9" * 100), ("capture", "30")]:
+            args = ["archive_jma.py", cmd, str(missing), "weather", TITLE, "--min-retry-age", seconds]
+            errors = io.StringIO()
+            with self.subTest(args=args), patch.object(sys, "argv", args), patch.object(sys, "stderr", errors):
+                with self.assertRaises(SystemExit) as stopped:
+                    main()
+                self.assertEqual(stopped.exception.code, 2)
+                self.assertIn("--min-retry-age", errors.getvalue())
+                self.assertFalse(missing.exists())
+
     def test_retry_only_revisits_prior_failures_and_preserves_new_work(self):
         script = Path(__file__).with_name("archive_jma.py")
         fresh = BASE + "/data/fresh.xml"

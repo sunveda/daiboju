@@ -396,6 +396,15 @@ python3 scripts/archive_jma.py pending "$archive" weather "$title" --retries-onl
 python3 scripts/archive_jma.py retry "$archive" weather "$title" --limit 5
 ```
 
+To skip recent failures during manual recovery, add `--min-retry-age` with a positive whole number of seconds. This example selects failures at least five minutes old.
+
+```sh
+python3 scripts/archive_jma.py pending "$archive" weather "$title" --retries-only --min-retry-age 300 --limit 5
+python3 scripts/archive_jma.py retry "$archive" weather "$title" --min-retry-age 300 --limit 5
+```
+
+Each command checks the clock once when selecting the batch. The latest attempt for a shared URL across the selected titles determines its age. More URLs can become eligible between preview and retry. Recent failures and untried downloads still count toward the pending total. An empty batch returns immediately. Omitting the option keeps the original retry order without a minimum age. Automatic collection is unchanged.
+
 The receipt lists newly saved URLs and errors. Its pending count includes untried URLs. A repeated failure moves that URL behind older retries. A subsequent successful download makes the same URL available under all titles that reference it.
 
 To follow one bulletin type, use the same archive and title.
