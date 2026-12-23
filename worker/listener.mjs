@@ -32,6 +32,6 @@ async function forward(msg) {
 const state = startP2P(forward);
 
 http.createServer((req, res) => {
-  res.writeHead(200, { 'Content-Type': 'application/json' });
-  res.end(JSON.stringify({ ok: true, connected: state.connected, lastMessageAt: state.lastMessageAt, seen: state.seen.size }));
+  res.writeHead(200, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' });
+  res.end(JSON.stringify({ ok: true, ...state.health(), seen: state.seen.size }));
 }).listen(Number(process.env.PORT || 8080));

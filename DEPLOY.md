@@ -43,6 +43,18 @@ gcloud secrets versions access latest --secret=daiboju-drill-secret   # for /dem
 
 Then open `$URL/?drill=1` on your phone, sign up, open `$URL/demo` on the laptop and run a drill.
 
+### Listener status
+
+The service returns HTTP 200 at `/health` while the process is running. When the listener is disabled, `listener` is `"off"`. Otherwise inspect these fields under `listener`. The standalone worker returns the same fields at the top level.
+
+- `connected` describes the WebSocket. A quiet feed can still be connected.
+- `lastMessageAt` is the time of the last socket frame in Unix milliseconds, or zero before the first frame.
+- `historyReady` means this process has established an initial history baseline. It can be false even while live messages arrive. A true value does not guarantee complete coverage or a recent poll.
+- `disconnectedForMs` starts at process startup or socket closure and continues across failed reconnects. A successful connection resets it to zero. Restarting the process resets the clock.
+- `disconnectedOverTwoMinutes` becomes true after more than 120,000 milliseconds offline, even if history polling succeeds. A monitor should also check for a disabled listener or an unreachable service separately.
+
+These fields provide a monitoring signal only. They do not send notifications or confirm alert delivery.
+
 ## 5. Connect real delivery (optional)
 
 Add keys, then redeploy with `CHANNELS_DRY_RUN=0 ./scripts/deploy-cloudrun.sh`:

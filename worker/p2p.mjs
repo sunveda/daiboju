@@ -17,11 +17,22 @@ function receiptTime(msg) {
 }
 
 export function startP2P(onMessage) {
-  const state = { connected: false, lastMessageAt: 0, seen: new Set() };
+  const state = { connected: false, lastMessageAt: 0, seen: new Set(), health };
+  let disconnectedSince = performance.now();
 
   let historyReady = false;
   let polling = false;
   let boundary;
+
+  // Measure continuous downtime rather than time since the last report.
+  // Polling may have a usable baseline while the live socket is unavailable.
+  function health() {
+    const disconnectedForMs = disconnectedSince === null ? 0 : Math.floor(performance.now() - disconnectedSince);
+    return {
+      connected: state.connected, lastMessageAt: state.lastMessageAt, historyReady,
+      disconnectedForMs, disconnectedOverTwoMinutes: disconnectedForMs > 120000,
+    };
+  }
 
   function remember(id) {
     state.seen.add(id);
@@ -42,6 +53,7 @@ export function startP2P(onMessage) {
     const ws = new WebSocket(WS_URL);
     ws.addEventListener('open', () => {
       state.connected = true;
+      disconnectedSince = null;
       delay = 1000;
       console.log(`[p2p] connected ${WS_URL}`);
     });
@@ -55,6 +67,7 @@ export function startP2P(onMessage) {
     });
     ws.addEventListener('close', () => {
       state.connected = false;
+      disconnectedSince ??= performance.now();
       const next = Math.min(delay * 2, 30000);
       console.warn(`[p2p] closed, reconnecting in ${next} ms`);
       setTimeout(() => connect(next), next);

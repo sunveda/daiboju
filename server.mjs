@@ -46,7 +46,7 @@ export function createServer() {
     const publicUrl = new URL(url.pathname + url.search, `${proto}://${req.headers.host || `localhost:${port}`}`);
     try {
       if (url.pathname === '/health') {
-        return send(res, 200, JSON.stringify({ ok: true, listener: listener ? { connected: listener.connected, lastMessageAt: listener.lastMessageAt } : 'off' }), 'application/json');
+        return send(res, 200, JSON.stringify({ ok: true, listener: listener?.health() ?? 'off' }), 'application/json', { 'Cache-Control': 'no-store' });
       }
 
       const api = url.pathname.match(/^\/api\/([a-z-]+)$/);

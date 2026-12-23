@@ -213,3 +213,47 @@ test('a non-string receipt time cannot establish the history baseline through co
   await run.poll();
   assert.deepEqual(run.delivered, ['fresh']);
 });
+
+test('health times continuous socket downtime across retries, independently of history', async (t) => {
+  let now = 500;
+  t.mock.method(performance, 'now', () => now);
+  const run = listener(t, [Response.json([]), Response.json([message('private-id')])]);
+  await nextTurn();
+  now += 120000;
+  assert.deepEqual(run.state.health(), {
+    connected: false, lastMessageAt: 0, historyReady: false,
+    disconnectedForMs: 120000, disconnectedOverTwoMinutes: false,
+  });
+  await run.poll();
+  now++;
+  assert.deepEqual(run.state.health(), {
+    connected: false, lastMessageAt: 0, historyReady: true,
+    disconnectedForMs: 120001, disconnectedOverTwoMinutes: true,
+  });
+  run.socket.dispatchEvent(new Event('open'));
+  now += 150000;
+  assert.equal(run.state.health().disconnectedForMs, 0);
+  assert.equal(run.state.health().disconnectedOverTwoMinutes, false);
+  t.mock.method(globalThis, 'setTimeout', () => {});
+  run.socket.dispatchEvent(new Event('close'));
+  now += 90000;
+  run.socket.dispatchEvent(new Event('close'));
+  now += 30001;
+  assert.equal(run.state.health().disconnectedForMs, 120001);
+  assert.equal(run.state.health().disconnectedOverTwoMinutes, true);
+  run.socket.dispatchEvent(new Event('open'));
+  assert.equal(run.state.health().disconnectedForMs, 0);
+  assert.equal(run.state.health().disconnectedOverTwoMinutes, false);
+  assert.deepEqual(run.delivered, []);
+});
+
+test('a live socket can still be waiting for a usable history snapshot', async (t) => {
+  const run = listener(t, [Response.json([], { status: 503 }), Response.json([message('private-id')])]);
+  await nextTurn();
+  run.socket.dispatchEvent(new Event('open'));
+  assert.equal(run.state.health().connected, true);
+  assert.equal(run.state.health().historyReady, false);
+  await run.poll();
+  assert.equal(run.state.health().historyReady, true);
+  assert.equal(JSON.stringify(run.state.health()).includes('private-id'), false);
+});
