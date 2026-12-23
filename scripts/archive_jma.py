@@ -177,7 +177,7 @@ def require_collector_tables(db):
         raise ValueError("Source is not a JMA collector archive")
 
 
-def backup_archive(db, destination, *, verify=False, expected=None):
+def backup_archive(db, destination, *, verify=False, expected=None, collector_state=False):
     destination = Path(destination)
     if destination.name.lower().endswith(SQLITE_SIDECARS):
         raise ValueError("Choose a backup name other than a SQLite sidecar")
@@ -196,8 +196,10 @@ def backup_archive(db, destination, *, verify=False, expected=None):
             db.backup(target, pages=256)
             # Publish one self-contained file even when the collector uses WAL.
             target.execute("PRAGMA journal_mode=DELETE").fetchone()
-            if verify or expected is not None:
-                verification = verify_reports(target, sha256=True, expected=expected)
+            if verify or expected is not None or collector_state:
+                verification = verify_reports(
+                    target, sha256=True, expected=expected, collector_state=collector_state,
+                )
                 if verification_failed(verification):
                     return {"published": False, **verification}
         # An exclusive hard link also protects against another backup winning the race.
@@ -206,7 +208,29 @@ def backup_archive(db, destination, *, verify=False, expected=None):
         return {"published": True, **verification}
 
 
-def verify_reports(db, *, sha256=False, expected=None):
+def collector_checksums(db):
+    # Equal retry times are resolved by first discovery (rowid). Preserve the
+    # relative order, without tying a logical backup to physical row numbers.
+    queries = {
+        "feeds": "SELECT feed,title,modified FROM feeds ORDER BY feed,title",
+        "entries": "SELECT feed,title,url,attempted FROM entries ORDER BY rowid",
+    }
+    groups = {}
+    for name, query in queries.items():
+        digest = hashlib.sha256()
+        count = 0
+        for row in db.execute(query):
+            try:
+                encoded = json.dumps(row, separators=(",", ":"), allow_nan=False).encode("ascii")
+            except (ValueError, TypeError) as exc:
+                raise ValueError(f"Invalid collector data in {name}") from exc
+            digest.update(encoded + b"\n")
+            count += 1
+        groups[name] = {"rows": count, "sha256": digest.hexdigest()}
+    return groups
+
+
+def verify_reports(db, *, sha256=False, expected=None, collector_state=False):
     require_collector_tables(db)
     required = {
         "feeds": {"feed", "title", "modified"},
@@ -219,8 +243,19 @@ def verify_reports(db, *, sha256=False, expected=None):
         missing = columns - available
         if missing:
             raise ValueError(f"Collector table {table} is missing required columns: {', '.join(sorted(missing))}")
-    # Reports are immutable. Release the snapshot before parsing so capture can commit.
-    reports = db.execute("SELECT url, COUNT(*) FROM reports GROUP BY url ORDER BY url").fetchall()
+    if expected is not None:
+        if collector_state and "collectorState" not in expected:
+            raise ValueError("Expected a manifest including collector state")
+        collector_state = "collectorState" in expected
+    # Capture the queue and saved URL set together. Reports are immutable, so
+    # release the snapshot before parsing XML to let the collector append.
+    db.execute("SAVEPOINT verify_collector")
+    try:
+        reports = db.execute("SELECT url, COUNT(*) FROM reports GROUP BY url ORDER BY url").fetchall()
+        state = collector_checksums(db) if collector_state else None
+    finally:
+        db.execute("RELEASE verify_collector")
+    sha256 = sha256 or collector_state
     errors = []
     checksums = {}
     for url, count in reports:
@@ -241,7 +276,13 @@ def verify_reports(db, *, sha256=False, expected=None):
             errors.append({"url": url if isinstance(url, str) else None, "message": str(exc)})
     result = {"checked": sum(count for _, count in reports), "errors": errors}
     if expected is not None:
-        result["comparison"] = compare_reports(expected, checksums, errors)
+        result["comparison"] = compare_reports(expected["sha256ByUrl"], checksums, errors)
+    if state is not None:
+        result["collectorState"] = state
+        if expected is not None:
+            result["comparison"]["collectorChanged"] = [
+                name for name, group in state.items() if group != expected["collectorState"][name]
+            ]
     if sha256:
         result["sha256ByUrl"] = checksums
     return result
@@ -275,7 +316,19 @@ def read_manifest(path):
         manifest = json.load(source, object_pairs_hook=unique_keys)
     if not isinstance(manifest, dict) or manifest.get("errors") != [] or manifest.get("published", True) is not True:
         raise ValueError("Expected a successful verification or published backup manifest")
-    if "comparison" in manifest and manifest["comparison"] != {"added": [], "missing": [], "changed": []}:
+    matched = {"added": [], "missing": [], "changed": []}
+    if "collectorState" in manifest:
+        state = manifest["collectorState"]
+        if not isinstance(state, dict) or set(state) != {"feeds", "entries"}:
+            raise ValueError("Expected both collector state groups")
+        for group in state.values():
+            if (not isinstance(group, dict) or set(group) != {"rows", "sha256"}
+                    or type(group["rows"]) is not int or group["rows"] < 0
+                    or not isinstance(group["sha256"], str)
+                    or not re.fullmatch(r"[0-9a-f]{64}", group["sha256"])):
+                raise ValueError("Invalid collector state group")
+        matched["collectorChanged"] = []
+    if "comparison" in manifest and manifest["comparison"] != matched:
         raise ValueError("Expected a matching comparison in the checksum manifest")
     hashes = manifest.get("sha256ByUrl")
     if (not isinstance(hashes, dict) or type(manifest.get("checked")) is not int
@@ -284,7 +337,7 @@ def read_manifest(path):
     for url, digest in hashes.items():
         if not REPORT_URL.fullmatch(url) or not isinstance(digest, str) or not re.fullmatch(r"[0-9a-f]{64}", digest):
             raise ValueError("Invalid report URL or SHA-256 digest in checksum manifest")
-    return hashes
+    return manifest
 
 
 def compare_reports(expected, hashes, errors):
@@ -488,8 +541,12 @@ def main():
     backup.add_argument("--against", type=Path, metavar="MANIFEST", help="only publish a snapshot whose saved reports match a trusted manifest")
     backup.add_argument("database")
     backup.add_argument("destination")
+    backup.add_argument("--collector-state", action="store_true",
+                        help="verify saved reports, queue order, retry times and feed revisions before publication")
     verify = commands.add_parser("verify", help="check the XML of each saved report offline")
     verify.add_argument("database")
+    verify.add_argument("--collector-state", action="store_true",
+                        help="include the download queue and feed revisions in the checksum manifest")
     verify.add_argument("--sha256", action="store_true", help="include SHA-256 hashes of valid report bytes by URL")
     verify.add_argument("--write-manifest", type=Path, metavar="NEW_FILE",
                         help="publish a new SHA-256 manifest only if verification succeeds")
@@ -542,15 +599,17 @@ def main():
         ) as db:
             if args.command == "backup":
                 expected = read_manifest(args.against) if args.against is not None else None
-                verified = backup_archive(db, args.destination, verify=args.verify, expected=expected)
+                verified = backup_archive(db, args.destination, verify=args.verify,
+                                          expected=expected, collector_state=args.collector_state)
                 if verified is not None:
                     print(json.dumps(verified, ensure_ascii=False, indent=2))
                     return int(not verified["published"])
                 return 0
             if args.command == "verify":
                 expected = read_manifest(args.against) if args.against is not None else None
-                include_hashes = args.sha256 or args.write_manifest is not None
-                result = verify_reports(db, sha256=include_hashes, expected=expected)
+                include_hashes = args.sha256 or args.collector_state or args.write_manifest is not None
+                result = verify_reports(db, sha256=include_hashes, expected=expected,
+                                        collector_state=args.collector_state)
                 contents = json.dumps(result, ensure_ascii=False, indent=2 if include_hashes or expected is not None else None)
                 failed = verification_failed(result)
                 if args.write_manifest is not None and not failed:

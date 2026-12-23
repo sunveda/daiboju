@@ -449,6 +449,109 @@ class ArchiveTests(unittest.TestCase):
                 self.assertFalse(run.stdout)
                 self.assertNotIn(b"Traceback", run.stderr)
 
+    def test_full_manifest_detects_queue_only_changes_and_withholds_backup(self):
+        capture(self.db, "weather", TITLE, request=self.request)
+        cli = [sys.executable, Path(archive_jma.__file__)]
+        manifest = self.path.with_name("source.json")
+        snapshot = self.path.with_name("snapshot.db")
+        original = json.loads(subprocess.check_output([
+            *cli, "verify", self.path, "--collector-state", "--write-manifest", manifest,
+        ]))
+        self.assertEqual(original["checked"], 1)
+        self.assertEqual(original["collectorState"]["entries"]["rows"], 2)
+        self.assertEqual(original["collectorState"]["feeds"]["rows"], 1)
+        self.assertNotIn(R2, manifest.read_text())
+        verified = json.loads(subprocess.check_output([
+            *cli, "backup", self.path, snapshot, "--against", manifest,
+        ]))
+        self.assertTrue(verified["published"])
+        self.assertEqual(verified["comparison"]["collectorChanged"], [])
+        self.assertEqual(verified["collectorState"], original["collectorState"])
+        with closing(sqlite3.connect(snapshot)) as restored, restored:
+            restored.execute("DELETE FROM entries WHERE url=?", (R2,))
+        rejected = self.path.with_name("rejected.db")
+        result = subprocess.run([
+            *cli, "backup", snapshot, rejected, "--against", manifest,
+        ], capture_output=True)
+        self.assertEqual(result.returncode, 1, result.stderr)
+        self.assertFalse(rejected.exists())
+        failure = json.loads(result.stdout)
+        self.assertFalse(failure["published"])
+        self.assertEqual(failure["comparison"], {
+            "added": [], "missing": [], "changed": [], "collectorChanged": ["entries"],
+        })
+        output = self.path.with_name("different.json")
+        compare = subprocess.run([
+            *cli, "verify", snapshot, "--against", manifest, "--write-manifest", output,
+        ], capture_output=True)
+        self.assertEqual(compare.returncode, 1)
+        self.assertFalse(output.exists())
+        self.assertEqual(json.loads(compare.stdout)["comparison"], failure["comparison"])
+
+    def test_collector_state_covers_retries_discovery_order_and_feed_versions(self):
+        capture(self.db, "weather", TITLE, request=self.request)
+        with self.db:
+            self.db.execute("INSERT INTO feeds VALUES(?,?,NULL)", (LONG_FEEDS["weather"], TITLE))
+        original = archive_jma.verify_reports(self.db, collector_state=True)
+        updates = [
+            ("UPDATE entries SET attempted=5.25 WHERE url=?", (R2,), "entries"),
+            ("UPDATE entries SET title=? WHERE url=?", (LANDSLIDE, R1), "entries"),
+            ("UPDATE entries SET rowid=9 WHERE url=?", (R1,), "entries"),
+            ("UPDATE feeds SET modified='' WHERE modified IS NULL", (), "feeds"),
+            ("DELETE FROM feeds WHERE feed='weather'", (), "feeds"),
+        ]
+        for query, params, group in updates:
+            with self.subTest(query=query):
+                self.db.execute(query, params)
+                result = archive_jma.verify_reports(self.db, expected=original)
+                self.assertEqual(result["comparison"]["collectorChanged"], [group])
+                self.assertEqual(result["sha256ByUrl"], original["sha256ByUrl"])
+                self.assertTrue(archive_jma.verification_failed(result))
+                self.db.rollback()
+        with self.db:
+            self.db.execute("UPDATE entries SET rowid=rowid+10")
+        self.assertEqual(archive_jma.verify_reports(self.db, collector_state=True), original)
+
+    def test_full_comparison_requires_complete_collector_evidence(self):
+        manifest = self.path.with_name("expected.json")
+        older = archive_jma.verify_reports(self.db, sha256=True)
+        with self.assertRaisesRegex(ValueError, "including collector state"):
+            archive_jma.verify_reports(self.db, expected=older, collector_state=True)
+        current = archive_jma.verify_reports(self.db, collector_state=True)
+        group = current["collectorState"]["entries"]
+        for state in [None, {}, {"entries": group}, {"entries": group, "feeds": {
+                "rows": False, "sha256": group["sha256"]}},
+                {"entries": group, "feeds": {"rows": 1, "sha256": "invalid"}}]:
+            manifest.write_text(json.dumps({**current, "collectorState": state}))
+            with self.assertRaises(ValueError):
+                archive_jma.read_manifest(manifest)
+        comparison = archive_jma.verify_reports(self.db, expected=current)
+        manifest.write_text(json.dumps(comparison))
+        self.assertEqual(archive_jma.read_manifest(manifest), comparison)
+        comparison["comparison"]["collectorChanged"] = ["feeds"]
+        manifest.write_text(json.dumps(comparison))
+        with self.assertRaises(ValueError):
+            archive_jma.read_manifest(manifest)
+
+    def test_queue_and_reports_share_a_snapshot_without_blocking_xml_validation(self):
+        self.db.execute("PRAGMA journal_mode=WAL")
+        capture(self.db, "weather", TITLE, request=self.request)
+        original = archive_jma.verify_reports(self.db, collector_state=True)
+        checksums = archive_jma.collector_checksums
+
+        def concurrent_append(db):
+            with closing(sqlite3.connect(self.path, timeout=0)) as writer, writer:
+                writer.execute("INSERT INTO reports VALUES (?,?)", (R2, REPORT))
+                writer.execute("UPDATE entries SET attempted=8 WHERE url=?", (R2,))
+            return checksums(db)
+
+        with patch("archive_jma.collector_checksums", side_effect=concurrent_append):
+            self.assertEqual(archive_jma.verify_reports(self.db, collector_state=True), original)
+        self.assertFalse(self.db.in_transaction)
+        latest = archive_jma.verify_reports(self.db, expected=original)
+        self.assertEqual(latest["comparison"]["added"], [R2])
+        self.assertEqual(latest["comparison"]["collectorChanged"], ["entries"])
+
     def test_verify_allows_capture_to_append_during_the_check(self):
         with self.db:
             self.db.execute("INSERT INTO reports VALUES (?,?)", (R1, REPORT))
