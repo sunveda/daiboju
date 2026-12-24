@@ -12,6 +12,7 @@ import tempfile
 import time
 import unittest
 from contextlib import closing
+from http.client import HTTPException
 from pathlib import Path
 from urllib.request import Request, urlopen
 from zipfile import ZipFile
@@ -87,6 +88,7 @@ OpenerDirector.open = open_fixture
                 with log.open("w") as output, subprocess.Popen(
                     command, cwd=ROOT, env=env, stdout=output, stderr=subprocess.STDOUT
                 ) as server:
+                    phase = "startup"
                     try:
                         deadline = time.monotonic() + 10
                         while time.monotonic() < deadline:
@@ -99,6 +101,7 @@ OpenerDirector.open = open_fixture
                         else:
                             self.fail(log.read_text())
                         url = f"http://127.0.0.1:{port[1]}/api/drill"
+                        phase = "snapshot"
                         with urlopen(url + "?follow=municipal", timeout=5) as response:
                             snapshot = json.load(response)
                         self.assertEqual((hazard, "4720900"), (snapshot["hazard"], snapshot["areaCode"]))
@@ -114,8 +117,9 @@ OpenerDirector.open = open_fixture
                         issue, = snapshot["bulletins"]
                         request = Request(url, json.dumps({"secret": "test-municipal",
                             "scenario": "jma-follow-municipality", "followId": snapshot["followId"],
-                            "bulletinId": issue["id"]}).encode(),
+                            "bulletinId": issue["id"], "expectedIssue": issue}).encode(),
                             {"Content-Type": "application/json"})
+                        phase = "replay"
                         with urlopen(request, timeout=5) as response:
                             replay = json.load(response)
                         self.assertEqual([1, 2], [event["stage"] for event in replay["events"]])
@@ -131,6 +135,16 @@ OpenerDirector.open = open_fixture
                             self.assertIn("Closing the drill console", log.read_text())
                         with self.assertRaises(ProcessLookupError):
                             os.kill(writer, 0)
+                    except (ConnectionError, TimeoutError, HTTPException) as error:
+                        # Diagnose a reset before cleanup terminates the server and removes the log.
+                        # Do not print the request body, environment or unfiltered console output.
+                        text = log.read_text()
+                        raise AssertionError(
+                            f"{hazard} {phase} failed ({type(error).__name__}), "
+                            f"server exit={server.poll()}, polls={text.count('[JMA]')}, "
+                            f"collector closed={(directory / 'writer.closed').exists()}, "
+                            f"archive read failure={'Municipal archive read failed' in text}"
+                        ) from error
                     finally:
                         if server.poll() is None:
                             server.terminate()

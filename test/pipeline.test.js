@@ -932,8 +932,8 @@ test('followed municipal archive refreshes one shared snapshot and only replays 
   const snapshot = () => local.GET(get(path));
   const { followId } = (await local.GET().json()).municipalFollow;
   assert.ok(followId);
-  const replay = (id, secret = 'drill-secret') => local.POST(post('/api/drill', {
-    secret, scenario: 'jma-follow-municipality', bulletinId: id, followId,
+  const replay = (id, secret = 'drill-secret', expectedIssue = id === row.id ? row : cancelled) => local.POST(post('/api/drill', {
+    secret, scenario: 'jma-follow-municipality', bulletinId: id, followId, expectedIssue,
   }));
   const both = await Promise.all([snapshot(), snapshot()]);
   for (const response of both) assert.equal((await response.json()).pendingDownloads, 1);
@@ -941,8 +941,9 @@ test('followed municipal archive refreshes one shared snapshot and only replays 
   assert.equal((await replay(row.id)).status, 400);
   history = { ...ready, bulletins: [row, cancelled], pendingDownloads: 0, unlistedReports: 0 };
   now += 60000;
+  const beforeWrongSecret = reads;
   assert.equal((await replay(row.id, 'wrong')).status, 401);
-  assert.equal(reads, 1);
+  assert.equal(reads, beforeWrongSecret);
   const fresh = await (await snapshot()).json();
   assert.equal(fresh.followId, followId);
   assert.deepEqual(fresh.bulletins.map(b => b.id), [row.id, cancelled.id]);
@@ -966,12 +967,168 @@ test('followed municipal archive refreshes one shared snapshot and only replays 
   assert.equal((await replay(cancelled.id)).status, 200);
 });
 
+test('municipal replay requires the selected snapshot fields before building any drill', async (t) => {
+  const local = await import('../api/drill.js?municipal-snapshot-match');
+  const { default: history } = await import('../api/_lib/jma-nago-rain-history.json', { with: { type: 'json' } });
+  const original = history.bulletins[0];
+  const now = Date.now();
+  t.mock.method(Date, 'now', () => now);
+  let current = original;
+  local.configureMunicipalFollow('rain', '4720900', async () => ({
+    start: '2026-11-27', end: '2026-11-28', history: { ...history, bulletins: [current] },
+  }));
+  const snapshot = async () => (await local.GET(get('/api/drill?follow=municipal'))).json();
+  const { followId, bulletins: [issue] } = await snapshot();
+  const replay = expectedIssue => local.POST(post('/api/drill', {
+    secret: 'drill-secret', scenario: 'jma-follow-municipality', bulletinId: issue.id, followId, expectedIssue,
+  }));
+  const writes = t.mock.method(_memoryStore, 'set', async () => { throw Error('Unexpected drill write'); });
+  for (const expected of [undefined, null, [], {}, { ...issue, id: 'other' },
+    { ...issue, issuedAt: 'different' }, { ...issue, status: '解除' },
+    { ...issue, level: null }, { ...issue, previousLevel: null }]) {
+    assert.equal((await replay(expected)).status, 412);
+  }
+  // Change the archive without advancing the clock beyond the browsing cache.
+  current = { ...original, previousLevel: 4 };
+  assert.equal((await replay(issue)).status, 412);
+  assert.equal(writes.mock.callCount(), 0);
+  writes.mock.restore();
+  const refreshed = (await snapshot()).bulletins[0];
+  const result = await (await replay({ ...refreshed, municipality: { code: '9999999' } })).json();
+  assert.equal(result.bulletin.municipality.code, '4720900');
+  assert.equal(result.bulletin.previousLevel, 4);
+  assert.deepEqual(result.events.map(event => event.stage), [1, 2]);
+  assert.deepEqual(result.deliveries, []);
+});
+
+for (const hazard of ['rain', 'landslide']) {
+  test(`a fresh ${hazard} replay rejects an ambiguous archive before selecting the first match`, async (t) => {
+    const local = await import(`../api/drill.js?municipal-ambiguity-${hazard}`);
+    const { default: history } = await import(`../api/_lib/jma-nago-${hazard}-history.json`, { with: { type: 'json' } });
+    const [first, next] = history.bulletins;
+    let bulletins = [first, next];
+    local.configureMunicipalFollow(hazard, history.municipality.code, async () => ({
+      history: { ...history, bulletins }, start: '2026-11-27', end: '2026-11-28',
+    }));
+    const browse = () => local.GET(get('/api/drill?follow=municipal'));
+    const { followId, bulletins: [expectedIssue] } = await (await browse()).json();
+    const replay = () => local.POST(post('/api/drill', {
+      scenario: 'jma-follow-municipality', secret: 'drill-secret', bulletinId: first.id, followId, expectedIssue,
+    }));
+    const writes = t.mock.method(_memoryStore, 'set', async () => { throw Error('Unexpected drill write'); });
+    t.mock.method(console, 'error', () => {});
+    const utc = offsetMs => new Date(Date.parse(first.issuedAt) + offsetMs).toISOString();
+    // The selected row is unchanged. Another row invalidates the timeline.
+    for (const change of [
+      { id: first.id }, { id: ' ' }, { id: 7 }, { issuedAt: utc(0) },
+      { issuedAt: utc(-1000) }, { issuedAt: '2026-11-27T02:10:00' },
+      { issuedAt: '2026-11-31T05:00:00+09:00' }, { issuedAt: 'unknown' },
+    ]) {
+      bulletins = [first, { ...next, ...change }];
+      for (const result of [await replay(), await browse()]) {
+        assert.equal(result.status, 503, JSON.stringify(change));
+        assert.deepEqual(Object.keys(await result.json()), ['error']);
+      }
+    }
+    assert.equal(writes.mock.callCount(), 0);
+    writes.mock.restore();
+    // A valid later instant can fall on the preceding UTC date.
+    bulletins = [first, { ...next, issuedAt: utc(60000) }];
+    const restored = await replay();
+    assert.equal(restored.status, 200);
+    assert.deepEqual((await restored.json()).deliveries, []);
+    assert.equal((await (await browse()).json()).bulletins.length, 2);
+  });
+}
+
+test('municipal replay verifies a fresh selection even while an older browsing read is pending', async (t) => {
+  const local = await import('../api/drill.js?municipal-replay-freshness');
+  const { default: history } = await import('../api/_lib/jma-nago-rain-history.json', { with: { type: 'json' } });
+  const original = history.bulletins[0];
+  let now = Date.now();
+  t.mock.method(Date, 'now', () => now);
+  const snapshot = async () => local.GET(get('/api/drill?follow=municipal'));
+  const result = bulletins => ({ history: { ...history, bulletins }, start: '2026-11-27', end: '2026-11-28' });
+  const slowBrowse = Promise.withResolvers();
+  const slowCheck = Promise.withResolvers();
+  let reads = 0;
+  local.configureMunicipalFollow('rain', '4720900', async () => {
+    reads++;
+    if (reads === 2) return slowBrowse.promise;
+    if (reads === 3) return slowCheck.promise;
+    if (reads === 4) throw Error('fixture archive unavailable');
+    return result([original]);
+  });
+  const { followId, bulletins: [expectedIssue] } = await (await snapshot()).json();
+  const replay = () => local.POST(post('/api/drill', {
+    secret: 'drill-secret', scenario: 'jma-follow-municipality', bulletinId: original.id, followId, expectedIssue,
+  }));
+  now += 5001;
+  const browsing = snapshot();
+  const first = replay();
+  const second = replay();
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(reads, 3);
+  slowCheck.resolve(result([]));
+  assert.equal((await first).status, 400);
+  assert.equal((await second).status, 400);
+  slowBrowse.resolve(result([original]));
+  assert.deepEqual((await (await browsing).json()).bulletins, []);
+  assert.deepEqual((await (await snapshot()).json()).bulletins, []);
+  assert.equal(reads, 3);
+  assert.equal((await replay()).status, 503);
+  assert.equal((await snapshot()).status, 503);
+  assert.equal((await replay()).status, 200);
+  assert.equal((await snapshot()).status, 200);
+  assert.equal(reads, 5);
+});
+
+test('a superseded archive read cannot return a bulletin after a failed replay check', async () => {
+  const local = await import('../api/drill.js?municipal-pending-failure');
+  const { default: history } = await import('../api/_lib/jma-nago-rain-history.json', { with: { type: 'json' } });
+  const pending = Promise.withResolvers();
+  let reads = 0;
+  local.configureMunicipalFollow('rain', '4720900', async () => {
+    if (++reads === 1) return pending.promise;
+    throw Error('fixture archive unavailable');
+  });
+  const { followId } = (await local.GET().json()).municipalFollow;
+  const browse = () => local.GET(get('/api/drill?follow=municipal'));
+  const first = browse();
+  const second = browse();
+  const expectedIssue = history.bulletins[0];
+  const response = await local.POST(post('/api/drill', {
+    secret: 'drill-secret', scenario: 'jma-follow-municipality', bulletinId: expectedIssue.id, followId, expectedIssue,
+  }));
+  assert.equal(response.status, 503);
+  pending.resolve({ history, start: '2026-11-27', end: '2026-11-28' });
+  for (const reply of await Promise.all([first, second, browse()])) assert.equal(reply.status, 503);
+  assert.equal(reads, 2);
+});
+
+test('a municipal browse expires if the reader changes during the read', async () => {
+  const local = await import('../api/drill.js?municipal-browse-reader');
+  const { default: history } = await import('../api/_lib/jma-nago-rain-history.json', { with: { type: 'json' } });
+  const result = { history, start: '2026-11-27', end: '2026-11-28' };
+  local.configureMunicipalFollow('rain', '4720900', async () => {
+    local.configureMunicipalFollow('rain', '4720900', async () => result);
+    return result;
+  });
+  const browse = () => local.GET(get('/api/drill?follow=municipal'));
+  const expired = await browse();
+  assert.equal(expired.status, 409);
+  assert.equal((await expired.json()).bulletins, undefined);
+  const current = (await local.GET().json()).municipalFollow;
+  assert.equal((await (await browse()).json()).followId, current.followId);
+});
+
 test('a stale municipal tab cannot replay a shared source under a different reader', async () => {
   const local = await import('../api/drill.js?municipal-reconfigured');
   const { default: history } = await import('../api/_lib/jma-nago-rain-history.json', { with: { type: 'json' } });
   const bulletinId = history.bulletins[0].id;
   const replay = followId => local.POST(post('/api/drill', {
     secret: 'drill-secret', scenario: 'jma-follow-municipality', bulletinId, followId,
+    expectedIssue: history.bulletins[0],
   }));
   const catalog = async () => (await local.GET().json()).municipalFollow;
   const snapshot = { history, start: '2026-11-27', end: '2026-11-28' };

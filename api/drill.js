@@ -35,16 +35,37 @@ function previewForecast(forecast, archiveId) {
 const followedScenario = 'jma-follow-municipality';
 let municipalFollow;
 
+// A second row can make an otherwise unchanged selection ambiguous between
+// browsing and replay. Validate the entire reader result before indexing it.
+function checkMunicipalTimeline(rows) {
+  const ids = new Set();
+  let lastTime = -Infinity;
+  for (const { id, issuedAt } of rows) {
+    if (typeof id !== 'string' || !id.trim() || ids.has(id))
+      throw new Error('Missing or duplicate municipal bulletin ID');
+    const date = typeof issuedAt === 'string' &&
+      /^(\d{4}-\d{2}-\d{2})T(?:[01]\d|2[0-3]):\d{2}(?::\d{2}(?:\.\d+)?)?(?:Z|[+-]\d{2}:?\d{2})$/.exec(issuedAt);
+    const time = date && Date.parse(issuedAt);
+    // Date.parse normalizes some impossible dates into the following month.
+    if (!Number.isFinite(time) || new Date(date[1]).toISOString().slice(0, 10) !== date[1] || time <= lastTime)
+      throw new Error('Invalid or out-of-order municipal issue time');
+    ids.add(id);
+    lastTime = time;
+  }
+}
+
 // Only the local dev command can install a reader. Clients supply no path, area or date range.
 export function configureMunicipalFollow(hazard, areaCode, read) {
   // A single XML digest can describe multiple municipalities. Bind the tab
   // to this reader, even if the dev server restarts on the same port.
   const followId = randomUUID();
   let cached;
+  let verification;
   let expiresAt = 0;
   async function load() {
     try {
       const { history, start, end } = await read();
+      checkMunicipalTimeline(history.bulletins);
       if (history.bulletins.length && history.municipality?.code !== areaCode)
         throw new Error('Archive municipality differs from the configured area');
       return {
@@ -59,25 +80,51 @@ export function configureMunicipalFollow(hazard, areaCode, read) {
     } catch (error) {
       console.error('Municipal archive read failed:', error.message);
       return null;
-    } finally {
-      expiresAt = Date.now() + 5000;
     }
   }
-  municipalFollow = { followId, hazard, areaCode, latest() {
-    if (!cached || Date.now() >= expiresAt) {
-      // Share an in-flight read and briefly reuse its result across tabs and replay requests.
-      expiresAt = Infinity;
-      cached = load();
-    }
-    return cached;
-  } };
+  function refresh() {
+    expiresAt = Infinity;
+    const request = load().finally(() => {
+      // A slow browsing read cannot expire or replace a newer replay check.
+      if (cached === request) expiresAt = Date.now() + 5000;
+    });
+    cached = request;
+    return request;
+  }
+  municipalFollow = {
+    followId, hazard, areaCode,
+    async browse() {
+      let request = cached && Date.now() < expiresAt ? cached : refresh();
+      for (;;) {
+        const state = await request;
+        if (this !== municipalFollow) return expiredReader();
+        // A replay can supersede a pending read. Follow the shared result
+        // without starting another read or returning the obsolete rows.
+        if (request !== cached) {
+          request = cached;
+          continue;
+        }
+        return state ? json(state.snapshot) :
+          json({ error: 'Could not read the municipal archive. Check the collector and dev server log.' }, 503);
+      }
+    },
+    verify() {
+      // Never authorize a replay from a display snapshot. Concurrent replays
+      // may share the same in-flight verification, each checking its own row.
+      verification ??= refresh().finally(() => { verification = undefined; });
+      return verification;
+    },
+  };
+}
+
+function expiredReader() {
+  return json({ error: 'Municipal archive changed. Reload the drill console.' }, 409);
 }
 
 export function GET(request) {
   if (request && new URL(request.url).searchParams.get('follow') === 'municipal') {
     if (!municipalFollow) return json({ error: 'Municipal archive following is unavailable' }, 404);
-    return municipalFollow.latest().then(state => state ? json(state.snapshot) :
-      json({ error: 'Could not read the municipal archive. Check the collector and dev server log.' }, 503));
+    return municipalFollow.browse();
   }
   const bulletins = Object.fromEntries(Object.entries(SCENARIOS).filter(([, s]) => s.bulletins)
     .map(([key, s]) => [key, s.bulletins.filter(b => b.municipality.code === s.defaultArea)]));
@@ -144,10 +191,9 @@ export async function POST(request) {
   let scenario = Object.hasOwn(SCENARIOS, body.scenario) ? SCENARIOS[body.scenario] : null;
   if (body.scenario === followedScenario) {
     const reader = municipalFollow;
-    const stale = () => json({ error: 'Municipal archive changed. Reload the drill console.' }, 409);
-    if (!reader || reader.followId !== body.followId) return stale();
-    const state = await reader.latest();
-    if (reader !== municipalFollow) return stale();
+    if (!reader || reader.followId !== body.followId) return expiredReader();
+    const state = await reader.verify();
+    if (reader !== municipalFollow) return expiredReader();
     if (!state) return json({ error: 'Could not verify the municipal archive' }, 503);
     scenario = state.scenario;
   }
@@ -157,6 +203,16 @@ export async function POST(request) {
   const code = Object.hasOwn(body, 'areaCode') ? body.areaCode : scenario?.defaultArea;
   const bulletin = choices?.find(b => b.id === body.bulletinId && b.municipality.code === code);
   if ((choices || Object.hasOwn(body, 'bulletinId')) && !bulletin) return json({ error: 'Choose a bulletin from this exercise' }, 400);
+  if (body.scenario === followedScenario) {
+    // The tab may have read an older snapshot. Compare the selection before any drill
+    // work. Only the server's archived bulletin is passed to the event builder.
+    const expected = body.expectedIssue;
+    if (!bulletin || !expected || typeof expected !== 'object' || Array.isArray(expected) ||
+        expected.id !== bulletin.id || expected.issuedAt !== bulletin.issuedAt ||
+        expected.status !== bulletin.status || expected.level !== bulletin.level ||
+        expected.previousLevel !== bulletin.previousLevel)
+      return json({ error: 'Saved bulletin changed. Refresh and select it again.' }, 412);
+  }
   const events = await buildDrill(body.scenario, bulletin, scenario).catch((e) => ({ error: e.message }));
   if (!events || events.error) return json({ error: events?.error || 'Unknown scenario' }, 400);
 
