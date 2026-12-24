@@ -805,13 +805,19 @@ def main():
                                  ensure_ascii=False, indent=2))
                 return 0
             if args.command in ("typhoon-history", "typhoon-areas"):
-                docs, pending = weather_snapshot(db, WIND_TITLE)
+                docs, pending, retries, oldest = weather_queue_snapshot(db, WIND_TITLE)
+                try:
+                    retry_time = retry_time_jst(oldest)
+                except ValueError:
+                    # Keep a readable product available even if a retry clock is out of range.
+                    retry_time = None
                 if args.command == "typhoon-areas":
                     result = forecast_areas(docs, args.start, args.end or args.start)
                 else:
                     reports = forecast_history(docs, args.area, args.start, args.end or args.start)
                     result = {"areaCode": args.area, "reports": reports}
-                print(json.dumps({**result, "pendingDownloads": pending}, ensure_ascii=False))
+                print(json.dumps({**result, "pendingDownloads": pending, "retryPending": retries,
+                                  "oldestRetryAttemptJst": retry_time}, ensure_ascii=False))
                 return 0
             if args.command == "weather-flashes":
                 # Snapshot both products together; release the reader before projecting immutable reports.

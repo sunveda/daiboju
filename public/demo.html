@@ -457,6 +457,11 @@ for (const [key, label] of Object.entries(scenarios)) {
     label.textContent = `Typhoon wind bulletins · forecast area ${windHistory.areaCode} · ${windHistory.range} JST`;
     const counts = Object.assign(document.createElement('p'), { className: 'small muted',
       textContent: `${windHistory.reports.length} saved report${windHistory.reports.length === 1 ? '' : 's'} in this period · ${windHistory.pendingDownloads} pending download${windHistory.pendingDownloads === 1 ? '' : 's'} across this product.` });
+    if (windHistory.retryPending > 0) {
+      counts.textContent += ' Awaiting retry: ' + windHistory.retryPending + '. ' +
+        (windHistory.oldestRetryAttemptJst ? 'Oldest outstanding attempt (JST): ' + windHistory.oldestRetryAttemptJst
+          : 'Attempt time unavailable.');
+    }
     group.append(label, counts);
     if (windHistory.reports.length) {
       select.add(new Option('Choose an archived bulletin', ''));

@@ -124,7 +124,7 @@ class TyphoonForecastTests(unittest.TestCase):
 
             empty = run("typhoon-areas", "2021-03-18")
             self.assertEqual(empty, {"areas": [], "validatedReports": 0, "metadataOnlyReports": 0,
-                                     "pendingDownloads": 1})
+                                     "pendingDownloads": 1, "retryPending": 0, "oldestRetryAttemptJst": None})
             index = run("typhoon-areas", "2021-03-18", "2021-03-19")
             self.assertEqual(len(index["areas"]), 375)
             self.assertEqual(index["pendingDownloads"], 1)
@@ -133,6 +133,35 @@ class TyphoonForecastTests(unittest.TestCase):
             self.assertEqual(history["reports"][0]["area"]["name"], first["name"])
             self.assertEqual(history["pendingDownloads"], 1)
             self.assertEqual(path.read_bytes(), original)
+
+    def test_typhoon_retry_counts_are_product_wide_and_exclude_saved_or_unrelated_entries(self):
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / "archive.sqlite"
+            with closing(open_archive(path)) as db, db:
+                db.executemany("INSERT INTO entries VALUES (?,?,?,?)", [
+                    ("weather", TITLE, "waiting", 0), ("weather", TITLE, "later", 120),
+                    ("weather", TITLE, "earlier", 60), ("weather", TITLE, "saved", 20),
+                    ("weather", "other", "unrelated", 10), ("volcano", TITLE, "another feed", 1),
+                ])
+                db.execute("INSERT INTO reports VALUES ('saved',?)", (self.raw,))
+
+            def run(*args):
+                return json.loads(subprocess.check_output(
+                    [sys.executable, str(ROOT / "scripts/archive_jma.py"), args[0], str(path),
+                     *args[1:], "2021-03-18"]))
+
+            original = path.read_bytes()
+            for result in (run("typhoon-areas"), run("typhoon-history", "460031")):
+                self.assertEqual(result["pendingDownloads"], 3)
+                self.assertEqual(result["retryPending"], 2)
+                self.assertEqual(result["oldestRetryAttemptJst"], "1970-01-01T09:01:00.000+09:00")
+            self.assertEqual(path.read_bytes(), original)
+
+            with closing(open_archive(path)) as db, db:
+                db.execute("UPDATE entries SET attempted=1e30 WHERE url IN ('earlier','later')")
+            result = run("typhoon-history", "460031")
+            self.assertEqual(result["retryPending"], 2)
+            self.assertIsNone(result["oldestRetryAttemptJst"])
 
     def test_archive_never_substitutes_a_different_area_or_an_invalid_table(self):
         docs = [("sample", self.raw)]

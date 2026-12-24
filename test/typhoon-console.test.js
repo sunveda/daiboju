@@ -7,7 +7,7 @@ import { setImmediate } from 'node:timers/promises';
 const report = { source: 'saved.xml', sourceSha256: 'a'.repeat(64), noticeOnly: true, issuedAt: '2020-09-30T04:00:00Z', serial: '13', eventId: 'A',
   status: '通常', infoType: '発表' };
 
-async function openConsole(reports) {
+async function openConsole(reports, queue = {}) {
   const html = readFileSync(new URL('../public/demo.html', import.meta.url), 'utf8');
   const script = html.match(/<script type="module">([\s\S]*?)<\/script>/)[1];
   const controls = new Map([...html.matchAll(/ id="([^"]+)"/g)].map(([, id]) =>
@@ -16,10 +16,10 @@ async function openConsole(reports) {
   const get = id => controls.get(id);
   const scenario = 'jma-local-typhoon-history';
   const windHistory = { archiveId: 'original', areaCode: '460031', reports,
-    pendingDownloads: 0, range: '2020-09-30' };
+    pendingDownloads: 0, range: '2020-09-30', ...queue };
   const buttons = [];
   let select, response, request;
-  get('scen').append = () => {};
+  get('scen').append = group => { get('scen').group = group; };
   await runInNewContext('(async () => {' + script + '\n})()', {
     window: {}, document: {
       getElementById: get, querySelectorAll: () => [],
@@ -50,6 +50,19 @@ async function openConsole(reports) {
   };
   return { select, get, button, replay, compare, lastRequest: () => request };
 }
+
+test('empty typhoon periods still distinguish outstanding retries from first downloads', async () => {
+  const { get, lastRequest } = await openConsole([], {
+    pendingDownloads: 3, retryPending: 2, oldestRetryAttemptJst: null,
+  });
+  const group = get('scen').group;
+  assert.equal(group.children.length, 2);
+  assert.match(group.children[1].textContent, /0 saved reports.*3 pending downloads across this product.*Awaiting retry: 2.*Attempt time unavailable/);
+  assert.equal(lastRequest(), undefined);
+  const waiting = await openConsole([], { pendingDownloads: 1, retryPending: 0 });
+  assert.equal(waiting.get('scen').group.children[1].textContent,
+    '0 saved reports in this period · 1 pending download across this product.');
+});
 
 test('the typhoon console binds its request and hides stale or mismatched responses', async () => {
   const { select, get, replay, lastRequest } = await openConsole([report]);

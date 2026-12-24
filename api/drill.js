@@ -95,7 +95,8 @@ export function GET(request) {
       })),
     } }),
     ...(archiveWind && { windHistory: { archiveId: archiveWind.archiveId, areaCode: archiveWind.areaCode, range: archiveWind.range,
-      pendingDownloads: archiveWind.pendingDownloads, reports: archiveWind.reports.map(
+      pendingDownloads: archiveWind.pendingDownloads, retryPending: archiveWind.retryPending,
+      oldestRetryAttemptJst: archiveWind.oldestRetryAttemptJst, reports: archiveWind.reports.map(
         ({ source, sourceSha256, issuedAt, eventId, serial, infoType, status, storm, notice }) => ({
           source, sourceSha256, issuedAt, eventId, serial, infoType, status, storm, noticeOnly: !!notice,
         })) } }),

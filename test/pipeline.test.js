@@ -705,12 +705,15 @@ test('a locally loaded typhoon archive previews only the selected saved report',
   const area = { code: '460031', cumulative: [0, 93, 99, 99, 99] };
   const rows = [{ source: 'saved.xml', sourceSha256: 'a'.repeat(64), area, serial: '13' },
     { source: 'cancel.xml', sourceSha256: 'b'.repeat(64), infoType: '取消', notice: 'Report metadata only.' }];
-  local.configureWindArchive({ areaCode: area.code, pendingDownloads: 1, reports: rows }, '2020-09-30');
+  local.configureWindArchive({ areaCode: area.code, pendingDownloads: 1, retryPending: 1,
+    oldestRetryAttemptJst: '2020-09-30T12:15:00.000+09:00', reports: rows }, '2020-09-30');
   const { windHistory } = await local.GET().json();
   assert.ok(windHistory.archiveId);
   assert.equal((await local.GET().json()).windHistory.archiveId, windHistory.archiveId);
   assert.equal(windHistory.areaCode, area.code);
   assert.equal(windHistory.pendingDownloads, 1);
+  assert.equal(windHistory.retryPending, 1);
+  assert.equal(windHistory.oldestRetryAttemptJst, '2020-09-30T12:15:00.000+09:00');
   assert.equal(windHistory.reports.length, 2);
   assert.deepEqual(windHistory.reports.map(r => [r.sourceSha256, r.noticeOnly]),
     [[rows[0].sourceSha256, false], [rows[1].sourceSha256, true]]);
