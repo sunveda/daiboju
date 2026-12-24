@@ -598,6 +598,8 @@ function clearResults() {
   $('forecast-day').replaceChildren();
   $('forecast-visible').textContent = '';
   $('forecast-intervals').replaceChildren();
+  $('forecast-summary').textContent = '';
+  $('forecast-cumulative').replaceChildren();
   $('forecast-source').textContent = '';
   $('wind-baseline').textContent = '';
   $('bulletin-detail').textContent = '';
@@ -707,6 +709,19 @@ function canCompareWind(prior, current) {
     .some(r => !r.eventId?.trim() || (r.eventId === current.eventId && !r.status?.trim()));
 }
 
+function validWindTable(forecast) {
+  const { area, forecastStart, intervalHours, cumulativeHours } = forecast;
+  const probabilities = (values, length) => Array.isArray(values) && values.length === length &&
+    values.every(p => Number.isInteger(p) && p >= 0 && p <= 100);
+  return area?.code === windHistory.areaCode &&
+    [area.name, area.district, area.districtCode].every(v => typeof v === 'string' && v.trim()) &&
+    typeof forecastStart === 'string' && /(?:Z|[+-]\d\d:\d\d)$/.test(forecastStart) &&
+    Number.isFinite(Date.parse(forecastStart)) && intervalHours === 3 &&
+    Array.isArray(cumulativeHours) && cumulativeHours.length === 5 &&
+    cumulativeHours.every((hours, index) => hours === 24 * (index + 1)) &&
+    probabilities(area.cumulative, 5) && probabilities(area.threeHourly, 40);
+}
+
 function matchesWind(result, expected) {
   const actual = result?.forecast ?? result?.forecastNotice;
   return windHistory.archiveId && result?.archiveId === windHistory.archiveId && result.ok === true &&
@@ -714,22 +729,15 @@ function matchesWind(result, expected) {
     expected.noticeOnly === !!result.forecastNotice &&
     typeof expected.sourceSha256 === 'string' && /^[a-f0-9]{64}$/.test(expected.sourceSha256) &&
     actual.sourceSha256 === expected.sourceSha256 &&
-    (result.forecast ? actual.area?.code === windHistory.areaCode :
+    (result.forecast ? validWindTable(actual) :
       typeof actual.notice === 'string' && !!actual.notice.trim() && !actual.area) &&
     ['source', 'issuedAt', 'eventId', 'serial', 'infoType', 'status', 'storm'].every(k => actual[k] === expected[k]);
 }
 
 function showWindChanges(earlier, selected) {
   const step = 3 * 3600000;
-  function start(f) {
-    const values = f.area.threeHourly;
-    if (f.intervalHours !== 3 || !Array.isArray(values) || values.length !== 40 ||
-        !values.every(p => Number.isInteger(p) && p >= 0 && p <= 100) ||
-        !/(?:Z|[+-]\d\d:\d\d)$/.test(f.forecastStart)) return NaN;
-    return Date.parse(f.forecastStart);
-  }
-  const from = start(selected);
-  const shift = (from - start(earlier)) / step;
+  const from = Date.parse(selected.forecastStart);
+  const shift = (from - Date.parse(earlier.forecastStart)) / step;
   if (!Number.isInteger(shift) || Math.abs(shift) >= 40 ||
       !['districtCode', 'district', 'name'].every(k => earlier.area[k] && earlier.area[k] === selected.area[k])) {
     throw new Error('No comparable three-hour periods for this area. Inspect the bulletins separately.');

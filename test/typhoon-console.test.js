@@ -179,6 +179,33 @@ test('points to both exact JMA documents and removes stale links on selection or
   assert.equal(tab.get('bulletin-detail').textContent, '');
 });
 
+test('rejects incomplete historical tables before inspection or comparison, even with matching source metadata', async () => {
+  const { select, get, replay, compare } = await openConsole([previous, current]);
+  select.value = current.source;
+  select.onchange();
+  const early = forecast(previous, '2020-09-30T03:00:00Z', Array(40).fill(0));
+  const late = forecast(current, '2020-09-30T06:00:00Z', Array(40).fill(100));
+  for (const change of [
+    { intervalHours: 6 }, { forecastStart: '2020-09-30T06:00:00' }, { forecastStart: 'invalidZ' },
+    { cumulativeHours: [24, 48, 72, 96] }, { cumulativeHours: [24, 48, 72, 96, 144] },
+    ...[{ cumulative: [0] }, { cumulative: [0, 5, null, 10, 10] }, { cumulative: [0, 1, 2, 3, 101] },
+      { threeHourly: Array(39).fill(5) }, { threeHourly: Array(40).fill(-1) },
+      { threeHourly: Array(40).fill(1.5) }, { name: '' }, { districtCode: null }].map(fields =>
+      ({area: { ...late.forecast.area, ...fields }})),
+  ]) {
+    await replay(late);
+    assert.equal(get('forecast').hidden, false);
+    await replay({ ...late, forecast: { ...late.forecast, ...change } });
+    assert.equal(get('forecast').hidden, true);
+    assert.match(get('status').textContent, /did not match/);
+    assert.equal(get('forecast-summary').textContent, '');
+    assert.deepEqual(get('forecast-cumulative').children, []);
+    await compare(late, { ...early, forecast: { ...early.forecast, ...change } });
+    assert.equal(get('wind-comparison').hidden, true);
+    assert.equal(get('forecast').hidden, true);
+  }
+});
+
 test('requires an exact saved document for each side and never compares metadata-only rows', async () => {
   const early = forecast(previous, '2020-09-30T03:00:00Z', Array(40).fill(0));
   const late = forecast(current, '2020-09-30T06:00:00Z', Array(40).fill(0));
