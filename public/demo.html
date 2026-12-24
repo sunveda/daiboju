@@ -209,10 +209,18 @@ if (volcanoHistory) {
     const missing = $('volcano-missing');
     const previous = $('volcano-previous'), next = $('volcano-next');
     const byTown = new Map();
+    function groupLabel(area) {
+      if (area.hasWarning && area.hasResponse) return 'Both groups';
+      if (area.hasWarning) return 'Warning group only';
+      if (area.hasResponse) return 'Response group only';
+      return 'Groups unavailable';
+    }
     for (const [i, report] of reports.entries()) {
       for (const entry of report.areas) {
-        if (!byTown.has(entry.code)) byTown.set(entry.code, { first: entry, indices: [] });
-        byTown.get(entry.code).indices.push(i);
+        if (!byTown.has(entry.code)) byTown.set(entry.code, { first: entry, indices: [], groups: new Map() });
+        const match = byTown.get(entry.code);
+        match.indices.push(i);
+        match.groups.set(i, groupLabel(entry));
       }
     }
     const town = $('volcano-town'), jump = $('volcano-jump'), last = $('volcano-last');
@@ -226,15 +234,16 @@ if (volcanoHistory) {
     }
     // Keep the original report order and values. A missing code has no alert meaning.
     let labelledCode = null;
-    function labelCoverage(code, indices) {
+    function labelCoverage(code) {
       if (labelledCode === code) return;
       labelledCode = code;
-      const listed = new Set(indices);
+      const listed = byTown.get(code)?.groups ?? new Map();
       let sources = 0;
       for (const [index, report] of reports.entries()) {
         if (!report.areas.length) sources++;
         const label = !report.areas.length ? 'Source record only'
-          : !code ? 'Municipal entries' : listed.has(index) ? 'Lists ' + code : 'No entry for ' + code;
+          : !code ? 'Municipal entries' : listed.has(index)
+            ? 'Lists ' + code + ' · ' + listed.get(index) : 'No entry for ' + code;
         issue.children[index].text = label + ' · ' + reportLabels[index];
       }
       const coverage = $('volcano-coverage');
@@ -248,13 +257,19 @@ if (volcanoHistory) {
     }
     let before, after;
     syncVolcanoControls = () => {
-      const indices = byTown.get(town.value)?.indices ?? [];
+      const entry = byTown.get(town.value);
+      const indices = entry?.indices ?? [];
       jump.disabled = indices.length === 0;
       last.hidden = last.disabled = indices.length < 2;
       const stamp = i => formatJst(reports[i].issuedAt) + ' JST';
       $('volcano-span').textContent = indices.length > 1
         ? 'First saved match ' + stamp(indices[0]) + ' · Last saved match ' + stamp(indices.at(-1)) + ' · History may have gaps.'
         : indices.length ? 'One saved match · ' + stamp(indices[0]) : '';
+      if (entry) {
+        const counts = new Map([['Warning group only', 0], ['Response group only', 0], ['Both groups', 0]]);
+        for (const label of entry.groups.values()) counts.set(label, (counts.get(label) ?? 0) + 1);
+        $('volcano-span').textContent += ' · ' + [...counts].map(([label, n]) => label + ': ' + n).join(' · ');
+      }
       $('volcano-open').disabled = !!reports[issue.selectedIndex].areas.length && !area.value;
       previous.disabled = before === undefined;
       next.disabled = after === undefined;
@@ -282,7 +297,7 @@ if (volcanoHistory) {
       const { areas } = reports[issue.selectedIndex];
       const index = selectedTown ? areas.findIndex(row => row.code === selectedTown.code) : 0;
       const unavailable = areas.length > 0 && index < 0;
-      const options = areas.map(row => new Option(`${row.name} (${row.code})`, row.code));
+      const options = areas.map(row => new Option(`${row.name} (${row.code}) · ${groupLabel(row)}`, row.code));
       if (unavailable) options.unshift(new Option('Choose a municipality', ''));
       area.replaceChildren(...options);
       if (areas.length && !unavailable) {
@@ -295,7 +310,7 @@ if (volcanoHistory) {
         : '';
       $('volcano-area-field').hidden = !areas.length;
       const matches = byTown.get(selectedTown?.code)?.indices ?? [];
-      labelCoverage(selectedTown?.code, matches);
+      labelCoverage(selectedTown?.code);
       before = matches.findLast(i => i < issue.selectedIndex);
       after = matches.find(i => i > issue.selectedIndex);
       const position = matches.indexOf(issue.selectedIndex);

@@ -324,6 +324,29 @@ test('full report labels distinguish other municipalities from source records wi
   assert.equal(lastRequest(), undefined);
 });
 
+test('municipal group labels follow the exact town across saved reports without inspecting one', async () => {
+  const warningOnly = { ...town, warning: other.warning, response: null };
+  const both = { ...town, warning: other.warning };
+  const reports = [normal, revision, { ...normal, source: 'next.xml', areas: [warningOnly] },
+    { ...normal, source: 'last.xml', areas: [both] }];
+  const { get, lastRequest } = await openArchive(reports);
+  const area = get('volcano-area'), issue = get('volcano-issue'), picker = get('volcano-town');
+  assert.match(area.children[0].text, /Response group only/);
+  assert.match(issue.children[0].text, /Response group only/);
+  assert.match(issue.children[1].text, /^Source record only/);
+  assert.match(issue.children[2].text, /Warning group only/);
+  assert.match(issue.children[3].text, /Both groups/);
+  picker.selectedIndex = picker.children.findIndex(option => option.value === town.code);
+  picker.onchange();
+  assert.match(get('volcano-span').textContent, /Warning group only: 1 .*Response group only: 1 .*Both groups: 1/);
+  assert.equal(issue.value, normal.source);
+  area.selectedIndex = 1;
+  area.onchange();
+  assert.match(issue.children[2].text, /^No entry/);
+  assert.equal(get('volcano-span').textContent, '');
+  assert.equal(lastRequest(), undefined);
+});
+
 test('coverage counts source-only records without inferring a municipality', async () => {
   const single = await openArchive([normal]);
   assert.equal(single.get('volcano-coverage').hidden, true);
