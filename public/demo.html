@@ -136,6 +136,7 @@
         <select id="volcano-between-choice" aria-describedby="volcano-between-detail"></select>
         <p id="volcano-between-detail" class="small muted" role="status"></p>
         <button id="volcano-between-earlier" type="button" class="btn ghost" hidden>Use as earlier report</button>
+        <button id="volcano-between-later" type="button" class="btn ghost" hidden>Use as later report</button>
         <button id="volcano-between-go" type="button" class="btn ghost">Go to this saved report</button>
       </details>
       <p id="earlier-volcano-origin" hidden><a id="earlier-volcano-link" target="_blank" rel="noopener noreferrer">Open earlier JMA source (XML)</a></p>
@@ -402,7 +403,7 @@ if (volcanoHistory) {
       syncVolcanoControls();
     }
     const betweenChoice = $('volcano-between-choice');
-    const useEarlier = $('volcano-between-earlier');
+    const useEarlier = $('volcano-between-earlier'), useLater = $('volcano-between-later');
     function interveningIndex() {
       const start = comparisonIndex();
       const offset = betweenChoice.selectedIndex;
@@ -413,7 +414,7 @@ if (volcanoHistory) {
     betweenChoice.onchange = () => {
       // The full label remains readable even when a native select truncates it.
       $('volcano-between-detail').textContent = betweenChoice.children[betweenChoice.selectedIndex]?.text ?? '';
-      useEarlier.hidden = !earlierMatches.includes(interveningIndex());
+      useEarlier.hidden = useLater.hidden = !earlierMatches.includes(interveningIndex());
     };
     useEarlier.onclick = () => {
       const position = earlierMatches.indexOf(interveningIndex());
@@ -421,6 +422,17 @@ if (volcanoHistory) {
       compareFrom.selectedIndex = position;
       compareFrom.onchange();
       compareFrom.focus();
+    };
+    useLater.onclick = () => {
+      const start = comparisonIndex(), end = interveningIndex();
+      if (start === undefined || !earlierMatches.includes(end)) return;
+      // Selecting a report rebuilds the menu and defaults to the closest match.
+      // Keep the original start even if there are nearer reports for this town.
+      issue.selectedIndex = end;
+      selectReport();
+      compareFrom.selectedIndex = earlierMatches.indexOf(start);
+      syncComparison();
+      issue.focus();
     };
     $('volcano-between-go').onclick = () => {
       const index = interveningIndex();
@@ -721,6 +733,7 @@ function clearResults() {
   $('volcano-between').hidden = true;
   $('volcano-between').open = false;
   $('volcano-between-earlier').hidden = true;
+  $('volcano-between-later').hidden = true;
   $('volcano-between-choice').replaceChildren();
   $('volcano-between-detail').textContent = '';
   $('volcano-pairs').replaceChildren();
