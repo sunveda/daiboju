@@ -15,6 +15,10 @@
   .scen[hidden] { display: none; }
   .bulletin-choice { grid-column: 1 / -1; }
   .bulletin-choice select { margin-bottom: 8px; }
+  #volcano-archive .bulletin-choice { min-width: 0; margin-bottom: 16px; }
+  #volcano-report { overflow-wrap: anywhere; }
+  #volcano-report table { table-layout: fixed; }
+  .lanes[hidden] { display: none; }
   #follow-choices { display: grid; gap: 8px; margin-bottom: 8px; min-width: 0; }
   #follow-choices select { margin-bottom: 0; min-width: 0; }
   #follow-position { margin: 0; }
@@ -46,6 +50,21 @@
       <a class="btn ghost" href="./?drill=1" target="_blank" style="margin:0">Sign up a demo phone →</a>
     </div>
     <p class="small muted" style="margin:10px 0 16px">Drills run through the real pipeline but only reach people who signed up with "drill" ticked, and every message is labelled DRILL.</p>
+    <div id="volcano-archive" class="scen" hidden>
+      <div class="bulletin-choice">
+        <h2>Volcanic reports · Local archive</h2>
+        <p id="volcano-summary" class="small muted"></p>
+        <div id="volcano-selection" hidden>
+          <label for="volcano-issue">Saved report (JST)</label>
+          <select id="volcano-issue"></select>
+          <div id="volcano-area-field">
+            <label for="volcano-area">Municipality in this report</label>
+            <select id="volcano-area"></select>
+          </div>
+          <button id="volcano-open" type="button" class="btn">Inspect saved report</button>
+        </div>
+      </div>
+    </div>
     <div id="follow-archive" class="scen" hidden>
       <div class="bulletin-choice">
         <h2 id="follow-heading">Municipal archive</h2>
@@ -73,6 +92,18 @@
 
   <p id="bulletin-detail" hidden></p>
   <p id="forecast-origin" hidden><a id="forecast-link" target="_blank" rel="noopener noreferrer">Open selected JMA bulletin (XML)</a></p>
+
+  <section id="volcano-report" class="card forecast" hidden>
+    <h2 id="volcano-place"></h2>
+    <p id="volcano-time"></p>
+    <table id="volcano-table">
+      <caption>Recorded changes in the selected bulletin</caption>
+      <thead><tr><th scope="col">Group</th><th scope="col">Previous</th><th scope="col">Reported</th><th scope="col">Change</th></tr></thead>
+      <tbody id="volcano-changes"></tbody>
+    </table>
+    <p id="volcano-source" class="small muted"></p>
+    <p id="volcano-origin" hidden><a id="volcano-link" target="_blank" rel="noopener noreferrer">Open archived JMA source (XML)</a></p>
+  </section>
 
   <section class="card forecast" id="forecast" hidden>
     <h2>Typhoon wind forecast</h2>
@@ -115,7 +146,7 @@ const jstDay = new Intl.DateTimeFormat('en-GB', { timeZone: 'Asia/Tokyo', dateSt
 const esc = (s) => String(s ?? '').replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]);
 
 const safeLink = (u) => { try { const x = new URL(u, location.href); return ['https:', 'http:'].includes(x.protocol) ? x.href : '#'; } catch { return '#'; } };
-const { scenarios, bulletins = {}, municipalTimelines = {}, forecastAreas = {}, windHistory, municipalFollow } = await fetch(API + '/api/drill', { signal: AbortSignal.timeout(10000) }).then((r) => (r.ok ? r.json() : Promise.reject(new Error(`HTTP ${r.status}`)))).catch((err) => {
+const { scenarios, bulletins = {}, municipalTimelines = {}, forecastAreas = {}, windHistory, volcanoHistory, municipalFollow } = await fetch(API + '/api/drill', { signal: AbortSignal.timeout(10000) }).then((r) => (r.ok ? r.json() : Promise.reject(new Error(`HTTP ${r.status}`)))).catch((err) => {
   $('status').textContent = `The Daiboju API is not reachable (${err.message}). Drills need a deployed API.`;
   return { scenarios: {} };
 });
@@ -138,6 +169,38 @@ function expireFollow() {
   $('follow-refresh').hidden = true;
   $('follow-status').textContent = 'Municipal archive changed. Reload the drill console before selecting another bulletin.';
 }
+const volcanoScenario = 'jma-local-volcano-history';
+if (volcanoHistory) {
+  const { archiveId, volcanoCode, start, end, reports, pendingDownloads, retryPending, oldestRetryAttemptJst } = volcanoHistory;
+  $('volcano-archive').hidden = false;
+  $('volcano-summary').textContent = [
+    'Volcano ' + volcanoCode, (start === end ? start : start + ' to ' + end) + ' JST',
+    reports.length + ' saved report(s)', pendingDownloads + ' pending across all volcanoes',
+    retryPending + ' awaiting retry', oldestRetryAttemptJst && 'Oldest attempt ' + oldestRetryAttemptJst,
+    'Inspection only. No alerts are sent.',
+  ].filter(Boolean).join(' · ');
+  if (reports.length) {
+    const issue = $('volcano-issue'), area = $('volcano-area');
+    const reset = () => { clearResults(); $('status').textContent = ''; };
+    for (const [index, report] of reports.entries()) {
+      issue.add(new Option(`${index + 1}. ${formatJst(report.issuedAt)} · ${report.infoType} · ${report.source.split('/').pop()}`, report.source));
+    }
+    function selectReport() {
+      reset();
+      const { areas } = reports[issue.selectedIndex];
+      area.replaceChildren(...areas.map(row => new Option(`${row.name} (${row.code})`, row.code)));
+      $('volcano-area-field').hidden = !areas.length;
+    }
+    issue.onchange = selectReport;
+    area.onchange = reset;
+    selectReport();
+    $('volcano-selection').hidden = false;
+    $('volcano-open').onclick = () => run(volcanoScenario, $('volcano-open'), {
+      archiveId, bulletinId: issue.value, ...(area.value && { areaCode: area.value }),
+    });
+  }
+}
+
 if (municipalFollow) {
   const select = $('follow-bulletin');
   const summary = $('follow-status');
@@ -396,6 +459,9 @@ for (const [key, label] of Object.entries(scenarios)) {
 
 function clearResults() {
   activeFollowedReplay = null;
+  $('volcano-report').hidden = true;
+  $('volcano-changes').replaceChildren();
+  showForecastSource(null, 'volcano');
   showForecastSource(null);
   showForecastSource(null, 'wind');
   $('forecast').hidden = true;
@@ -424,6 +490,45 @@ function showForecastSource(source, prefix = 'forecast') {
   if (valid) link.href = source;
   else link.removeAttribute('href');
   $(prefix + '-origin').hidden = !valid;
+}
+
+function showVolcano(result, selection) {
+  const report = volcanoHistory.reports.find(row => row.source === selection.bulletinId);
+  const area = report?.areas.find(row => row.code === selection.areaCode);
+  const data = result.volcanoBulletin;
+  if (!report || !data || result.ok !== true || result.archiveId !== volcanoHistory.archiveId ||
+      data.source !== report.source || data.sourceSha256 !== report.sourceSha256 ||
+      data.issuedAt !== report.issuedAt || data.infoType !== report.infoType ||
+      (report.areas.length ? !area || data.municipality?.code !== area.code ||
+        data.municipality.name !== area.name || data.volcano?.areaCode !== volcanoHistory.volcanoCode :
+        !!data.municipality || !data.projectionNote)) {
+    throw new Error('The report did not match the selected volcano archive. Reload the drill console.');
+  }
+  $('volcano-place').textContent = '[DRILL] ' + (area
+    ? `${data.volcano.area} · ${area.name} (${area.code})` : data.title || 'Volcanic bulletin');
+  $('volcano-time').textContent = [formatJst(data.issuedAt) + ' JST', data.infoType,
+    data.publishedAt && 'Published ' + data.publishedAt, data.projectionNote].filter(Boolean).join(' · ');
+  $('volcano-table').hidden = !area;
+  if (area) {
+    const groups = [['Volcano', data.volcano], ['Municipal warning', data.municipality.warning],
+      ['Municipal response', data.municipality.response]];
+    for (const [name, change] of groups) {
+      const row = document.createElement('tr');
+      row.append(Object.assign(document.createElement('th'), { scope: 'row', textContent: name }));
+      if (change) {
+        for (const value of [change.previousKind, change.kind, change.condition])
+          row.append(Object.assign(document.createElement('td'), { textContent: value, lang: 'ja' }));
+      } else {
+        row.append(Object.assign(document.createElement('td'), { colSpan: 3, textContent: 'Municipality not listed in this group' }));
+      }
+      $('volcano-changes').append(row);
+    }
+  }
+  $('volcano-source').textContent = `Source: ${data.source} · SHA-256 ${data.sourceSha256}`;
+  showForecastSource(data.source, 'volcano');
+  $('alert-lanes').hidden = true;
+  $('volcano-report').hidden = false;
+  $('status').textContent = 'Archived volcanic report · 0 alerts sent';
 }
 
 function showForecast(forecast) {
@@ -527,6 +632,7 @@ async function run(scenario, button, selection = {}, issue = null, prior = null)
     if (followedReplay && activeFollowedReplay !== followedReplay) return;
     if (followedReplay && res.status === 409) return expireFollow();
     if (!res.ok) throw new Error(r.error);
+    if (scenario === volcanoScenario) return showVolcano(r, selection);
     if (followedReplay && (r?.ok !== true || r.forecastNotice || r.forecast ||
         !sameIssue(followedReplay.issue, r.bulletin) || r.bulletin.municipality?.code !== municipalFollow.areaCode)) {
       activeFollowedReplay = null;
