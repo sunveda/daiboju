@@ -10,7 +10,7 @@ import unittest
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import closing, redirect_stdout
 from pathlib import Path
-from threading import Barrier
+from threading import Barrier, Event
 from unittest.mock import patch
 from xml.etree import ElementTree as ET
 
@@ -51,6 +51,171 @@ class ArchiveTests(unittest.TestCase):
             return self.feed, "fixture-mtime"
         self.downloads.append(url)
         return REPORT, None
+
+    def test_capture_hazards_cli_selects_four_products_and_resumes_each_feed(self):
+        rain = "気象警報・注意報（Ｒ０６）（大雨）"
+        typhoon = "台風の暴風域に入る確率"
+        volcano = "噴火警報・予報"
+        r3, r4 = BASE + "/data/C.xml", BASE + "/data/D.xml"
+        feeds = {
+            FEEDS["weather"]: atom([(rain, R1), (LANDSLIDE, R2), (volcano, r4)]),
+            LONG_FEEDS["weather"]: atom([(rain, R1), (typhoon, r3)]),
+            FEEDS["volcano"]: atom([(volcano, r4), (rain, R1)]),
+            LONG_FEEDS["volcano"]: atom([(volcano, r4)]),
+        }
+        requests = []
+
+        def request(url, validator=None):
+            requests.append((url, validator))
+            if url in feeds:
+                return (None if validator else feeds[url]), url
+            return REPORT, None
+
+        output = io.StringIO()
+        with (
+            patch("sys.argv", ["archive_jma.py", "capture-hazards", str(self.path), "--limit", "2", "--backfill"]),
+            patch("archive_jma.capture", side_effect=lambda *a, **kw: capture(*a, **kw, request=request)),
+            redirect_stdout(output),
+        ):
+            self.assertEqual(main(), 0)
+            self.assertEqual(main(), 0)
+        weather, volcanic, resumed_weather, resumed_volcanic = map(json.loads, output.getvalue().splitlines())
+        self.assertEqual((weather["feed"], weather["saved"], weather["pending"]), ("weather", [R1, R2], 1))
+        self.assertEqual((volcanic["feed"], volcanic["saved"], volcanic["pending"]), ("volcano", [r4], 0))
+        self.assertEqual((resumed_weather["saved"], resumed_volcanic["saved"]), ([r3], []))
+        for url in feeds:
+            self.assertEqual([v for u, v in requests if u == url], [None, url])
+        self.assertCountEqual([u for u, _ in requests if u not in feeds], [R1, R2, r3, r4])
+        entries = self.db.execute("SELECT feed,title,url FROM entries").fetchall()
+        self.assertCountEqual(entries, [("weather", rain, R1), ("weather", LANDSLIDE, R2),
+                                       ("weather", typhoon, r3), ("volcano", volcano, r4)])
+
+    def test_combined_capture_finishes_volcanic_work_after_weather_outage(self):
+        def request(url, modified=None):
+            if url == FEEDS["weather"]:
+                raise OSError("weather feed unavailable")
+            if url == FEEDS["volcano"]:
+                return atom([("噴火警報・予報", R1)]), "v"
+            return REPORT, None
+
+        output = io.StringIO()
+        with (
+            patch("archive_jma.capture", side_effect=lambda *a, **kw: capture(*a, **kw, request=request)),
+            redirect_stdout(output),
+        ):
+            self.assertEqual(archive_jma.run_captures(self.db, archive_jma.HAZARD_TITLES, 1, watch=False), 1)
+        weather, volcanic = map(json.loads, output.getvalue().splitlines())
+        self.assertEqual(weather["errors"][0]["url"], FEEDS["weather"])
+        self.assertEqual(volcanic["saved"], [R1])
+
+    def test_combined_once_tries_volcanic_feed_after_busy_weather_archive(self):
+        output = io.StringIO()
+        with (
+            patch("archive_jma.capture", side_effect=[
+                sqlite3.OperationalError("database is locked"),
+                {"saved": [], "pending": 0, "errors": []},
+            ]),
+            redirect_stdout(output),
+        ):
+            self.assertEqual(archive_jma.run_captures(self.db, archive_jma.HAZARD_TITLES, 1, watch=False), 1)
+        weather, volcanic = map(json.loads, output.getvalue().splitlines())
+        self.assertIsNone(weather["saved"])
+        self.assertIsNone(weather["pending"])
+        self.assertEqual(volcanic, {"feed": "volcano", "saved": [], "pending": 0, "errors": []})
+
+    def test_combined_watch_stops_before_starting_another_feed(self):
+        stopped = Event()
+        feeds = []
+
+        def poll(db, feed, titles, limit, **options):
+            feeds.append(feed)
+            stopped.set()
+            return {"saved": [], "pending": 0, "errors": []}
+
+        with patch("archive_jma.capture", side_effect=poll), redirect_stdout(io.StringIO()):
+            self.assertEqual(archive_jma.run_captures(
+                self.db, archive_jma.HAZARD_TITLES, 1, watch=True, stop_event=stopped,
+            ), 0)
+        self.assertEqual(feeds, ["weather"])
+
+    def test_combined_watch_spaces_each_feed_independently_after_slow_download(self):
+        now = 0
+        calls = []
+
+        def wait(seconds):
+            nonlocal now
+            now += seconds
+
+        def poll(db, feed, titles, limit, *, backfill, reserve_retry):
+            if len(calls) == 10:
+                raise KeyboardInterrupt
+            calls.append((feed, now, backfill))
+            if len(calls) == 1:
+                wait(75)
+            if len(calls) == 6:
+                wait(3455)
+            return {"saved": [], "pending": 0, "errors": []}
+
+        with (
+            patch("archive_jma.capture", side_effect=poll),
+            patch("archive_jma.time.monotonic", side_effect=lambda: now),
+            patch("archive_jma.time.sleep", side_effect=wait),
+            redirect_stdout(io.StringIO()),
+            self.assertRaises(KeyboardInterrupt),
+        ):
+            archive_jma.run_captures(self.db, archive_jma.HAZARD_TITLES, 1, watch=True, backfill=True)
+        self.assertEqual(calls[::2], [("weather", 0, True), ("weather", 75, False),
+                                     ("weather", 135, False), ("weather", 3650, True),
+                                     ("weather", 3710, False)])
+        self.assertEqual(calls[1::2], [("volcano", 75, True), ("volcano", 135, False),
+                                      ("volcano", 195, False), ("volcano", 3650, False),
+                                      ("volcano", 3710, True)])
+
+    def test_combined_reserves_a_retry_in_each_feed_without_duplicate_downloads(self):
+        rain = "気象警報・注意報（Ｒ０６）（大雨）"
+        volcano = "噴火警報・予報"
+        fresh = [f"{BASE}/data/news_{i}.xml" for i in range(4)]
+        with self.db:
+            self.db.executemany("INSERT INTO entries VALUES(?,?,?,?)", [
+                ("weather", rain, R1, 1), ("volcano", volcano, R2, 2),
+            ])
+        feeds = {
+            FEEDS["weather"]: atom([(rain, fresh[0]), (LANDSLIDE, fresh[1])]),
+            FEEDS["volcano"]: atom([(volcano, fresh[0]), (volcano, fresh[2]), (volcano, fresh[3])]),
+        }
+        downloaded = []
+
+        def request(url, modified=None):
+            if url in feeds:
+                return feeds[url], None
+            downloaded.append(url)
+            return REPORT, None
+
+        output = io.StringIO()
+        with (
+            patch("sys.argv", ["archive_jma.py", "capture-hazards", str(self.path),
+                               "--limit", "2", "--reserve-retry"]),
+            patch("archive_jma.capture", side_effect=lambda *a, **kw: capture(*a, **kw, request=request)),
+            redirect_stdout(output),
+        ):
+            self.assertEqual(main(), 0)
+        weather, volcanic = map(json.loads, output.getvalue().splitlines())
+        self.assertEqual(weather["saved"], [fresh[0], R1])
+        self.assertEqual(volcanic["saved"], [fresh[2], R2])
+        self.assertEqual([weather["pending"], volcanic["pending"]], [1, 1])
+        self.assertEqual(downloaded, [fresh[0], R1, fresh[2], R2])
+
+    def test_combined_rejects_a_reserved_retry_with_only_one_slot(self):
+        path = self.path.with_name("unused.db")
+        with (
+            patch("sys.argv", ["archive_jma.py", "capture-hazards", str(path), "--reserve-retry"]),
+            patch("sys.stderr", new_callable=io.StringIO) as error,
+            self.assertRaises(SystemExit) as raised,
+        ):
+            main()
+        self.assertEqual(raised.exception.code, 2)
+        self.assertIn("--reserve-retry requires --limit", error.getvalue())
+        self.assertFalse(path.exists())
 
     def test_inventory_counts_unique_urls_and_keeps_empty_product_selections(self):
         script = Path(__file__).with_name("archive_jma.py")

@@ -28,6 +28,10 @@ from inspect_jma import ATOM, inspect_document, municipal_history, parse_xml
 BASE = "https://www.data.jma.go.jp/developer/xml"
 FEEDS = {"weather": f"{BASE}/feed/extra.xml", "volcano": f"{BASE}/feed/eqvol.xml"}
 LONG_FEEDS = {"weather": f"{BASE}/feed/extra_l.xml", "volcano": f"{BASE}/feed/eqvol_l.xml"}
+HAZARD_TITLES = {
+    "weather": (PRODUCTS["rain"][0], PRODUCTS["landslide"][0], WIND_TITLE),
+    "volcano": ("噴火警報・予報",),
+}
 BACKFILL_SECONDS = 3600
 REPORT_URL = re.compile(re.escape(BASE) + r"/data/[A-Za-z0-9_-]+\.xml")
 POLL_SECONDS = 60
@@ -449,37 +453,52 @@ def download_pending(db, feed, titles, limit, request, *, retries_only=False, re
 
 
 def run_capture(db, feed, title, limit, watch, *, backfill=False, stop_event=None, reserve_retry=False):
-    next_backfill = None
+    return run_captures(db, {feed: title}, limit, watch, backfill=backfill,
+                        stop_event=stop_event, reserve_retry=reserve_retry)
+
+
+def run_captures(db, selections, limit, watch, *, backfill=False, stop_event=None, reserve_retry=False):
+    """Share an archive, with an independent clock and download budget per feed."""
+    if not selections:
+        raise ValueError("Select at least one feed")
+    multiple_feeds = len(selections) > 1
+    next_poll, next_backfill = {}, {}
     while True:
-        started = time.monotonic()
-        try:
-            include_history = backfill and (next_backfill is None or started >= next_backfill)
-            result = capture(db, feed, title, limit, backfill=include_history, reserve_retry=reserve_retry)
-            if include_history:
-                next_backfill = started + BACKFILL_SECONDS
-        except sqlite3.OperationalError as exc:
-            # sqlite_errorcode is available from Python 3.11. Older runtimes
-            # report SQLITE_BUSY on these separate connections with this text.
-            code = getattr(exc, "sqlite_errorcode", None)
-            if code is None:
-                busy = str(exc) == "database is locked"
-            else:
-                busy = (code & 0xff) == sqlite3.SQLITE_BUSY
-            if not (watch and busy):
-                raise
-            # Earlier transactions in this poll may already have committed.
-            result = {"saved": None, "pending": None, "errors": [{"message": str(exc)}]}
-        print(json.dumps(result, ensure_ascii=False), flush=True)
+        failed = False
+        for feed, titles in selections.items():
+            delay = max(0, next_poll[feed] - time.monotonic()) if feed in next_poll else 0
+            # The municipal console expects the first poll after its ready signal.
+            if stop_event is not None and next_poll:
+                if stop_event.wait(delay):
+                    return 0
+            elif delay:
+                time.sleep(delay)
+            started = time.monotonic()
+            next_poll[feed] = started + POLL_SECONDS
+            include_history = backfill and (feed not in next_backfill or started >= next_backfill[feed])
+            try:
+                result = capture(db, feed, titles, limit, backfill=include_history,
+                                 reserve_retry=reserve_retry)
+                if include_history:
+                    next_backfill[feed] = started + BACKFILL_SECONDS
+            except sqlite3.OperationalError as exc:
+                # Older Python versions only expose the SQLite error text.
+                code = getattr(exc, "sqlite_errorcode", None)
+                if code is None:
+                    busy = str(exc) == "database is locked"
+                else:
+                    busy = (code & 0xff) == sqlite3.SQLITE_BUSY
+                if not busy or not (watch or multiple_feeds):
+                    raise
+                # Earlier transactions in this poll may already have committed.
+                result = {"saved": None, "pending": None, "errors": [{"message": str(exc)}]}
+            if multiple_feeds:
+                result = {"feed": feed, **result}
+            print(json.dumps(result, ensure_ascii=False), flush=True)
+            if result["errors"]:
+                failed = True
         if not watch:
-            return int(bool(result["errors"]))
-        # A slow download can occupy a whole interval. Never overlap captures
-        # or issue extra requests to make up for missed polls.
-        remaining = POLL_SECONDS - (time.monotonic() - started)
-        if stop_event is not None:
-            if stop_event.wait(max(0, remaining)):
-                return 0
-        elif remaining > 0:
-            time.sleep(remaining)
+            return int(failed)
 
 
 def weather_queue_snapshot(db, title):
@@ -618,17 +637,13 @@ def drill_history(db, hazard, area_code, start, end, *, allow_empty=False):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     commands = parser.add_subparsers(dest="command", required=True)
-    poll = commands.add_parser(
-        "capture", help="refresh a feed and archive selected reports"
-    )
-    poll.add_argument(
-        "--watch", action="store_true",
-        help="repeat at most once per minute until interrupted",
-    )
-    poll.add_argument(
-        "--backfill", action="store_true",
-        help="also discover retained reports from the long-term feed (hourly in watch mode)",
-    )
+    poll = commands.add_parser("capture", help="refresh a feed and archive selected reports")
+    hazards = commands.add_parser("capture-hazards",
+                                  help="archive rain, landslide, typhoon and volcanic reports from both feeds")
+    for command in (poll, hazards):
+        command.add_argument("--watch", action="store_true", help="repeat each feed at most once per minute")
+        command.add_argument("--backfill", action="store_true",
+                             help="also discover retained reports from each long-term feed (hourly in watch mode)")
     pending = commands.add_parser("pending", help="preview the next queued downloads from the local archive")
     download = commands.add_parser("download", help="fetch a batch of queued reports without polling the feed")
     retry = commands.add_parser("retry", help="retry earlier failed downloads from an existing archive")
@@ -640,14 +655,16 @@ def main():
     for command in (pending, retry):
         command.add_argument("--min-retry-age", type=int, metavar="SECONDS",
                              help="retry-only batches: skip failures newer than this many seconds")
-    for command in (poll, pending, download):
+    for command in (poll, hazards, pending, download):
         command.add_argument("--reserve-retry", action="store_true",
                              help="reserve one slot for the oldest failure when --limit is at least 2")
-    for command in (poll, pending, download, retry):
+    for command in (poll, hazards, pending, download, retry):
         command.add_argument("database")
-        command.add_argument("feed", choices=FEEDS)
-        command.add_argument("title", nargs="+", help="one or more exact Atom entry titles from inspect_jma.py")
-        command.add_argument("--limit", type=int, default=1, choices=range(1, 21), metavar="1..20")
+        if command is not hazards:
+            command.add_argument("feed", choices=FEEDS)
+            command.add_argument("title", nargs="+", help="one or more exact Atom entry titles from inspect_jma.py")
+        command.add_argument("--limit", type=int, default=1, choices=range(1, 21), metavar="1..20",
+                             help="maximum reports per feed per batch (default 1)")
     municipal = commands.add_parser("watch-municipal", help="collect one municipal warning product for the drill console")
     municipal.set_defaults(limit=5)
     municipal.add_argument("--reserve-retry", action="store_true",
@@ -830,6 +847,9 @@ def main():
                 Thread(target=until_parent_exits, daemon=True).start()
             return run_capture(db, "weather", PRODUCTS[args.hazard][0], args.limit, True,
                                backfill=True, stop_event=stopped, reserve_retry=reserve_retry)
+        if args.command == "capture-hazards":
+            return run_captures(db, HAZARD_TITLES, args.limit, args.watch,
+                                backfill=args.backfill, reserve_retry=reserve_retry)
         return run_capture(db, args.feed, args.title, args.limit, args.watch,
                            backfill=args.backfill, reserve_retry=reserve_retry)
 
