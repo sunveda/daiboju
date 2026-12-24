@@ -162,6 +162,53 @@ test('selects only earlier reports for the same code and recounts gaps without c
   assert.equal(button.textContent, 'Compare with previous report for this town');
 });
 
+test('browses the saved interval in order and moves without fetching or substituting a town', async () => {
+  const match = { ...normal, source: 'match.xml', areas: [town] };
+  const gap = { ...normal, source: 'absent.xml', areas: [other] };
+  const last = { ...normal, source: 'last.xml', areas: [town] };
+  const { get, compare, lastRequest } = await openArchive([normal, revision, gap, match, last]);
+  const issue = get('volcano-issue'), from = get('volcano-compare-from');
+  const panel = get('volcano-between'), choice = get('volcano-between-choice');
+  const detail = get('volcano-between-detail'), go = get('volcano-between-go');
+  const reply = report => ({ ...report, volcano: sample.volcano, municipality: town });
+  for (const offset of [0, 1, 2]) {
+    issue.selectedIndex = 4;
+    issue.onchange();
+    from.selectedIndex = 1;
+    from.onchange();
+    assert.equal((await compare([reply(last), reply(normal)])).length, 2);
+    assert.equal(panel.hidden, false);
+    panel.open = true;
+    assert.deepEqual(Array.from(choice.children, row => row.value), [revision.source, gap.source, match.source]);
+    assert.match(detail.textContent, /Source record only .*2\. .*local.xml/);
+    choice.selectedIndex = -1;
+    choice.onchange();
+    go.onclick();
+    assert.equal(issue.selectedIndex, 4);
+    assert.equal(detail.textContent, '');
+    choice.selectedIndex = offset;
+    choice.onchange();
+    assert.match(detail.textContent, [/Source record only/, /No entry for 1042100/, /Lists 1042100 .*Response group only/][offset]);
+    const priorRequest = lastRequest();
+    go.onclick();
+    assert.equal(lastRequest(), priorRequest);
+    assert.equal(issue.selectedIndex, offset + 1);
+    assert.equal(issue.focused, true);
+    assert.equal(get('volcano-area').value, offset === 2 ? town.code : '');
+    assert.equal(get('volcano-open').disabled, offset === 1);
+    assert.equal(get('volcano-comparison').hidden, true);
+    assert.equal(panel.hidden, true);
+    assert.equal(panel.open, false);
+    assert.equal(choice.children.length, 0);
+    assert.equal(detail.textContent, '');
+  }
+  issue.selectedIndex = 4;
+  issue.onchange();
+  await compare([reply(last), reply(match)]);
+  assert.equal(panel.hidden, true);
+  assert.equal(choice.children.length, 0);
+});
+
 test('compares saved code strings exactly and keeps the two XML sources separate', async () => {
   const later = { ...normal, source: normal.source.replace('fixture.xml', 'later.xml') };
   const { get, compare, inspect } = await openArchive([normal, later]);
