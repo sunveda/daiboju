@@ -21,6 +21,7 @@ from urllib.request import HTTPRedirectHandler, Request, build_opener
 
 from build_jma_rain_drill import PRODUCTS, project_histories
 from build_jma_typhoon_drill import TITLE as WIND_TITLE, forecast_areas, forecast_history
+from build_jma_volcano_drill import PRODUCT as VOLCANO_TITLE, volcano_history
 from jma_exercise_timelines import group_timelines
 from jma_weather_flashes import PRODUCTS as FLASH_PRODUCTS, weather_flash_history
 from inspect_jma import ATOM, inspect_document, municipal_history, parse_xml
@@ -30,7 +31,7 @@ FEEDS = {"weather": f"{BASE}/feed/extra.xml", "volcano": f"{BASE}/feed/eqvol.xml
 LONG_FEEDS = {"weather": f"{BASE}/feed/extra_l.xml", "volcano": f"{BASE}/feed/eqvol_l.xml"}
 HAZARD_TITLES = {
     "weather": (PRODUCTS["rain"][0], PRODUCTS["landslide"][0], WIND_TITLE),
-    "volcano": ("噴火警報・予報",),
+    "volcano": (VOLCANO_TITLE,),
 }
 BACKFILL_SECONDS = 3600
 REPORT_URL = re.compile(re.escape(BASE) + r"/data/[A-Za-z0-9_-]+\.xml")
@@ -501,7 +502,7 @@ def run_captures(db, selections, limit, watch, *, backfill=False, stop_event=Non
             return int(failed)
 
 
-def weather_queue_snapshot(db, title):
+def product_queue_snapshot(db, feed, title):
     # Read saved URLs, counts and the oldest outstanding attempt together.
     # Immutable report bodies can then be read lazily while capture continues.
     urls = []
@@ -509,7 +510,7 @@ def weather_queue_snapshot(db, title):
     oldest = None
     for url, attempted in db.execute(
         """SELECT r.url, e.attempted FROM entries e LEFT JOIN reports r ON e.url=r.url
-           WHERE e.feed='weather' AND e.title=? ORDER BY e.url""", (title,)
+           WHERE e.feed=? AND e.title=? ORDER BY e.url""", (feed, title)
     ):
         if url is None:
             pending += 1
@@ -526,6 +527,10 @@ def weather_queue_snapshot(db, title):
             yield url, body
 
     return documents(), pending, retries, oldest
+
+
+def weather_queue_snapshot(db, title):
+    return product_queue_snapshot(db, "weather", title)
 
 
 def weather_snapshot(db, title):
@@ -717,6 +722,11 @@ def main():
             wind.add_argument("area", help="six-digit forecast area code")
         wind.add_argument("start", type=date.fromisoformat)
         wind.add_argument("end", type=date.fromisoformat, nargs="?")
+    volcano = commands.add_parser("volcano-history", help="inspect volcanic reports by volcano code and JST issue date")
+    volcano.add_argument("database")
+    volcano.add_argument("volcano_code", help="three-digit JMA volcano code")
+    volcano.add_argument("start", type=date.fromisoformat)
+    volcano.add_argument("end", type=date.fromisoformat, nargs="?")
     flashes = commands.add_parser("weather-flashes", help="show prefectural weather flashes and legacy record-rain reports")
     flashes.add_argument("database")
     flashes.add_argument("start", type=date.fromisoformat, help="first JST issue date (YYYY-MM-DD)")
@@ -753,7 +763,7 @@ def main():
         print(json.dumps(result, ensure_ascii=False))
         return int(bool(result["errors"]))
     if args.command in ("backup", "verify", "pending", "inventory", "read", "list", "municipal-history",
-                        "drill-history", "drill-areas", "weather-flashes", "typhoon-history", "typhoon-areas"):
+                        "drill-history", "drill-areas", "volcano-history", "weather-flashes", "typhoon-history", "typhoon-areas"):
         with closing(
             sqlite3.connect(
                 Path(args.database).resolve().as_uri() + "?mode=ro", uri=True
@@ -784,6 +794,15 @@ def main():
             if args.command == "inventory":
                 report = archive_inventory(db, feed_versions=args.feed_versions, retry_times=args.retry_times)
                 print(json.dumps(report, ensure_ascii=False, indent=2))
+                return 0
+            if args.command == "volcano-history":
+                docs, pending, retries, oldest = product_queue_snapshot(db, "volcano", VOLCANO_TITLE)
+                end = args.end or args.start
+                rows = volcano_history(docs, args.volcano_code, args.start, end)
+                print(json.dumps({"volcanoCode": args.volcano_code, "start": args.start.isoformat(),
+                                  "end": end.isoformat(), "reports": rows, "pendingDownloads": pending,
+                                  "retryPending": retries, "oldestRetryAttemptJst": retry_time_jst(oldest)},
+                                 ensure_ascii=False, indent=2))
                 return 0
             if args.command in ("typhoon-history", "typhoon-areas"):
                 docs, pending = weather_snapshot(db, WIND_TITLE)

@@ -540,6 +540,21 @@ python3 scripts/archive_jma.py municipal-history "$archive" '気象警報・注�
 
 Each supplied or archived report gets an entry. `listed` means it explicitly names the selected area. `area-unlisted` means it contains municipal warnings for other areas or an empty municipal group. `municipal-group-absent` means that group is missing. Both absence states leave the area's warning status unknown. The output describes the available reports and does not send alerts.
 
+### Inspect archived volcanic reports by issue date
+
+Use the [four-product archive](#collect-all-four-hazard-products-in-one-archive) to look up a three-digit volcano code. These examples select the dates of the two bundled fixtures. The command reads only your existing archive. It does not automatically load the fixtures.
+
+```sh
+python3 scripts/archive_jma.py volcano-history .jma-replay/bulletins.sqlite 315 2020-05-22
+python3 scripts/archive_jma.py volcano-history .jma-replay/bulletins.sqlite 350 2020-07-30 2020-07-31
+```
+
+The date range uses Japan time and includes both endpoints. With one date, the result covers just that day. Each normal report retains the source URL, digest, issuance time, publication time and revision type. The list orders reports by the issue instant and breaks ties by source URL. Corrections, cancellations and unrecognized versions remain source records. The command never infers an effective warning or delivers an alert.
+
+For supported VFVO50 issuances, the result pairs municipal warning and response changes by code. A municipality can appear in just one group. Missing details stay empty. Inconsistent municipal details leave a source record with an explanation. Ambiguous report identity, time or status stops the lookup and identifies the source. Pending downloads, retries and the oldest retry attempt refer to the entire volcanic product, including reports whose location and date are still unknown.
+
+To inspect one fixture without an archive, run `python3 scripts/build_jma_volcano_drill.py --municipal-bulletin test/fixtures/jma/45_03_01_200731_VFVO50.xml`. This prints the reported municipal changes. The existing Hakone exercise still requires the exact published fixture.
+
 ### Replay the Hakone volcanic warning exercise
 
 In the drill console, select **Preview JMA’s Hakone Town level 5 volcano exercise**. Both stages run in English and Japanese. The scenario uses JMA’s published VFVO50 example. The original report time is 13:26 JST on May 22, 2020. Its volcanic alert level rose from 1 to 5 for Hakoneyama (volcano code 315). The municipal warning and the municipal response both name Hakone Town (1438200). The sample calls for evacuation in at-risk residential areas. [JMA sample archive](https://xml.kishou.go.jp/jmaxml_20261118_Samples.zip) · [JMA volcanic alert levels](https://www.jma.go.jp/jma/kishou/know/kazan/English/level.html)

@@ -1,0 +1,64 @@
+{
+  "issuedAt": "2020-07-31T11:03:00+09:00",
+  "sourceSha256": "e9e0155092281f664eb52a6f8ae61087ee6938a601ce1d2661c82d805a71f982",
+  "infoKindVersion": "1.0_0",
+  "volcano": {
+    "area": "草津白根山（白根山（湯釜付近））",
+    "areaCode": "350",
+    "kind": "レベル１（活火山であることに留意）",
+    "code": "11",
+    "condition": "引下げ",
+    "previousKind": "レベル２（火口周辺規制）",
+    "previousCode": "12"
+  },
+  "municipalities": [
+    {
+      "name": "群馬県中之条町",
+      "code": "1042100",
+      "warning": null,
+      "response": {
+        "kind": "活火山であることに留意",
+        "code": "45",
+        "condition": "継続",
+        "previousKind": "活火山であることに留意",
+        "previousCode": "45"
+      }
+    },
+    {
+      "name": "群馬県嬬恋村",
+      "code": "1042500",
+      "warning": {
+        "kind": "噴火予報：警報解除",
+        "code": "04",
+        "condition": "解除",
+        "previousKind": "火口周辺警報",
+        "previousCode": "02"
+      },
+      "response": {
+        "kind": "活火山であることに留意",
+        "code": "45",
+        "condition": "解除",
+        "previousKind": "火口周辺警報：入山規制等",
+        "previousCode": "43"
+      }
+    },
+    {
+      "name": "群馬県草津町",
+      "code": "1042600",
+      "warning": {
+        "kind": "噴火予報：警報解除",
+        "code": "04",
+        "condition": "解除",
+        "previousKind": "火口周辺警報",
+        "previousCode": "02"
+      },
+      "response": {
+        "kind": "活火山であることに留意",
+        "code": "45",
+        "condition": "解除",
+        "previousKind": "火口周辺警報：入山規制等",
+        "previousCode": "43"
+      }
+    }
+  ]
+}
