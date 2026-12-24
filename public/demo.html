@@ -213,21 +213,37 @@ function sameIssue(expected, actual) {
 function completeMunicipalReplay({ ms, deliveries, events, previews, bulletin }) {
   if (!Number.isSafeInteger(ms) || ms < 0 || !Array.isArray(deliveries) || deliveries.length ||
       !Array.isArray(events) || !Array.isArray(previews)) return false;
+  const text = value => typeof value === 'string' && value.trim();
+  if (!text(bulletin.municipality?.name)) return false;
   if (!events.length) return !previews.length;
   const hazard = municipalFollow.hazard;
   if (bulletin.status !== '発表' || events.length !== 2 ||
       typeof events[0]?.id !== 'string' || !events[0].id.startsWith(`jma-${hazard}-${bulletin.id}-drill-`) ||
       !events.every((event, i) => event?.drill === true && event.id === events[0].id &&
-        event.hazard === hazard && event.stage === i + 1)) return false;
+        event.hazard === hazard && event.areas === 1 && event.stage === i + 1)) return false;
   const expected = new Set(['1-en', '1-ja', '2-en', '2-ja']);
-  const text = value => typeof value === 'string' && value.trim();
+  // One municipality, one rule decision. The two languages can use different
+  // providers, but each must describe its own guidance and the same destination.
+  const prefecture = previews[0]?.pref;
+  if (!text(prefecture)) return false;
+  let action, destination;
   for (const preview of previews) {
+    if (preview?.pref !== prefecture) return false;
     if (typeof preview?.lang !== 'string' || !expected.delete(`${preview.stage}-${preview.lang}`)) return false;
     if (preview.stage === 1 && text(preview.text)) continue;
     if (preview.stage !== 2 || !text(preview.guidance?.title) || !text(preview.guidance?.sms) ||
         !text(preview.action) || !text(preview.link)) return false;
+    action ??= preview.action;
+    if (preview.action !== action || preview.guidance.action !== action ||
+        !text(preview.by) || preview.by !== preview.guidance.by ||
+        preview.ms !== preview.guidance.ms ||
+        ((preview.by !== 'template' || preview.ms !== undefined) &&
+          (!Number.isSafeInteger(preview.ms) || preview.ms < 0))) return false;
     const link = new URL(preview.link, location.href);
-    if (!['https:', 'http:'].includes(link.protocol) || !link.pathname.endsWith('/go')) return false;
+    if (!['https:', 'http:'].includes(link.protocol) || link.username || link.password ||
+        !link.pathname.endsWith('/go')) return false;
+    destination ??= link.origin + link.pathname;
+    if (link.origin + link.pathname !== destination) return false;
     const fields = { e: events[0].id, l: preview.lang, h: hazard, p: municipalFollow.areaCode.slice(0, 2) };
     for (const [key, value] of Object.entries(fields)) {
       const values = link.searchParams.getAll(key);

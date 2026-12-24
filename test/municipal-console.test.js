@@ -578,7 +578,26 @@ test('accepts both stages from the local drill API but clears incomplete or mixe
   assert.deepEqual(result.deliveries, []);
   const { get, setRows, refresh, setReplay } = await mountConsole();
   setRows([issue]);
-  for (const change of [null, { previews: result.previews.slice(1) },
+  const changePreview = (stage, update) => ({
+    previews: result.previews.map(p => p.stage === stage && p.lang === 'ja' ? update(p) : p),
+  });
+  // Even when both IDs and every query field match, the two languages must
+  // describe the same exercise. The console cannot choose an action itself.
+  const mixedProviders = changePreview(2, p => ({
+    ...p, by: 'model', ms: 321, guidance: { ...p.guidance, by: 'model', ms: 321 },
+  }));
+  for (const change of [null, mixedProviders,
+    { bulletin: { ...result.bulletin, municipality: { code: '4720900' } } },
+    { events: result.events.map(e => ({ ...e, areas: 2 })) },
+    changePreview(1, p => ({ ...p, pref: 'Different' })),
+    changePreview(2, p => ({ ...p, pref: '' })),
+    changePreview(2, p => ({ ...p, action: 'different', guidance: { ...p.guidance, action: 'different' } })),
+    changePreview(2, p => ({ ...p, guidance: { ...p.guidance, action: 'different' } })),
+    changePreview(2, p => ({ ...p, by: 'other' })),
+    changePreview(2, p => ({ ...p, by: 'model', guidance: { ...p.guidance, by: 'model' } })),
+    changePreview(2, p => ({ ...p, link: p.link.replace('/go?', '/different/go?') })),
+    changePreview(2, p => ({ ...p, link: p.link.replace('://', '://user@') })),
+    { previews: result.previews.slice(1) },
     { previews: [result.previews[1], ...result.previews.slice(1)] },
     { events: [result.events[0]] },
     ...['?e=other', '&e=other', '&l=other', '&p=other', '&h=other'].map(suffix => ({
@@ -595,7 +614,7 @@ test('accepts both stages from the local drill API but clears incomplete or mixe
     setReplay(() => ({ ...result, ...change }));
     get('follow-replay').onclick();
     await setImmediate();
-    if (!change) {
+    if (!change || change === mixedProviders) {
       assert.match(get('status').textContent, /0 sent .*2 event stages/);
       assert.equal(get('bulletin-detail').hidden, false);
       for (const lane of ['s1', 's2']) assert.ok(get(lane).textContent.length);
