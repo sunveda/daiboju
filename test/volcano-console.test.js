@@ -36,15 +36,89 @@ async function openArchive(reports) {
     async fetch(url, options) {
       if (options.method !== 'POST') return Response.json({ scenarios: {}, volcanoHistory });
       request = JSON.parse(options.body);
-      return Response.json(response);
+      return typeof response === 'function' ? response(request) : Response.json(response);
     },
   });
-  return { get, lastRequest: () => request, async inspect(data, archiveId = 'load') {
+  return { get, lastRequest: () => request, async compare(replies) {
+    const requests = [];
+    response = selection => {
+      requests.push(selection);
+      const data = replies[requests.length - 1];
+      if (!data) return Response.json({}, { status: 409 });
+      return Response.json({ ok: true, archiveId: 'load', volcanoBulletin: data });
+    };
+    await get('volcano-compare').onclick();
+    return requests;
+  }, async inspect(data, archiveId = 'load') {
     response = { ok: true, archiveId, volcanoBulletin: data, events: [], previews: [], deliveries: [] };
     await get('volcano-open').onclick();
     return request;
   } };
 }
+
+test('compares the nearest earlier entry by town code and shows the intervening archive gap', async () => {
+  const previous = { ...normal, source: 'prior.xml', areas: [other, town] };
+  const absent = { ...normal, source: 'other.xml', areas: [other] };
+  const changed = { ...town, warning: other.warning, response: null };
+  const last = { ...normal, source: 'last.xml', areas: [changed] };
+  const { get, compare } = await openArchive([normal, previous, revision, absent, last]);
+  const button = get('volcano-compare'), issue = get('volcano-issue');
+  assert.equal(button.disabled, true);
+  for (const index of [2, 3]) {
+    issue.selectedIndex = index;
+    issue.onchange();
+    assert.equal(button.hidden, true);
+    assert.deepEqual(await compare([]), []);
+  }
+  issue.selectedIndex = 4;
+  issue.onchange();
+  assert.equal(button.disabled, false);
+  const requests = await compare([
+    { ...last, volcano: sample.volcano, municipality: changed },
+    { ...previous, volcano: sample.volcano, municipality: town },
+  ]);
+  assert.deepEqual(requests.map(({ bulletinId, areaCode }) => [bulletinId, areaCode]),
+    [['last.xml', town.code], ['prior.xml', town.code]]);
+  assert.ok(requests.every(request => request.archiveId === 'load' && request.scenario === 'jma-local-volcano-history'));
+  assert.equal(get('volcano-comparison').hidden, false);
+  assert.match(get('volcano-baseline').textContent, /Earlier report 2 .*Selected report 5 .*Intervening saved records: 2 .*prior.xml/);
+  const pairs = get('volcano-pairs').children;
+  assert.equal(pairs.length, 3);
+  assert.equal(pairs[1].children[1].textContent, 'Not listed');
+  assert.equal(pairs[1].children[2].textContent, other.warning.kind + ' (' + other.warning.code + ')');
+  assert.equal(pairs[2].children[1].textContent, town.response.kind + ' (' + town.response.code + ')');
+  assert.equal(pairs[2].children[2].textContent, 'Not listed');
+  issue.selectedIndex = 0;
+  issue.onchange();
+  assert.equal(get('volcano-comparison').hidden, true);
+  assert.equal(get('volcano-baseline').textContent, '');
+  assert.equal(get('volcano-pairs').children.length, 0);
+});
+
+test('failed or mismatched volcanic comparisons never leave a partial report', async () => {
+  const later = { ...normal, source: 'latest.xml' };
+  const { get, compare, inspect } = await openArchive([normal, later]);
+  const issue = get('volcano-issue');
+  issue.selectedIndex = 1;
+  issue.onchange();
+  const older = { ...normal, volcano: sample.volcano, municipality: town };
+  const current = { ...later, volcano: sample.volcano, municipality: town };
+  for (const reply of [null, { ...older, sourceSha256: 'f'.repeat(64) }, { ...older, municipality: other }]) {
+    await compare([current, older]);
+    assert.equal(get('volcano-comparison').hidden, false);
+    assert.equal((await compare([current, reply])).length, 2);
+    assert.equal(get('volcano-report').hidden, true);
+    assert.equal(get('volcano-changes').children.length, 0);
+    assert.equal(get('volcano-pairs').children.length, 0);
+    assert.equal(get('volcano-source').textContent, '');
+    assert.equal(get('volcano-baseline').textContent, '');
+    assert.match(get('status').textContent, /unavailable|did not match/);
+  }
+  assert.equal((await compare([older, current])).length, 1);
+  await inspect(current);
+  assert.equal(get('volcano-report').hidden, false);
+  assert.equal(get('volcano-comparison').hidden, true);
+});
 
 test('changing volcanic reports clears municipal details, source links and the selected area', async () => {
   const { get, inspect } = await openArchive([normal, revision]);

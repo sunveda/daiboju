@@ -82,6 +82,7 @@
             <button id="volcano-previous" type="button" class="btn ghost">Previous report for this town</button>
             <button id="volcano-next" type="button" class="btn ghost">Next report for this town</button>
           </div>
+          <button id="volcano-compare" type="button" class="btn ghost" hidden disabled>Compare with previous report for this town</button>
           <button id="volcano-open" type="button" class="btn">Inspect saved report</button>
         </div>
       </div>
@@ -122,6 +123,16 @@
       <thead><tr><th scope="col">Group</th><th scope="col">Previous</th><th scope="col">Reported</th><th scope="col">Change</th></tr></thead>
       <tbody id="volcano-changes"></tbody>
     </table>
+    <div id="volcano-comparison" hidden>
+      <h3>Two saved reports for this municipality</h3>
+      <p id="volcano-baseline" class="small muted"></p>
+      <table>
+        <caption>Recorded descriptions and codes in archive order</caption>
+        <thead><tr><th scope="col">Group</th><th scope="col">Earlier</th><th scope="col">Selected</th></tr></thead>
+        <tbody id="volcano-pairs"></tbody>
+      </table>
+      <p class="small">Saved history may have gaps. A missing group gives no information about a change in warning status.</p>
+    </div>
     <p id="volcano-source" class="small muted"></p>
     <p id="volcano-origin" hidden><a id="volcano-link" target="_blank" rel="noopener noreferrer">Open archived JMA source (XML)</a></p>
   </section>
@@ -213,6 +224,7 @@ if (volcanoHistory) {
     let selectedTown;
     const missing = $('volcano-missing');
     const previous = $('volcano-previous'), next = $('volcano-next');
+    const compare = $('volcano-compare');
     const byTown = new Map();
     function groupLabel(area) {
       if (area.hasWarning && area.hasResponse) return 'Both groups';
@@ -294,6 +306,7 @@ if (volcanoHistory) {
         $('volcano-span').textContent += ' · ' + [...counts].map(([label, n]) => label + ': ' + n).join(' · ');
       }
       $('volcano-open').disabled = !!reports[issue.selectedIndex].areas.length && !area.value;
+      compare.hidden = compare.disabled = before === undefined || !area.value;
       previous.disabled = before === undefined;
       next.disabled = after === undefined;
     };
@@ -359,6 +372,12 @@ if (volcanoHistory) {
     };
     selectReport();
     $('volcano-selection').hidden = false;
+    compare.onclick = () => {
+      if (before === undefined || !area.value) return;
+      return run(volcanoScenario, compare, {
+        archiveId, bulletinId: issue.value, areaCode: area.value,
+      }, null, reports[before]);
+    };
     $('volcano-open').onclick = () => {
       const report = reports[issue.selectedIndex];
       if (report.areas.length && !area.value) return;
@@ -634,6 +653,9 @@ function clearResults() {
   activeFollowedReplay = null;
   $('volcano-report').hidden = true;
   $('volcano-changes').replaceChildren();
+  $('volcano-comparison').hidden = true;
+  $('volcano-baseline').textContent = '';
+  $('volcano-pairs').replaceChildren();
   $('volcano-place').textContent = '';
   $('volcano-source').textContent = '';
   $('volcano-time').textContent = '';
@@ -690,10 +712,10 @@ function matchesVolcanoDetails(data, area) {
     (area.hasResponse ? validVolcanoChange(town.response) : town.response === null);
 }
 
-function showVolcano(result, selection) {
+function readVolcano(result, selection) {
   const report = volcanoHistory.reports.find(row => row.source === selection.bulletinId);
   const area = report?.areas.find(row => row.code === selection.areaCode);
-  const data = result.volcanoBulletin;
+  const data = result?.volcanoBulletin;
   if (!report || !data || result.ok !== true || result.archiveId !== volcanoHistory.archiveId ||
       data.source !== report.source || data.sourceSha256 !== report.sourceSha256 ||
       data.issuedAt !== report.issuedAt || data.infoType !== report.infoType ||
@@ -701,15 +723,54 @@ function showVolcano(result, selection) {
       (report.areas.length && !area) || !matchesVolcanoDetails(data, area)) {
     throw new Error('The report did not match the selected volcano archive. Reload the drill console.');
   }
+  return { report, area, data };
+}
+
+function volcanoGroups(data) {
+  return [['Volcano', data.volcano], ['Municipal warning', data.municipality.warning],
+    ['Municipal response', data.municipality.response]];
+}
+
+function showVolcanoComparison(current, earlier) {
+  const reports = volcanoHistory.reports;
+  const start = reports.indexOf(earlier.report), end = reports.indexOf(current.report);
+  if (!earlier.area || !current.area || earlier.area.code !== current.area.code || start < 0 || start >= end) {
+    throw new Error('Select two saved reports for the same municipality in archive order.');
+  }
+  const baseline = earlier.data;
+  $('volcano-baseline').textContent = [
+    `Earlier report ${start + 1} · ${formatJst(baseline.issuedAt)} JST · ${baseline.infoType}`,
+    `${earlier.area.name} (${earlier.area.code})`,
+    `Selected report ${end + 1} · Intervening saved records: ${end - start - 1}`,
+    `Earlier source: ${baseline.source} · SHA-256 ${baseline.sourceSha256}`,
+  ].join(' · ');
+  const previous = new Map(volcanoGroups(baseline));
+  for (const [name, change] of volcanoGroups(current.data)) {
+    const row = document.createElement('tr');
+    row.append(Object.assign(document.createElement('th'), { scope: 'row', textContent: name }));
+    for (const group of [previous.get(name), change]) {
+      const cell = document.createElement('td');
+      if (group) {
+        cell.lang = 'ja';
+        cell.textContent = `${group.kind} (${group.code})`;
+      } else cell.textContent = 'Not listed';
+      row.append(cell);
+    }
+    $('volcano-pairs').append(row);
+  }
+  $('volcano-comparison').hidden = false;
+}
+
+function showVolcano(current, earlier) {
+  const { area, data } = current;
+  if (earlier) showVolcanoComparison(current, earlier);
   $('volcano-place').textContent = '[DRILL] ' + (area
     ? `${data.volcano.area} · ${area.name} (${area.code})` : data.title || 'Volcanic bulletin');
   $('volcano-time').textContent = [formatJst(data.issuedAt) + ' JST', data.infoType,
     data.publishedAt && 'Published ' + data.publishedAt, data.projectionNote].filter(Boolean).join(' · ');
   $('volcano-table').hidden = !area;
   if (area) {
-    const groups = [['Volcano', data.volcano], ['Municipal warning', data.municipality.warning],
-      ['Municipal response', data.municipality.response]];
-    for (const [name, change] of groups) {
+    for (const [name, change] of volcanoGroups(data)) {
       const row = document.createElement('tr');
       row.append(Object.assign(document.createElement('th'), { scope: 'row', textContent: name }));
       if (change) {
@@ -841,7 +902,15 @@ async function run(scenario, button, selection = {}, issue = null, prior = null)
     if (followedReplay && activeFollowedReplay !== followedReplay) return;
     if (followedReplay && res.status === 409) return expireFollow();
     if (!res.ok) throw new Error(r.error);
-    if (scenario === volcanoScenario) return showVolcano(r, selection);
+    if (scenario === volcanoScenario) {
+      const current = readVolcano(r, selection);
+      if (!prior) return showVolcano(current);
+      const earlierSelection = { ...selection, bulletinId: prior.source };
+      const original = await inspect(earlierSelection);
+      if (!original.ok) throw new Error('Previous volcanic report unavailable. Reload the drill console.');
+      const earlier = readVolcano(await original.json(), earlierSelection);
+      return showVolcano(current, earlier);
+    }
     if (followedReplay && (r?.ok !== true || r.forecastNotice || r.forecast ||
         !sameIssue(followedReplay.issue, r.bulletin) || r.bulletin.municipality?.code !== municipalFollow.areaCode)) {
       activeFollowedReplay = null;
@@ -898,7 +967,7 @@ async function run(scenario, button, selection = {}, issue = null, prior = null)
     }
   } catch (err) {
     if (followedReplay && activeFollowedReplay !== followedReplay) return;
-    if (scenario === 'jma-local-typhoon-history') clearResults();
+    if (scenario === 'jma-local-typhoon-history' || scenario === volcanoScenario) clearResults();
     $('status').textContent = `Error: ${err.message}`;
   } finally {
     document.querySelectorAll('.scen button, .scen select').forEach((b) => (b.disabled = false));
