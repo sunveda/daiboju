@@ -295,3 +295,82 @@ test('shows retries within the product backlog even when the selected bulletin s
   assert.match(status(), /0 saved for this area · 1 pending for this product \(including 1 awaiting retry\)/);
   assert.deepEqual(calls, ['GET', 'GET', 'GET', 'GET', 'GET']);
 });
+
+test('repeated read failures restore only the same issue at its new position without replaying', async () => {
+  const { get, calls, select, issued, updated, cancelled, refresh, setRows } = await mountConsole();
+  setRows([updated, cancelled]);
+  await refresh();
+  select.value = updated.id;
+  select.onchange();
+  for (const failed of [null, null, [updated, updated], [{ ...updated, id: '' }], [{ ...updated, issuedAt: 'invalid' }]]) {
+    setRows(failed);
+    await refresh();
+    assert.equal(get('follow-choices').hidden, true);
+    assert.equal(select.value, '');
+    assert.equal(get('follow-position').textContent, '');
+    get('follow-replay').onclick();
+  }
+  setRows([issued, updated, cancelled]);
+  await get('follow-refresh').onclick();
+  assert.equal(select.value, updated.id);
+  assert.match(get('follow-position').textContent, /2 of 3/);
+  assert.match(get('follow-status').textContent, /Selection restored/);
+  assert.equal(get('follow-choices').hidden, false);
+  assert.equal(get('bulletin-detail').textContent || '', '');
+  get('follow-previous').onclick();
+  await refresh();
+  assert.equal(select.value, issued.id);
+  assert.doesNotMatch(get('follow-status').textContent, /Selection restored/);
+  assert.ok(calls.every(method => method === 'GET'));
+});
+
+test('a changed or missing municipal issue ends recovery even when the old ID later returns', async () => {
+  for (const change of [null, { id: 'new' }, { issuedAt: '2026-11-27T11:30:00Z' },
+    { status: '継続' }, { level: 4 }, { previousLevel: 2 }]) {
+    for (const interrupted of [false, true]) {
+      const { get, calls, select, issued, refresh, setRows } = await mountConsole();
+      get('follow-latest').onclick();
+      if (interrupted) {
+        setRows(null);
+        await refresh();
+      }
+      setRows(change ? [{ ...issued, ...change }] : []);
+      await refresh();
+      assert.equal(select.value, '');
+      assert.match(get('follow-status').textContent, /changed or disappeared/);
+      setRows([issued]);
+      await refresh();
+      assert.equal(select.value, '');
+      get('follow-replay').onclick();
+      assert.ok(calls.every(method => method === 'GET'));
+    }
+  }
+});
+
+test('restoring a selection never revives an in-flight result and a different archive expires it', async () => {
+  const { get, calls, select, issued, refresh, setRows, setReplay, setFollowId } = await mountConsole();
+  let finish;
+  const pending = new Promise(resolve => { finish = resolve; });
+  setReplay(() => pending);
+  get('follow-latest').onclick();
+  get('follow-replay').onclick();
+  setRows(null);
+  await refresh();
+  setRows([issued]);
+  await refresh();
+  assert.equal(select.value, issued.id);
+  finish({ ok: true, ms: 1, deliveries: [], previews: [], events: [],
+    bulletin: { ...issued, municipality: { code: '4720900', name: 'Sample' } } });
+  await setImmediate();
+  assert.equal(get('bulletin-detail').hidden, true);
+  assert.match(get('status').textContent, /replay was cleared/);
+  setRows(null);
+  await refresh();
+  setFollowId('new-reader');
+  setRows([issued]);
+  await refresh();
+  assert.equal(get('follow-refresh').hidden, true);
+  assert.equal(select.value, '');
+  assert.match(get('follow-status').textContent, /Reload/);
+  assert.equal(calls.filter(method => method === 'POST').length, 1);
+});

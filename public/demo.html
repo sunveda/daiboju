@@ -536,13 +536,15 @@ if (municipalFollow) {
   }
   let loading = false;
   let displayed = [];
+  // Retain only the selected row across read failures. Never retain a replay result.
+  let interrupted;
   $('follow-archive').hidden = false;
   $('follow-heading').textContent = `Following saved ${municipalFollow.hazard} bulletins · ${municipalFollow.areaCode}`;
   summary.textContent = 'Reading the local archive…';
-  function invalidateReplay() {
+  function invalidateReplay(message) {
     if (activeFollowedReplay) {
       clearResults();
-      $('status').textContent = 'The previously selected bulletin is no longer available to replay.';
+      $('status').textContent = message;
     }
   }
   async function refresh() {
@@ -557,18 +559,23 @@ if (municipalFollow) {
       if (!municipalFollow.followId || data.followId !== municipalFollow.followId ||
           data.hazard !== municipalFollow.hazard || data.areaCode !== municipalFollow.areaCode) return expireFollow();
       const rows = data.bulletins;
-      if (new Set(rows.map(row => row.id)).size !== rows.length) throw new Error('Ambiguous bulletin');
+      if (rows.some(row => typeof row.id !== 'string' || !row.id.trim() ||
+          typeof row.issuedAt !== 'string' || !Number.isFinite(Date.parse(row.issuedAt))) ||
+          new Set(rows.map(row => row.id)).size !== rows.length) throw new Error('Ambiguous bulletin');
+      const previous = displayed[select.selectedIndex - 1] ?? interrupted;
+      const selected = previous && rows.find(row => sameIssue(previous, row));
       if (rows.length !== displayed.length || rows.some((row, index) => !sameIssue(row, displayed[index]))) {
-        const previous = select.value;
         select.replaceChildren(new Option('Choose a saved bulletin', ''));
         for (const row of rows) {
           const level = changedLevel(row) ? ' · Level ' + row.previousLevel + ' → ' + row.level :
             row.level === null ? '' : ' · Level ' + row.level;
           select.add(new Option(formatJst(row.issuedAt) + ' JST · ' + row.status + level, row.id));
         }
-        select.value = rows.some(row => row.id === previous) ? previous : '';
+        select.value = selected?.id ?? '';
       }
-      if (activeFollowedReplay && !rows.some(row => sameIssue(activeFollowedReplay.issue, row))) invalidateReplay();
+      if (activeFollowedReplay && !rows.some(row => sameIssue(activeFollowedReplay.issue, row))) {
+        invalidateReplay('The previously selected bulletin is no longer available to replay.');
+      }
       displayed = rows;
       updatePosition();
       $('follow-choices').hidden = !rows.length;
@@ -579,9 +586,14 @@ if (municipalFollow) {
         ? ` · oldest retry last attempted ${formatJst(attempt)} JST` : '';
       const retry = data.retryPending > 0 ? ` (including ${data.retryPending} awaiting retry)${oldest}` : '';
       summary.textContent = `${data.municipality ?? data.areaCode} · ${data.start} to ${data.end} JST · ${rows.length} saved for this area${omitted} · ${data.pendingDownloads} pending for this product${retry} · checked ${formatJst(Date.now())} JST`;
+      if (previous && !selected) summary.textContent += ' · Previous selection changed or disappeared.';
+      else if (interrupted && selected) summary.textContent += ' · Selection restored. Replay requires a separate action.';
+      // A successful read ends recovery, even if the bulletin has left the date range.
+      interrupted = undefined;
     } catch {
       if (followExpired) return;
-      invalidateReplay();
+      interrupted ??= displayed[select.selectedIndex - 1];
+      invalidateReplay('The previous replay was cleared because the archive could not be read.');
       displayed = [];
       select.replaceChildren();
       updatePosition();
