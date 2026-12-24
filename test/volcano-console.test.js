@@ -210,14 +210,48 @@ test('the town index skips source-only starts and hides without a usable report 
     const { get } = await openArchive(reports);
     assert.notEqual(get('volcano-index').hidden, false);
     assert.equal(get('volcano-jump').disabled, true);
+    assert.equal(get('volcano-last').hidden, true);
   }
   const { get, lastRequest } = await openArchive([revision, normal]);
   const picker = get('volcano-town');
   picker.selectedIndex = 1;
   picker.onchange();
   const code = picker.value;
+  assert.match(get('volcano-span').textContent, /One saved match .*11:03 JST/);
+  assert.equal(get('volcano-last').hidden, true);
+  assert.equal(get('volcano-last').disabled, true);
+  get('volcano-last').onclick();
+  assert.equal(get('volcano-issue').value, revision.source);
   get('volcano-jump').onclick();
   assert.equal(get('volcano-issue').value, normal.source);
   assert.equal(get('volcano-area').value, code);
   assert.equal(lastRequest(), undefined);
+});
+
+test('last match uses the saved code across gaps and ignores later reports without the code', async () => {
+  const early = { ...normal, areas: [town] };
+  const renamed = { ...town, name: 'Updated name' };
+  const later = { ...normal, source: 'later.xml', issuedAt: '2020-07-31T04:14:00Z', areas: [other, renamed] };
+  const trailing = { ...normal, source: 'trailing.xml', areas: [other], issuedAt: '2020-07-31T04:15:00Z' };
+  const { get, lastRequest, inspect } = await openArchive([early, revision, later, trailing]);
+  const picker = get('volcano-town'), last = get('volcano-last');
+  const initial = await inspect({ ...early, volcano: sample.volcano, municipality: town });
+  picker.selectedIndex = picker.children.findIndex(item => item.value === town.code);
+  picker.onchange();
+  assert.equal(last.hidden, false);
+  assert.equal(last.disabled, false);
+  assert.match(get('volcano-span').textContent, /11:03 JST .*13:14 JST .*gaps/);
+  assert.equal(get('volcano-issue').selectedIndex, 0);
+  last.onclick();
+  assert.equal(get('volcano-issue').selectedIndex, 2);
+  assert.equal(get('volcano-issue').focused, true);
+  assert.equal(get('volcano-area').value, town.code);
+  assert.match(get('volcano-position').textContent, /Updated name .*Report 2 of 2/);
+  assert.equal(get('volcano-span').textContent, '');
+  assert.equal(last.hidden, true);
+  assert.equal(get('volcano-report').hidden, true);
+  assert.equal(lastRequest(), initial);
+  get('volcano-previous').onclick();
+  assert.equal(get('volcano-issue').value, early.source);
+  assert.equal(lastRequest(), initial);
 });

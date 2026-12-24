@@ -22,7 +22,7 @@
   #follow-choices { display: grid; gap: 8px; margin-bottom: 8px; min-width: 0; }
   #follow-choices select { margin-bottom: 0; min-width: 0; }
   #follow-position { margin: 0; }
-  #follow-navigation, #volcano-navigation:not([hidden]), .wind-navigation { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 12rem), 1fr)); gap: 8px; }
+  #follow-navigation, #volcano-navigation:not([hidden]), #volcano-jumps, .wind-navigation { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 12rem), 1fr)); gap: 8px; }
   .wind-navigation { margin-bottom: 8px; }
   .wind-navigation .wind-compare { grid-column: 1 / -1; }
   .scen .btn { margin: 0; text-align: left; justify-content: flex-start; }
@@ -57,8 +57,12 @@
         <div id="volcano-selection" hidden>
           <div id="volcano-index" hidden>
             <label for="volcano-town">Find a municipality across saved reports</label>
-            <select id="volcano-town"></select>
-            <button id="volcano-jump" type="button" class="btn ghost" disabled>Go to first matching report</button>
+            <select id="volcano-town" aria-describedby="volcano-span"></select>
+            <p id="volcano-span" class="small muted" role="status"></p>
+            <div id="volcano-jumps">
+              <button id="volcano-jump" type="button" class="btn ghost" disabled>Go to first matching report</button>
+              <button id="volcano-last" type="button" class="btn ghost" disabled hidden>Go to last matching report</button>
+            </div>
           </div>
           <label for="volcano-issue">Saved report (JST)</label>
           <select id="volcano-issue"></select>
@@ -207,7 +211,7 @@ if (volcanoHistory) {
         byTown.get(entry.code).indices.push(i);
       }
     }
-    const town = $('volcano-town'), jump = $('volcano-jump');
+    const town = $('volcano-town'), jump = $('volcano-jump'), last = $('volcano-last');
     if (reports.length > 1 && byTown.size) {
       $('volcano-index').hidden = false;
       town.add(new Option('Choose a municipality', ''));
@@ -218,7 +222,13 @@ if (volcanoHistory) {
     }
     let before, after;
     syncVolcanoControls = () => {
-      jump.disabled = !byTown.has(town.value);
+      const indices = byTown.get(town.value)?.indices ?? [];
+      jump.disabled = indices.length === 0;
+      last.hidden = last.disabled = indices.length < 2;
+      const stamp = i => formatJst(reports[i].issuedAt) + ' JST';
+      $('volcano-span').textContent = indices.length > 1
+        ? 'First saved match ' + stamp(indices[0]) + ' · Last saved match ' + stamp(indices.at(-1)) + ' · History may have gaps.'
+        : indices.length ? 'One saved match · ' + stamp(indices[0]) : '';
       $('volcano-open').disabled = !!reports[issue.selectedIndex].areas.length && !area.value;
       previous.disabled = before === undefined;
       next.disabled = after === undefined;
@@ -230,12 +240,14 @@ if (volcanoHistory) {
       issue.focus();
     }
     town.onchange = syncVolcanoControls;
-    jump.onclick = () => {
+    function jumpToMatch(position) {
       const entry = byTown.get(town.value);
-      if (!entry) return;
+      if (!entry || (position === -1 && entry.indices.length < 2)) return;
       selectedTown = entry.first;
-      move(entry.indices[0]);
-    };
+      move(entry.indices.at(position));
+    }
+    jump.onclick = () => jumpToMatch(0);
+    last.onclick = () => jumpToMatch(-1);
     previous.onclick = () => move(before);
     next.onclick = () => move(after);
     function selectReport() {
