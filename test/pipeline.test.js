@@ -1001,6 +1001,46 @@ test('municipal replay requires the selected snapshot fields before building any
   assert.deepEqual(result.deliveries, []);
 });
 
+for (const hazard of ['rain', 'landslide']) {
+  test(`a fresh ${hazard} replay rejects an ambiguous archive before selecting the first match`, async (t) => {
+    const local = await import(`../api/drill.js?municipal-ambiguity-${hazard}`);
+    const { default: history } = await import(`../api/_lib/jma-nago-${hazard}-history.json`, { with: { type: 'json' } });
+    const [first, next] = history.bulletins;
+    let bulletins = [first, next];
+    local.configureMunicipalFollow(hazard, history.municipality.code, async () => ({
+      history: { ...history, bulletins }, start: '2026-11-27', end: '2026-11-28',
+    }));
+    const browse = () => local.GET(get('/api/drill?follow=municipal'));
+    const { followId, bulletins: [expectedIssue] } = await (await browse()).json();
+    const replay = () => local.POST(post('/api/drill', {
+      scenario: 'jma-follow-municipality', secret: 'drill-secret', bulletinId: first.id, followId, expectedIssue,
+    }));
+    const writes = t.mock.method(_memoryStore, 'set', async () => { throw Error('Unexpected drill write'); });
+    t.mock.method(console, 'error', () => {});
+    const utc = offsetMs => new Date(Date.parse(first.issuedAt) + offsetMs).toISOString();
+    // The selected row is unchanged. Another row invalidates the timeline.
+    for (const change of [
+      { id: first.id }, { id: ' ' }, { id: 7 }, { issuedAt: utc(0) },
+      { issuedAt: utc(-1000) }, { issuedAt: '2026-11-27T02:10:00' },
+      { issuedAt: '2026-11-31T05:00:00+09:00' }, { issuedAt: 'unknown' },
+    ]) {
+      bulletins = [first, { ...next, ...change }];
+      for (const result of [await replay(), await browse()]) {
+        assert.equal(result.status, 503, JSON.stringify(change));
+        assert.deepEqual(Object.keys(await result.json()), ['error']);
+      }
+    }
+    assert.equal(writes.mock.callCount(), 0);
+    writes.mock.restore();
+    // A valid later instant can fall on the preceding UTC date.
+    bulletins = [first, { ...next, issuedAt: utc(60000) }];
+    const restored = await replay();
+    assert.equal(restored.status, 200);
+    assert.deepEqual((await restored.json()).deliveries, []);
+    assert.equal((await (await browse()).json()).bulletins.length, 2);
+  });
+}
+
 test('municipal replay verifies a fresh selection even while an older browsing read is pending', async (t) => {
   const local = await import('../api/drill.js?municipal-replay-freshness');
   const { default: history } = await import('../api/_lib/jma-nago-rain-history.json', { with: { type: 'json' } });

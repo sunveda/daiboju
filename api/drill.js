@@ -35,6 +35,25 @@ function previewForecast(forecast, archiveId) {
 const followedScenario = 'jma-follow-municipality';
 let municipalFollow;
 
+// A second row can make an otherwise unchanged selection ambiguous between
+// browsing and replay. Validate the entire reader result before indexing it.
+function checkMunicipalTimeline(rows) {
+  const ids = new Set();
+  let lastTime = -Infinity;
+  for (const { id, issuedAt } of rows) {
+    if (typeof id !== 'string' || !id.trim() || ids.has(id))
+      throw new Error('Missing or duplicate municipal bulletin ID');
+    const date = typeof issuedAt === 'string' &&
+      /^(\d{4}-\d{2}-\d{2})T(?:[01]\d|2[0-3]):\d{2}(?::\d{2}(?:\.\d+)?)?(?:Z|[+-]\d{2}:?\d{2})$/.exec(issuedAt);
+    const time = date && Date.parse(issuedAt);
+    // Date.parse normalizes some impossible dates into the following month.
+    if (!Number.isFinite(time) || new Date(date[1]).toISOString().slice(0, 10) !== date[1] || time <= lastTime)
+      throw new Error('Invalid or out-of-order municipal issue time');
+    ids.add(id);
+    lastTime = time;
+  }
+}
+
 // Only the local dev command can install a reader. Clients supply no path, area or date range.
 export function configureMunicipalFollow(hazard, areaCode, read) {
   // A single XML digest can describe multiple municipalities. Bind the tab
@@ -46,6 +65,7 @@ export function configureMunicipalFollow(hazard, areaCode, read) {
   async function load() {
     try {
       const { history, start, end } = await read();
+      checkMunicipalTimeline(history.bulletins);
       if (history.bulletins.length && history.municipality?.code !== areaCode)
         throw new Error('Archive municipality differs from the configured area');
       return {
