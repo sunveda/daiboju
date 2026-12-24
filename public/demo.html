@@ -87,6 +87,7 @@
             <select id="volcano-compare-from" disabled></select>
           </div>
           <button id="volcano-compare" type="button" class="btn ghost" hidden disabled>Compare with previous report for this town</button>
+          <button id="volcano-restore" type="button" class="btn ghost" hidden>Restore comparison</button>
           <button id="volcano-open" type="button" class="btn">Inspect saved report</button>
         </div>
       </div>
@@ -242,12 +243,21 @@ if (volcanoHistory) {
     const missing = $('volcano-missing');
     const previous = $('volcano-previous'), next = $('volcano-next');
     const compare = $('volcano-compare'), compareFrom = $('volcano-compare-from');
-    let earlierMatches = [];
+    const restore = $('volcano-restore');
+    let earlierMatches = [], originalPair;
+    function intervalOrigin() {
+      // Keep the outer pair through successive changes inside the interval.
+      return originalPair ?? { start: comparisonIndex(), end: issue.selectedIndex, town: selectedTown };
+    }
     function comparisonIndex() {
       const index = earlierMatches[compareFrom.selectedIndex];
       if (index !== undefined && compareFrom.value === String(index)) return index;
     }
     function syncComparison() {
+      restore.hidden = !originalPair;
+      restore.textContent = originalPair
+        ? 'Restore reports ' + (originalPair.start + 1) + ' and ' + (originalPair.end + 1) + ' for ' + originalPair.town.code
+        : 'Restore comparison';
       const index = comparisonIndex();
       $('volcano-compare-field').hidden = compareFrom.disabled = earlierMatches.length < 2;
       compare.hidden = !earlierMatches.length;
@@ -257,6 +267,7 @@ if (volcanoHistory) {
         : 'Compare with report ' + (index + 1) + ' for this town';
     }
     compareFrom.onchange = () => {
+      originalPair = undefined;
       reset();
       syncComparison();
     };
@@ -345,10 +356,10 @@ if (volcanoHistory) {
       previous.disabled = before === undefined;
       next.disabled = after === undefined;
     };
-    function move(index) {
+    function move(index, origin) {
       if (index === undefined) return;
       issue.selectedIndex = index;
-      selectReport();
+      selectReport(origin);
       issue.focus();
     }
     town.onchange = syncVolcanoControls;
@@ -368,7 +379,8 @@ if (volcanoHistory) {
     last.onclick = () => jumpToMatch(-1);
     previous.onclick = () => move(before);
     next.onclick = () => move(after);
-    function selectReport() {
+    function selectReport(origin) {
+      originalPair = origin;
       reset();
       town.selectedIndex = 0;
       const { areas } = reports[issue.selectedIndex];
@@ -419,8 +431,10 @@ if (volcanoHistory) {
     useEarlier.onclick = () => {
       const position = earlierMatches.indexOf(interveningIndex());
       if (position < 0) return;
+      originalPair = intervalOrigin();
       compareFrom.selectedIndex = position;
-      compareFrom.onchange();
+      reset();
+      syncComparison();
       compareFrom.focus();
     };
     useLater.onclick = () => {
@@ -428,17 +442,26 @@ if (volcanoHistory) {
       if (start === undefined || !earlierMatches.includes(end)) return;
       // Selecting a report rebuilds the menu and defaults to the closest match.
       // Keep the original start even if there are nearer reports for this town.
+      selectPair(start, end, intervalOrigin());
+    };
+    function selectPair(start, end, origin) {
       issue.selectedIndex = end;
-      selectReport();
+      selectReport(origin);
       compareFrom.selectedIndex = earlierMatches.indexOf(start);
       syncComparison();
       issue.focus();
+    }
+    restore.onclick = () => {
+      if (!originalPair) return;
+      const { start, end, town } = originalPair;
+      selectedTown = town;
+      selectPair(start, end);
     };
     $('volcano-between-go').onclick = () => {
       const index = interveningIndex();
-      if (index !== undefined) move(index);
+      if (index !== undefined) move(index, intervalOrigin());
     };
-    issue.onchange = selectReport;
+    issue.onchange = () => selectReport();
     area.onchange = () => {
       const town = reports[issue.selectedIndex].areas.find(row => row.code === area.value);
       if (town) selectedTown = town;

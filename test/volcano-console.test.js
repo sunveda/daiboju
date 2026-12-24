@@ -297,6 +297,64 @@ test('shortens the end while retaining a non-nearest start only for the same tow
   assert.equal(get('volcano-compare').disabled, false);
 });
 
+test('restores the original pair after narrowing twice and visiting an unmatched record', async () => {
+  const one = { ...normal, source: 'one.xml', areas: [town] };
+  const gap = { ...normal, source: 'gap.xml', areas: [other] };
+  const two = { ...normal, source: 'two.xml', areas: [town] };
+  const last = { ...normal, source: 'last.xml', areas: [other, town] };
+  const { get, compare, lastRequest } = await openArchive([normal, one, gap, two, last]);
+  const issue = get('volcano-issue'), from = get('volcano-compare-from');
+  const choice = get('volcano-between-choice'), restore = get('volcano-restore');
+  const reply = report => ({ ...report, volcano: sample.volcano, municipality: town });
+  const select = offset => {
+    choice.selectedIndex = offset;
+    choice.onchange();
+  };
+  issue.selectedIndex = 4;
+  issue.onchange();
+  from.selectedIndex = 2;
+  from.onchange();
+  assert.equal(restore.hidden, true);
+  await compare([reply(last), reply(normal)]);
+  select(0);
+  get('volcano-between-earlier').onclick();
+  assert.equal(restore.hidden, false);
+  assert.match(restore.textContent, /Restore reports 1 and 5 for 1042100/);
+  await compare([reply(last), reply(one)]);
+  select(1);
+  get('volcano-between-later').onclick();
+  assert.equal(from.value, '1');
+  await compare([reply(two), reply(one)]);
+  select(0);
+  get('volcano-between-go').onclick();
+  assert.equal(get('volcano-area').value, '');
+  assert.equal(get('volcano-open').disabled, true);
+  assert.match(restore.textContent, /Restore reports 1 and 5 for 1042100/);
+  const before = lastRequest();
+  issue.focused = false;
+  restore.onclick();
+  assert.equal(lastRequest(), before);
+  assert.equal(issue.focused, true);
+  assert.equal(issue.selectedIndex, 4);
+  assert.equal(from.value, '0');
+  assert.equal(get('volcano-area').value, town.code);
+  assert.equal(restore.hidden, true);
+  assert.equal(get('volcano-report').hidden, true);
+  const requests = await compare([reply(last), reply(normal)]);
+  assert.deepEqual(requests.map(request => request.bulletinId), [last.source, normal.source]);
+  for (const field of [issue, get('volcano-area'), from]) {
+    select(0);
+    get('volcano-between-earlier').onclick();
+    assert.equal(restore.hidden, false);
+    field.onchange();
+    assert.equal(restore.hidden, true);
+    restore.onclick();
+    from.selectedIndex = 2;
+    from.onchange();
+    await compare([reply(last), reply(normal)]);
+  }
+});
+
 test('compares saved code strings exactly and keeps the two XML sources separate', async () => {
   const later = { ...normal, source: normal.source.replace('fixture.xml', 'later.xml') };
   const { get, compare, inspect } = await openArchive([normal, later]);
