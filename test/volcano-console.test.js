@@ -82,6 +82,14 @@ test('compares the nearest earlier entry by town code and shows the intervening 
   assert.ok(requests.every(request => request.archiveId === 'load' && request.scenario === 'jma-local-volcano-history'));
   assert.equal(get('volcano-comparison').hidden, false);
   assert.match(get('volcano-baseline').textContent, /Earlier report 2 .*Selected report 5 .*Intervening saved records: 2 .*prior.xml/);
+  assert.match(get('volcano-baseline').textContent, /Source records only: 1 .*Other municipalities only: 1/);
+  assert.equal(get('earlier-volcano-origin').hidden, true);
+  assert.equal(get('earlier-volcano-link').href, undefined);
+  const codes = get('volcano-codes').children;
+  assert.equal(codes.length, 3);
+  assert.match(codes[0].textContent, /Codes differ .*Earlier 11 .*Selected previous 12/);
+  assert.match(codes[1].textContent, /Municipal warning .*Comparison unavailable/);
+  assert.match(codes[2].textContent, /Municipal response .*Comparison unavailable/);
   const pairs = get('volcano-pairs').children;
   assert.equal(pairs.length, 3);
   assert.equal(pairs[1].children[1].textContent, 'Not listed');
@@ -93,6 +101,28 @@ test('compares the nearest earlier entry by town code and shows the intervening 
   assert.equal(get('volcano-comparison').hidden, true);
   assert.equal(get('volcano-baseline').textContent, '');
   assert.equal(get('volcano-pairs').children.length, 0);
+});
+
+test('compares saved code strings exactly and keeps the two XML sources separate', async () => {
+  const later = { ...normal, source: normal.source.replace('fixture.xml', 'later.xml') };
+  const { get, compare, inspect } = await openArchive([normal, later]);
+  const issue = get('volcano-issue');
+  issue.selectedIndex = 1;
+  issue.onchange();
+  const earlier = { ...normal, volcano: sample.volcano,
+    municipality: { ...town, response: { ...town.response, code: '045' } } };
+  const current = { ...later, volcano: { ...sample.volcano, previousCode: sample.volcano.code }, municipality: town };
+  await compare([current, earlier]);
+  const codes = get('volcano-codes').children;
+  assert.match(codes[0].textContent, /Codes match .*Earlier 11 .*Selected previous 11/);
+  assert.match(codes[2].textContent, /Codes differ .*Earlier 045 .*Selected previous 45/);
+  assert.equal(get('earlier-volcano-link').href, normal.source);
+  assert.equal(get('volcano-link').href, later.source);
+  assert.equal(get('earlier-volcano-origin').hidden, false);
+  await inspect(current);
+  assert.equal(get('volcano-link').href, later.source);
+  assert.equal(get('earlier-volcano-link').href, undefined);
+  assert.equal(get('volcano-codes').children.length, 0);
 });
 
 test('failed or mismatched volcanic comparisons never leave a partial report', async () => {
@@ -112,6 +142,8 @@ test('failed or mismatched volcanic comparisons never leave a partial report', a
     assert.equal(get('volcano-pairs').children.length, 0);
     assert.equal(get('volcano-source').textContent, '');
     assert.equal(get('volcano-baseline').textContent, '');
+    assert.equal(get('volcano-codes').children.length, 0);
+    assert.equal(get('earlier-volcano-link').href, undefined);
     assert.match(get('status').textContent, /unavailable|did not match/);
   }
   assert.equal((await compare([older, current])).length, 1);

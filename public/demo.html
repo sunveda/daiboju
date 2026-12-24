@@ -126,11 +126,15 @@
     <div id="volcano-comparison" hidden>
       <h3>Two saved reports for this municipality</h3>
       <p id="volcano-baseline" class="small muted"></p>
+      <p id="earlier-volcano-origin" hidden><a id="earlier-volcano-link" target="_blank" rel="noopener noreferrer">Open earlier JMA source (XML)</a></p>
       <table>
         <caption>Recorded descriptions and codes in archive order</caption>
         <thead><tr><th scope="col">Group</th><th scope="col">Earlier</th><th scope="col">Selected</th></tr></thead>
         <tbody id="volcano-pairs"></tbody>
       </table>
+      <h4>Previous codes in the selected report</h4>
+      <p class="small">Compare each earlier reported code with the previous code recorded in the selected report. A difference alone cannot explain when or why a record changed.</p>
+      <ul id="volcano-codes"></ul>
       <p class="small">Saved history may have gaps. A missing group gives no information about a change in warning status.</p>
     </div>
     <p id="volcano-source" class="small muted"></p>
@@ -656,6 +660,8 @@ function clearResults() {
   $('volcano-comparison').hidden = true;
   $('volcano-baseline').textContent = '';
   $('volcano-pairs').replaceChildren();
+  $('volcano-codes').replaceChildren();
+  showForecastSource(null, 'earlier-volcano');
   $('volcano-place').textContent = '';
   $('volcano-source').textContent = '';
   $('volcano-time').textContent = '';
@@ -738,17 +744,22 @@ function showVolcanoComparison(current, earlier) {
     throw new Error('Select two saved reports for the same municipality in archive order.');
   }
   const baseline = earlier.data;
+  const between = reports.slice(start + 1, end);
+  const sourceOnly = between.filter(report => !report.areas.length).length;
+  showForecastSource(baseline.source, 'earlier-volcano');
   $('volcano-baseline').textContent = [
     `Earlier report ${start + 1} · ${formatJst(baseline.issuedAt)} JST · ${baseline.infoType}`,
     `${earlier.area.name} (${earlier.area.code})`,
     `Selected report ${end + 1} · Intervening saved records: ${end - start - 1}`,
+    `Source records only: ${sourceOnly} · Other municipalities only: ${between.length - sourceOnly}`,
     `Earlier source: ${baseline.source} · SHA-256 ${baseline.sourceSha256}`,
   ].join(' · ');
   const previous = new Map(volcanoGroups(baseline));
   for (const [name, change] of volcanoGroups(current.data)) {
     const row = document.createElement('tr');
     row.append(Object.assign(document.createElement('th'), { scope: 'row', textContent: name }));
-    for (const group of [previous.get(name), change]) {
+    const prior = previous.get(name);
+    for (const group of [prior, change]) {
       const cell = document.createElement('td');
       if (group) {
         cell.lang = 'ja';
@@ -757,6 +768,13 @@ function showVolcanoComparison(current, earlier) {
       row.append(cell);
     }
     $('volcano-pairs').append(row);
+    const detail = document.createElement('li');
+    if (!prior || !change) detail.textContent = name + ' · Comparison unavailable';
+    else {
+      const label = prior.code === change.previousCode ? 'Codes match' : 'Codes differ';
+      detail.textContent = [name, label, 'Earlier ' + prior.code, 'Selected previous ' + change.previousCode].join(' · ');
+    }
+    $('volcano-codes').append(detail);
   }
   $('volcano-comparison').hidden = false;
 }

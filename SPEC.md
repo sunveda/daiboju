@@ -573,6 +573,8 @@ Use **Previous report for this town** and **Next report for this town** to move 
 
 **Compare with previous report for this town** is available when the selected report lists a municipality that appears earlier in the snapshot. It inspects the selected report and the nearest preceding match for that code. Both must match the loaded archive, their source checksums and their recorded groups before either result is shown. The comparison lists the two reported descriptions and codes for each group. A missing group is unavailable for comparison. It never represents a cancellation. The number of intervening saved records excludes both endpoints. Even zero intervening records cannot establish complete coverage. This drill describes archived records only.
 
+**Previous codes in the selected report** compares the earlier recorded code with the selected report’s previous code for each group, keeping leading zeros. Missing groups are marked unavailable. A difference does not establish the cause or timing of a change. The console counts intervening records that have no municipal details separately from reports listing other municipalities. The earlier source has its own XML link when it passes the same JMA URL check as the selected source. Changing the selection or failing either inspection removes the comparison and both source links.
+
 This reads one snapshot at startup. The pending and retry totals cover the whole product. Restart to load new data and reload the console after restarting. A choice from an earlier session cannot select a report from a new archive. This inspection never runs the alert pipeline or sends messages.
 
 ### Replay the Hakone volcanic warning exercise
