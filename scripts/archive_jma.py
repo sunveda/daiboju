@@ -100,9 +100,21 @@ def remember_feed(db, feed, titles, url, request):
             raise ValueError("Expected a JMA Atom feed")
         incomplete = set()
         for entry in root.findall(ATOM + "entry"):
-            title = entry.findtext(ATOM + "title")
-            if title not in titles:
+            labels = entry.findall(ATOM + "title")
+            # A missing or mixed-content title cannot be assigned to any
+            # product safely. A repair could affect any selected title.
+            if not labels or any(len(label) or not (label.text or "").strip() for label in labels):
+                incomplete.update(titles)
+                errors.append({"url": url, "message": "Skipped entry without a plain Atom title"})
                 continue
+            selected = titles.intersection(label.text for label in labels)
+            if not selected:
+                continue
+            if len(labels) != 1:
+                incomplete.update(selected)
+                errors.append({"url": url, "message": "Skipped selected entry with multiple Atom titles"})
+                continue
+            title = labels[0].text
             links = [
                 node.get("href", "")
                 for node in entry.findall(ATOM + "link")

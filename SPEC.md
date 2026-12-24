@@ -332,7 +332,9 @@ python3 scripts/archive_jma.py capture "$archive" weather \
 
 Each poll requests the fast feed once and checks the long-term feed when backfill is due. An unreadable XML encoding is reported against its feed URL. The collector keeps the last successful validator and continues with the other feed and queued reports. The download limit and pending count cover unique report URLs across the selection. A report listed under two selected titles is downloaded once and can be found with either title using `list`. Adding a new title or combining titles last seen at different feed revisions triggers an unconditional refresh of that feed. Single-title commands and existing archives continue to work.
 
-If a selected entry lacks exactly one official XML link, the collector reports the error and queues the other valid links. It clears the stored Last-Modified for that title on the affected feed. The next poll including that title fetches this feed unconditionally, so a repaired link can be discovered even at the same revision. Other titles and the other feed retain their own revisions. Saved reports still download only once.
+An entry needs one plain Atom title. If an entry lists more than one title, the collector skips it and clears the stored Last-Modified for every selected title it names, even when the names repeat. A missing, blank or nested title could belong to any product, so the collector clears the revision for all selected titles on that feed. Other feeds keep their own revisions.
+
+If a selected entry lacks exactly one official XML link, the collector clears the stored Last-Modified for that title on the affected feed. The next poll including an affected title fetches this feed unconditionally, so a repaired title or link can be discovered even at the same revision. The collector reports errors against the feed URL and continues processing valid entries and previously queued work. Saved reports still download only once.
 
 To inspect the archive between runs, list its local products and download counts:
 

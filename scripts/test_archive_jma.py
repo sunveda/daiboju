@@ -1520,6 +1520,72 @@ class ArchiveTests(unittest.TestCase):
                 self.assertEqual(poll([TITLE, LANDSLIDE]), {"saved": [], "pending": 0, "errors": []})
                 self.assertEqual(calls, [(url, revision) for url in feeds])
 
+    def test_ambiguous_titles_never_choose_a_product_by_position(self):
+        for names in ((TITLE, LANDSLIDE), (LANDSLIDE, TITLE), (TITLE, TITLE),
+                      ("other", TITLE), (TITLE, "other")):
+            with self.subTest(names=names), closing(open_archive(":memory:")) as db:
+                root = ET.fromstring(atom([(names[0], R1), (LANDSLIDE, R2)]))
+                ET.SubElement(root[0], ATOM + "title").text = names[1]
+                self.feed = ET.tostring(root)
+                result = capture(db, "weather", [TITLE, LANDSLIDE], limit=2, request=self.request)
+                self.assertEqual(result["saved"], [R2])
+                self.assertEqual(len(result["errors"]), 1)
+                self.assertEqual(result["errors"][0]["url"], FEEDS["weather"])
+                self.assertEqual(db.execute("SELECT title,url FROM entries").fetchall(), [(LANDSLIDE, R2)])
+                versions = dict(db.execute("SELECT title,modified FROM feeds"))
+                self.assertIsNone(versions[TITLE])
+                self.assertEqual(versions[LANDSLIDE], None if LANDSLIDE in names else "fixture-mtime")
+
+    def test_ambiguous_backfill_title_can_be_repaired_at_the_same_revision(self):
+        current, history = FEEDS["weather"], LONG_FEEDS["weather"]
+        calls = []
+        revision = "unchanged"
+        root = ET.fromstring(atom([("other", R1)]))
+        ET.SubElement(root[0], ATOM + "title").text = TITLE
+        historical = ET.tostring(root)
+
+        def request(url, modified=None):
+            calls.append((url, modified))
+            if url in (R1, R2):
+                return REPORT, None
+            if modified == revision:
+                return None, revision
+            return (historical if url == history else atom([(TITLE, R2)])), revision
+
+        def poll():
+            return capture(self.db, "weather", TITLE, request=request, backfill=True)
+
+        result = poll()
+        self.assertEqual(result["saved"], [R2])
+        self.assertEqual([error["url"] for error in result["errors"]], [history])
+        historical = atom([(TITLE, R1), (TITLE, R2)])
+        calls.clear()
+        self.assertEqual(poll(), {"saved": [R1], "pending": 0, "errors": []})
+        self.assertEqual(calls, [(current, revision), (history, None), (R1, None)])
+        calls.clear()
+        self.assertEqual(poll(), {"saved": [], "pending": 0, "errors": []})
+        self.assertEqual(calls, [(current, revision), (history, revision)])
+
+    def test_unreadable_titles_preserve_pending_work_and_refresh_all_selected_products(self):
+        for shape in ("missing", "blank", "nested"):
+            with self.subTest(shape=shape), closing(open_archive(":memory:")) as db:
+                self.feed = atom([(TITLE, R1), (TITLE, R2)])
+                capture(db, "weather", [TITLE, LANDSLIDE], request=self.request)
+                root = ET.fromstring(atom([(TITLE, BASE + "/data/ambiguous.xml")]))
+                title = root[0].find(ATOM + "title")
+                if shape == "missing":
+                    root[0].remove(title)
+                elif shape == "blank":
+                    title.text = " "
+                else:
+                    ET.SubElement(title, "span").text = "other"
+                self.feed = ET.tostring(root)
+                result = capture(db, "weather", [TITLE, LANDSLIDE], limit=2, request=self.request)
+                self.assertEqual(result["saved"], [R2])
+                self.assertEqual(len(result["errors"]), 1)
+                self.assertEqual(dict(db.execute("SELECT title,modified FROM feeds")),
+                                 {TITLE: None, LANDSLIDE: None})
+
     def test_ambiguous_entry_invalidates_even_a_previously_stored_revision(self):
         self.feed = atom([])
         capture(self.db, "weather", TITLE, request=self.request)
