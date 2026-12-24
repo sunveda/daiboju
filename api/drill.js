@@ -41,6 +41,7 @@ export function configureMunicipalFollow(hazard, areaCode, read) {
   // to this reader, even if the dev server restarts on the same port.
   const followId = randomUUID();
   let cached;
+  let verification;
   let expiresAt = 0;
   async function load() {
     try {
@@ -59,18 +60,29 @@ export function configureMunicipalFollow(hazard, areaCode, read) {
     } catch (error) {
       console.error('Municipal archive read failed:', error.message);
       return null;
-    } finally {
-      expiresAt = Date.now() + 5000;
     }
   }
-  municipalFollow = { followId, hazard, areaCode, latest() {
-    if (!cached || Date.now() >= expiresAt) {
-      // Share an in-flight read and briefly reuse its result across tabs and replay requests.
-      expiresAt = Infinity;
-      cached = load();
-    }
-    return cached;
-  } };
+  function refresh() {
+    expiresAt = Infinity;
+    const request = load().finally(() => {
+      // A slow browsing read cannot expire or replace a newer replay check.
+      if (cached === request) expiresAt = Date.now() + 5000;
+    });
+    cached = request;
+    return request;
+  }
+  municipalFollow = {
+    followId, hazard, areaCode,
+    latest() {
+      return cached && Date.now() < expiresAt ? cached : refresh();
+    },
+    verify() {
+      // Never authorize a replay from a display snapshot. Concurrent replays
+      // may share the same in-flight verification, each checking its own row.
+      verification ??= refresh().finally(() => { verification = undefined; });
+      return verification;
+    },
+  };
 }
 
 export function GET(request) {
@@ -146,7 +158,7 @@ export async function POST(request) {
     const reader = municipalFollow;
     const stale = () => json({ error: 'Municipal archive changed. Reload the drill console.' }, 409);
     if (!reader || reader.followId !== body.followId) return stale();
-    const state = await reader.latest();
+    const state = await reader.verify();
     if (reader !== municipalFollow) return stale();
     if (!state) return json({ error: 'Could not verify the municipal archive' }, 503);
     scenario = state.scenario;

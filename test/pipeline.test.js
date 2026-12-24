@@ -941,8 +941,9 @@ test('followed municipal archive refreshes one shared snapshot and only replays 
   assert.equal((await replay(row.id)).status, 400);
   history = { ...ready, bulletins: [row, cancelled], pendingDownloads: 0, unlistedReports: 0 };
   now += 60000;
+  const beforeWrongSecret = reads;
   assert.equal((await replay(row.id, 'wrong')).status, 401);
-  assert.equal(reads, 1);
+  assert.equal(reads, beforeWrongSecret);
   const fresh = await (await snapshot()).json();
   assert.equal(fresh.followId, followId);
   assert.deepEqual(fresh.bulletins.map(b => b.id), [row.id, cancelled.id]);
@@ -970,7 +971,7 @@ test('municipal replay requires the selected snapshot fields before building any
   const local = await import('../api/drill.js?municipal-snapshot-match');
   const { default: history } = await import('../api/_lib/jma-nago-rain-history.json', { with: { type: 'json' } });
   const original = history.bulletins[0];
-  let now = Date.now();
+  const now = Date.now();
   t.mock.method(Date, 'now', () => now);
   let current = original;
   local.configureMunicipalFollow('rain', '4720900', async () => ({
@@ -987,7 +988,7 @@ test('municipal replay requires the selected snapshot fields before building any
     { ...issue, level: null }, { ...issue, previousLevel: null }]) {
     assert.equal((await replay(expected)).status, 412);
   }
-  now += 60000;
+  // Change the archive without advancing the clock beyond the browsing cache.
   current = { ...original, previousLevel: 4 };
   assert.equal((await replay(issue)).status, 412);
   assert.equal(writes.mock.callCount(), 0);
@@ -998,6 +999,48 @@ test('municipal replay requires the selected snapshot fields before building any
   assert.equal(result.bulletin.previousLevel, 4);
   assert.deepEqual(result.events.map(event => event.stage), [1, 2]);
   assert.deepEqual(result.deliveries, []);
+});
+
+test('municipal replay verifies a fresh selection even while an older browsing read is pending', async (t) => {
+  const local = await import('../api/drill.js?municipal-replay-freshness');
+  const { default: history } = await import('../api/_lib/jma-nago-rain-history.json', { with: { type: 'json' } });
+  const original = history.bulletins[0];
+  let now = Date.now();
+  t.mock.method(Date, 'now', () => now);
+  const snapshot = async () => local.GET(get('/api/drill?follow=municipal'));
+  const result = bulletins => ({ history: { ...history, bulletins }, start: '2026-11-27', end: '2026-11-28' });
+  const slowBrowse = Promise.withResolvers();
+  const slowCheck = Promise.withResolvers();
+  let reads = 0;
+  local.configureMunicipalFollow('rain', '4720900', async () => {
+    reads++;
+    if (reads === 2) return slowBrowse.promise;
+    if (reads === 3) return slowCheck.promise;
+    if (reads === 4) throw Error('fixture archive unavailable');
+    return result([original]);
+  });
+  const { followId, bulletins: [expectedIssue] } = await (await snapshot()).json();
+  const replay = () => local.POST(post('/api/drill', {
+    secret: 'drill-secret', scenario: 'jma-follow-municipality', bulletinId: original.id, followId, expectedIssue,
+  }));
+  now += 5001;
+  const browsing = snapshot();
+  const first = replay();
+  const second = replay();
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(reads, 3);
+  slowCheck.resolve(result([]));
+  assert.equal((await first).status, 400);
+  assert.equal((await second).status, 400);
+  slowBrowse.resolve(result([original]));
+  await browsing;
+  assert.deepEqual((await (await snapshot()).json()).bulletins, []);
+  assert.equal(reads, 3);
+  assert.equal((await replay()).status, 503);
+  assert.equal((await snapshot()).status, 503);
+  assert.equal((await replay()).status, 200);
+  assert.equal((await snapshot()).status, 200);
+  assert.equal(reads, 5);
 });
 
 test('a stale municipal tab cannot replay a shared source under a different reader', async () => {
