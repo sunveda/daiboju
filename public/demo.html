@@ -65,7 +65,8 @@
             </div>
           </div>
           <label for="volcano-issue">Saved report (JST)</label>
-          <select id="volcano-issue"></select>
+          <select id="volcano-issue" aria-describedby="volcano-coverage"></select>
+          <p id="volcano-coverage" class="small muted" hidden></p>
           <div id="volcano-area-field">
             <label for="volcano-area">Municipality in this report</label>
             <select id="volcano-area" aria-describedby="volcano-missing"></select>
@@ -198,8 +199,10 @@ if (volcanoHistory) {
   if (reports.length) {
     const issue = $('volcano-issue'), area = $('volcano-area');
     const reset = () => { clearResults(); $('status').textContent = ''; };
+    const reportLabels = reports.map((report, index) =>
+      `${index + 1}. ${formatJst(report.issuedAt)} · ${report.infoType} · ${report.source.split('/').pop()}`);
     for (const [index, report] of reports.entries()) {
-      issue.add(new Option(`${index + 1}. ${formatJst(report.issuedAt)} · ${report.infoType} · ${report.source.split('/').pop()}`, report.source));
+      issue.add(new Option(reportLabels[index], report.source));
     }
     let selectedTown;
     const missing = $('volcano-missing');
@@ -219,6 +222,28 @@ if (volcanoHistory) {
         const { first, indices: matches } = byTown.get(code);
         town.add(new Option(`${first.name} (${code}) · ${matches.length} report(s)`, code));
       }
+    }
+    // Keep the original report order and values. A missing code has no alert meaning.
+    let labelledCode = null;
+    function labelCoverage(code, indices) {
+      if (labelledCode === code) return;
+      labelledCode = code;
+      const listed = new Set(indices);
+      let sources = 0;
+      for (const [index, report] of reports.entries()) {
+        if (!report.areas.length) sources++;
+        const label = !report.areas.length ? 'Source record only'
+          : !code ? 'Municipal entries' : listed.has(index) ? 'Lists ' + code : 'No entry for ' + code;
+        issue.children[index].text = label + ' · ' + reportLabels[index];
+      }
+      const coverage = $('volcano-coverage');
+      const others = reports.length - sources - listed.size;
+      coverage.hidden = reports.length < 2;
+      coverage.textContent = (code
+        ? 'Lists ' + code + ': ' + listed.size + ' · Other municipalities only: ' + others
+        : 'Reports with municipalities: ' + others)
+        + ' · Source records only: ' + sources + '.'
+        + (code && sources + others > 0 ? ' A missing entry does not indicate a change in warning status.' : '');
     }
     let before, after;
     syncVolcanoControls = () => {
@@ -269,6 +294,7 @@ if (volcanoHistory) {
         : '';
       $('volcano-area-field').hidden = !areas.length;
       const matches = byTown.get(selectedTown?.code)?.indices ?? [];
+      labelCoverage(selectedTown?.code, matches);
       before = matches.findLast(i => i < issue.selectedIndex);
       after = matches.find(i => i > issue.selectedIndex);
       const position = matches.indexOf(issue.selectedIndex);

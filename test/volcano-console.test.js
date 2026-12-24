@@ -255,3 +255,44 @@ test('last match uses the saved code across gaps and ignores later reports witho
   assert.equal(get('volcano-issue').value, early.source);
   assert.equal(lastRequest(), initial);
 });
+
+test('full report labels distinguish other municipalities from source records without changing the selected report', async () => {
+  const gap = { ...normal, source: 'other.xml', areas: [other] };
+  const reports = [revision, normal, gap];
+  const { get, lastRequest } = await openArchive(reports);
+  const coverage = get('volcano-coverage'), issue = get('volcano-issue');
+  assert.equal(coverage.hidden, false);
+  assert.match(coverage.textContent, /^Reports with municipalities: 2 .*Source records only: 1/);
+  assert.match(issue.children[0].text, /^Source record only .*local.xml$/);
+  assert.match(issue.children[1].text, /^Municipal entries .*fixture.xml$/);
+  issue.selectedIndex = 1;
+  issue.onchange();
+  assert.ok(coverage.textContent.startsWith('Lists ' + town.code + ': 1'));
+  assert.match(coverage.textContent, /Other municipalities only: 1 .*Source records only: 1/);
+  assert.match(coverage.textContent, /does not indicate a change/);
+  assert.ok(issue.children[2].text.startsWith('No entry for ' + town.code));
+  const original = coverage.textContent;
+  issue.selectedIndex = 2;
+  issue.onchange();
+  assert.equal(coverage.textContent, original);
+  assert.equal(get('volcano-open').disabled, true);
+  get('volcano-area').selectedIndex = 1;
+  get('volcano-area').onchange();
+  assert.equal(issue.value, gap.source);
+  assert.equal(issue.selectedIndex, 2);
+  assert.ok(coverage.textContent.startsWith('Lists ' + other.code + ': 2'));
+  assert.match(coverage.textContent, /Other municipalities only: 0/);
+  assert.ok(issue.children[2].text.startsWith('Lists ' + other.code));
+  assert.equal(issue.children[2].text.includes(town.code), false);
+  assert.deepEqual(issue.children.map(option => option.value), reports.map(report => report.source));
+  assert.equal(lastRequest(), undefined);
+});
+
+test('coverage counts source-only records without inferring a municipality', async () => {
+  const single = await openArchive([normal]);
+  assert.equal(single.get('volcano-coverage').hidden, true);
+  const { get } = await openArchive([revision, { ...revision, source: 'later.xml' }]);
+  assert.equal(get('volcano-coverage').hidden, false);
+  assert.match(get('volcano-coverage').textContent, /^Reports with municipalities: 0 .*Source records only: 2/);
+  assert.equal(get('volcano-position').textContent, '');
+});
