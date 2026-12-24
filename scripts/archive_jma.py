@@ -191,14 +191,39 @@ def next_downloads(db, feed, titles, limit, *, retries_only=False, reserve_retry
     ).fetchall()
 
 
+def attach_pending_products(db, args, rows):
+    if not rows:
+        return
+    # Only expand the selected URLs after ranking. A shared report still
+    # occupies one download slot even when several products need it.
+    products = {row["url"]: [] for row in rows}
+    placeholders = ",".join("?" for _ in products)
+    entries = db.execute(f"""
+        SELECT feed, title, url, attempted FROM entries
+        WHERE {selected_products(args.title)} AND url IN ({placeholders})
+        ORDER BY rowid
+    """, (args.feed, *args.title, *products))
+    for entry in entries:
+        validate_collector_row("entries", entry)
+        _, title, url, attempted = entry
+        item = {"title": title, "lastAttemptUnix": attempted or None}
+        if args.retry_times:
+            item["lastAttemptJst"] = retry_time_jst(attempted or None)
+        products[url].append(item)
+    for row in rows:
+        row["products"] = products[row["url"]]
+
+
 def preview_pending(db, args):
     # Keep the optional totals and the selected batch on the same read-only snapshot and clock.
     now = time.time() if args.min_retry_age is not None else None
-    if args.retry_summary:
+    if args.retry_summary or args.show_products:
         db.execute("BEGIN")
     queue = next_downloads(db, args.feed, args.title, args.limit, retries_only=args.retries_only,
                            reserve_retry=args.reserve_retry, min_retry_age=args.min_retry_age, now=now)
     rows = [{"url": url, "lastAttemptUnix": attempt} for url, attempt in queue]
+    if args.show_products:
+        attach_pending_products(db, args, rows)
     if args.retry_times:
         for row in rows:
             row["lastAttemptJst"] = retry_time_jst(row["lastAttemptUnix"])
@@ -703,6 +728,8 @@ def main():
                          help="with --min-retry-age, count ready and waiting retries and show the next wait")
     pending.add_argument("--retry-times", action="store_true",
                          help="also show each URL's last attempt in Japan time")
+    pending.add_argument("--show-products", action="store_true",
+                         help="list selected Atom titles and their own retry times under each URL")
     for command in (pending, retry):
         command.add_argument("--min-retry-age", type=int, metavar="SECONDS",
                              help="retry-only batches: skip failures newer than this many seconds")
@@ -835,7 +862,7 @@ def main():
                 print(contents)
                 return int(failed)
             if args.command == "pending":
-                print(json.dumps(preview_pending(db, args), indent=2))
+                print(json.dumps(preview_pending(db, args), indent=2, ensure_ascii=not args.show_products))
                 return 0
             if args.command == "inventory":
                 report = archive_inventory(db, feed_versions=args.feed_versions, retry_times=args.retry_times)

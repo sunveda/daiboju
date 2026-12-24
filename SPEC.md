@@ -414,6 +414,16 @@ python3 scripts/archive_jma.py download "$archive" weather "$title" --limit 5 --
 
 The optional `--retry-times` flag on `pending` adds `lastAttemptJst` alongside `lastAttemptUnix` for each selected URL. Both are null for an untried download. The Japan time includes milliseconds and the UTC offset. This read-only preview uses the same batch size and order with or without the flag.
 
+To see why a shared report is in the retry queue, select multiple titles and add `--show-products`.
+
+```sh
+python3 scripts/archive_jma.py pending "$archive" weather \
+  '気象警報・注意報（Ｒ０６）（大雨）' '気象警報・注意報（Ｒ０６）（土砂）' \
+  --show-products --retry-times --limit 5
+```
+
+Each URL gains a `products` list with one entry per matching selected title in discovery order. Each entry shows its own last attempt or null if untried. The latest attempt across those titles determines the URL’s retry age. Other titles and feeds are excluded. The preview reads one snapshot and keeps the same download order, URL limit and retry counts.
+
 For a batch limited to failed URLs, omit `--reserve-retry`. After a download failure, preview the retry queue and retry a batch from the existing archive. These commands use the same selection and order. The retry requests only previously failed report URLs, oldest attempt first, and leaves the feed validators and untried backlog in place.
 
 ```sh

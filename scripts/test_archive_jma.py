@@ -850,6 +850,63 @@ class ArchiveTests(unittest.TestCase):
         self.assertEqual(result["saved"], [entry["url"] for entry in expected])
         self.assertEqual(json.loads(subprocess.check_output(command)), [])
 
+    def test_pending_products_explain_shared_retries_without_changing_the_batch(self):
+        with self.db:
+            self.db.executemany("INSERT INTO entries VALUES (?, ?, ?, ?)", [
+                ("weather", TITLE, R1, 0), ("weather", LANDSLIDE, R1, 700.125),
+                ("weather", "other", R1, 999), ("volcano", TITLE, R1, 998),
+                ("weather", TITLE, R2, 0),
+            ])
+
+        def preview(*flags):
+            args = ["archive_jma.py", "pending", str(self.path), "weather", LANDSLIDE, TITLE, TITLE, *flags]
+            out = io.StringIO()
+            with patch.object(sys, "argv", args), patch("archive_jma.time.time", return_value=1001), \
+                    patch("archive_jma.fetch", side_effect=self.fail), redirect_stdout(out):
+                self.assertEqual(main(), 0)
+            return json.loads(out.getvalue())
+
+        before = self.path.read_bytes()
+        flags = ["--reserve-retry", "--limit", "2"]
+        original = preview(*flags)
+        batch = preview(*flags, "--show-products")
+        self.assertEqual(batch[0].pop("products"), [{"title": TITLE, "lastAttemptUnix": None}])
+        self.assertEqual(batch[1].pop("products"), [
+            {"title": TITLE, "lastAttemptUnix": None}, {"title": LANDSLIDE, "lastAttemptUnix": 700.125},
+        ])
+        self.assertEqual(batch, original)
+        retry = ["--retries-only", "--retry-summary", "--min-retry-age", "300", "--retry-times"]
+        result = preview(*retry, "--show-products")
+        self.assertEqual(result["batch"][0].pop("products"), [
+            {"title": TITLE, "lastAttemptUnix": None, "lastAttemptJst": None},
+            {"title": LANDSLIDE, "lastAttemptUnix": 700.125, "lastAttemptJst": "1970-01-01T09:11:40.125+09:00"},
+        ])
+        self.assertEqual(result, preview(*retry))
+        self.assertEqual(result["ready"], 1)
+        self.assertEqual(preview("--show-products", "--retries-only", "--min-retry-age", "301"), [])
+        self.assertEqual(self.path.read_bytes(), before)
+
+    def test_pending_products_share_the_snapshot_with_the_selected_urls(self):
+        self.db.execute("PRAGMA journal_mode=WAL")
+        with self.db:
+            self.db.execute("INSERT INTO entries VALUES (?,?,?,0)", ("weather", TITLE, R1))
+
+        def concurrent_attempt(*args, **kwargs):
+            batch = next_downloads(*args, **kwargs)
+            with self.db:
+                self.db.execute("UPDATE entries SET attempted=42 WHERE url=?", (R1,))
+            return batch
+
+        args = ["archive_jma.py", "pending", str(self.path), "weather", TITLE, "--show-products"]
+        out = io.StringIO()
+        with patch.object(sys, "argv", args), redirect_stdout(out), \
+                patch("archive_jma.next_downloads", side_effect=concurrent_attempt):
+            self.assertEqual(main(), 0)
+        self.assertEqual(json.loads(out.getvalue()), [{
+            "url": R1, "lastAttemptUnix": None, "products": [{"title": TITLE, "lastAttemptUnix": None}],
+        }])
+        self.assertEqual(next_downloads(self.db, "weather", [TITLE], 1), [(R1, 42)])
+
     def test_pending_retry_times_match_the_selected_batch_without_writes(self):
         fresh = BASE + "/data/fresh.xml"
         with self.db:
