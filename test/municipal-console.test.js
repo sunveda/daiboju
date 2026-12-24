@@ -21,6 +21,9 @@ async function mountConsole() {
   };
   controls.set('follow-bulletin', select);
   get('follow-refresh').focus = function () { this.focused = true; };
+  for (const lane of ['s1', 's2']) {
+    get(lane).insertAdjacentHTML = function (_, html) { this.textContent += html; };
+  }
   const issued = { id: 'a', issuedAt: '2026-11-27T10:00:00Z', status: '発表', level: 3 };
   const updated = { id: 'update', issuedAt: '2026-11-27T10:30:00Z', status: '継続', level: 4 };
   const cancelled = { id: 'b', issuedAt: '2026-11-27T11:00:00Z', status: '解除', level: null };
@@ -31,7 +34,7 @@ async function mountConsole() {
   let refresh, replay;
   const calls = [];
   await runInNewContext('(async () => {' + script + '\n})()', {
-    window: {}, document: { getElementById: get, querySelectorAll: () => [] }, AbortSignal,
+    window: {}, URL, location: { href: 'https://daiboju.test/demo' }, document: { getElementById: get, querySelectorAll: () => [] }, AbortSignal,
     Option: class { constructor(text, value) { this.text = text; this.value = value; } },
     setInterval(fn) { refresh = fn; },
     async fetch(url, options) {
@@ -171,6 +174,8 @@ test('only displays a replay that matches the selected saved bulletin and munici
   await setImmediate();
   assert.equal(get('bulletin-detail').hidden, false);
   assert.match(get('bulletin-detail').textContent, /Sample .*4720900/);
+  assert.match(get('bulletin-detail').textContent, /No event stages/);
+  assert.doesNotMatch(get('bulletin-detail').textContent, /below the alert threshold/);
   setRows([{ ...issued, level: 4 }]);
   await refresh();
   assert.equal(get('bulletin-detail').hidden, true);
@@ -484,5 +489,120 @@ test('rejected replay needs a new read and explicit selection even if a previous
     assert.deepEqual(calls, ['GET', 'GET', 'GET', 'POST', 'GET']);
     get('follow-latest').onclick();
     assert.equal(select.value, issued.id);
+  }
+});
+
+test('an uncertain replay never displays transport details or permits a second send without reselection', async () => {
+  for (const failure of [
+    () => { throw Error('private-transport-detail'); },
+    () => new Response('private-broken-json'),
+    () => Response.json({ error: 'private-server-detail' }, { status: 500 }),
+  ]) {
+    const { get, calls, select, refresh, setReplay } = await mountConsole();
+    get('follow-latest').onclick();
+    setReplay(failure);
+    get('follow-replay').onclick();
+    await setImmediate();
+    assert.doesNotMatch(get('status').textContent, /private-/);
+    assert.match(get('status').textContent, /could not be confirmed/);
+    assert.equal(get('bulletin-detail').hidden, true);
+    assert.equal(get('follow-choices').hidden, true);
+    assert.equal(select.value, '');
+    get('follow-replay').onclick();
+    await refresh();
+    assert.equal(select.value, '');
+    get('follow-replay').onclick();
+    assert.deepEqual(calls, ['GET', 'GET', 'POST', 'GET']);
+  }
+});
+
+test('partial replay results cannot leave a bulletin, delivery counts or a preview on screen', async () => {
+  const { get, calls, issued, refresh, setReplay } = await mountConsole();
+  const bulletin = { ...issued, municipality: { code: '4720900', name: 'Sample' } };
+  const invalid = [
+    { previews: null }, { events: '1' }, { deliveries: [{ status: 'sent' }] },
+    { ms: -1 }, { ms: '5' }, { previews: [{ stage: 2 }] },
+    { events: [{ stage: 1, hazard: 'rain', drill: false }] },
+  ];
+  for (const change of invalid) {
+    get('follow-latest').onclick();
+    setReplay(() => ({ ok: true, ms: 1, deliveries: [], previews: [], events: [], bulletin, ...change }));
+    get('follow-replay').onclick();
+    await setImmediate();
+    assert.equal(get('bulletin-detail').hidden, true);
+    assert.equal(get('bulletin-detail').textContent, '');
+    assert.equal(get('s1').textContent, '');
+    assert.equal(get('s2').textContent, '');
+    assert.equal(get('follow-choices').hidden, true);
+    assert.match(get('status').textContent, /could not be confirmed/);
+    await refresh();
+  }
+  assert.equal(calls.filter(method => method === 'POST').length, invalid.length);
+});
+
+test('wrong secret keeps a valid selection and never echoes an error from the response', async () => {
+  const { get, calls, select, issued, setReplay } = await mountConsole();
+  get('follow-latest').onclick();
+  setReplay(() => Response.json({ error: 'private-value' }, { status: 401 }));
+  get('follow-replay').onclick();
+  await setImmediate();
+  assert.match(get('status').textContent, /Wrong drill secret/);
+  assert.doesNotMatch(get('status').textContent, /private-value/);
+  assert.equal(select.value, issued.id);
+  assert.equal(get('follow-choices').hidden, false);
+  assert.equal(get('bulletin-detail').hidden, true);
+  assert.deepEqual(calls, ['GET', 'GET', 'POST']);
+});
+
+test('accepts both stages from the local drill API but clears incomplete or mixed previews', async (t) => {
+  // Test files run in separate processes. Use in-memory storage and template previews only.
+  process.env.DRILL_SECRET = 'local-test';
+  process.env.CHANNELS_DRY_RUN = '1';
+  delete process.env.UPSTASH_REDIS_REST_URL;
+  delete process.env.KV_REST_API_URL;
+  delete process.env.GEMINI_API_KEY;
+  const external = t.mock.method(globalThis, 'fetch', () => { throw Error('Unexpected network request'); });
+  const local = await import('../api/drill.js?console-roundtrip');
+  const { default: history } = await import('../api/_lib/jma-nago-rain-history.json', { with: { type: 'json' } });
+  local.configureMunicipalFollow('rain', '4720900', async () => ({ history, start: '2026-11-27', end: '2026-11-28' }));
+  const { followId, bulletins: [issue] } = await (await local.GET(new Request('https://daiboju.test/api/drill?follow=municipal'))).json();
+  const response = await local.POST(new Request('https://daiboju.test/api/drill', {
+    method: 'POST', headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ secret: 'local-test', scenario: 'jma-follow-municipality', followId,
+      bulletinId: issue.id, expectedIssue: issue }),
+  }));
+  assert.equal(response.status, 200);
+  const result = await response.json();
+  assert.equal(external.mock.callCount(), 0);
+  assert.equal(result.previews.length, 4);
+  assert.deepEqual(result.deliveries, []);
+  const { get, setRows, refresh, setReplay } = await mountConsole();
+  setRows([issue]);
+  for (const change of [null, { previews: result.previews.slice(1) },
+    { previews: [result.previews[1], ...result.previews.slice(1)] },
+    { events: [result.events[0]] },
+    ...['?e=other', '&e=other', '&l=other', '&p=other', '&h=other'].map(suffix => ({
+      previews: result.previews.map(preview => preview.stage === 2 ?
+        { ...preview, link: preview.link + suffix } : preview),
+    })),
+    { previews: result.previews.map(preview => preview.stage === 2 ?
+      { ...preview, link: preview.link.replace('e=jma-', 'e=wrong-') } : preview) },
+    { events: [result.events[0], { ...result.events[1], id: 'different-run' }] },
+    { events: [result.events[0], { ...result.events[1], drill: false }] },
+  ]) {
+    await refresh();
+    get('follow-latest').onclick();
+    setReplay(() => ({ ...result, ...change }));
+    get('follow-replay').onclick();
+    await setImmediate();
+    if (!change) {
+      assert.match(get('status').textContent, /0 sent .*2 event stages/);
+      assert.equal(get('bulletin-detail').hidden, false);
+      for (const lane of ['s1', 's2']) assert.ok(get(lane).textContent.length);
+    } else {
+      assert.match(get('status').textContent, /could not be confirmed/);
+      assert.equal(get('bulletin-detail').hidden, true);
+      for (const lane of ['s1', 's2']) assert.equal(get(lane).textContent, '');
+    }
   }
 });

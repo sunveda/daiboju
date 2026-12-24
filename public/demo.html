@@ -208,6 +208,34 @@ function sameIssue(expected, actual) {
     actual.status === expected.status && actual.level === expected.level &&
     actual.previousLevel === expected.previousLevel;
 }
+// Local municipal drills have no subscriber audience. Accept a metadata-only
+// response or one complete pair of stages for the same drill before rendering.
+function completeMunicipalReplay({ ms, deliveries, events, previews, bulletin }) {
+  if (!Number.isSafeInteger(ms) || ms < 0 || !Array.isArray(deliveries) || deliveries.length ||
+      !Array.isArray(events) || !Array.isArray(previews)) return false;
+  if (!events.length) return !previews.length;
+  const hazard = municipalFollow.hazard;
+  if (bulletin.status !== '発表' || events.length !== 2 ||
+      typeof events[0]?.id !== 'string' || !events[0].id.startsWith(`jma-${hazard}-${bulletin.id}-drill-`) ||
+      !events.every((event, i) => event?.drill === true && event.id === events[0].id &&
+        event.hazard === hazard && event.stage === i + 1)) return false;
+  const expected = new Set(['1-en', '1-ja', '2-en', '2-ja']);
+  const text = value => typeof value === 'string' && value.trim();
+  for (const preview of previews) {
+    if (typeof preview?.lang !== 'string' || !expected.delete(`${preview.stage}-${preview.lang}`)) return false;
+    if (preview.stage === 1 && text(preview.text)) continue;
+    if (preview.stage !== 2 || !text(preview.guidance?.title) || !text(preview.guidance?.sms) ||
+        !text(preview.action) || !text(preview.link)) return false;
+    const link = new URL(preview.link, location.href);
+    if (!['https:', 'http:'].includes(link.protocol) || !link.pathname.endsWith('/go')) return false;
+    const fields = { e: events[0].id, l: preview.lang, h: hazard, p: municipalFollow.areaCode.slice(0, 2) };
+    for (const [key, value] of Object.entries(fields)) {
+      const values = link.searchParams.getAll(key);
+      if (values.length !== 1 || values[0] !== value) return false;
+    }
+  }
+  return expected.size === 0;
+}
 let activeFollowedReplay = null;
 // The filtered menu can skip reports, so its option positions are not archive positions.
 let intervalIndices = [];
@@ -1111,9 +1139,15 @@ async function run(scenario, button, selection = {}, followedReplay = null, prio
       body: JSON.stringify({ secret, scenario, ...fields }), signal: AbortSignal.timeout(90000) });
     const res = await inspect(selection);
     if (followedReplay && activeFollowedReplay !== followedReplay) return;
+    if (followedReplay && res.status === 401) {
+      activeFollowedReplay = null;
+      $('status').textContent = 'Wrong drill secret. Check it before replaying.';
+      return;
+    }
     if (followedReplay && res.status === 409) return expireFollow();
     if (followedReplay && [400, 412, 503].includes(res.status))
       return followedReplay.discardReplay('The selected bulletin could not be verified. Refresh the archive before trying again.');
+    if (followedReplay && !res.ok) throw new Error('Replay unavailable');
     const r = await res.json();
     if (followedReplay && activeFollowedReplay !== followedReplay) return;
     if (!res.ok) throw new Error(r.error);
@@ -1130,6 +1164,7 @@ async function run(scenario, button, selection = {}, followedReplay = null, prio
         !sameIssue(followedReplay.issue, r.bulletin) || r.bulletin.municipality?.code !== municipalFollow.areaCode)) {
       return followedReplay.discardReplay('Replay result did not match the selected bulletin. Refresh the archive before trying again.');
     }
+    if (followedReplay && !completeMunicipalReplay(r)) throw new Error('Incomplete replay');
     if (scenario === 'jma-local-typhoon-history') {
       const expected = windHistory.reports.find(report => report.source === selection.bulletinId);
       if (!matchesWind(r, expected)) {
@@ -1163,7 +1198,8 @@ async function run(scenario, button, selection = {}, followedReplay = null, prio
       const outcome = b.status === '解除' ? 'The bulletin records a cancellation.' :
         b.status === '発表警報・注意報はなし' ? 'No warning or advisory was reported.' :
         b.sourceSha256 && b.status !== '発表' ? 'Status update only.' :
-        r.events.length ? '' : 'This level is below the alert threshold.';
+        r.events.length ? '' : followedReplay ? 'No event stages were returned for this drill.' :
+        'This level is below the alert threshold.';
       $('bulletin-detail').textContent = `[DRILL] ${b.issuedAt} · ${b.municipality.name} (${b.municipality.code}) · ${b.warning ? b.warning + ' · ' : ''}${b.status}. ${outcome}`;
       $('bulletin-detail').hidden = false;
     }
@@ -1180,6 +1216,8 @@ async function run(scenario, button, selection = {}, followedReplay = null, prio
     }
   } catch (err) {
     if (followedReplay && activeFollowedReplay !== followedReplay) return;
+    if (followedReplay)
+      return followedReplay.discardReplay('The drill result could not be confirmed. Check the dev server log before replaying.');
     if (scenario === 'jma-local-typhoon-history' || scenario === volcanoScenario) clearResults();
     $('status').textContent = `Error: ${err.message}`;
   } finally {
