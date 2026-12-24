@@ -703,8 +703,8 @@ test('a locally loaded typhoon archive previews only the selected saved report',
   const run = (args) => local.POST(post('/api/drill', { secret: 'drill-secret', scenario,
     archiveId: windHistory.archiveId, ...args }));
   const area = { code: '460031', cumulative: [0, 93, 99, 99, 99] };
-  const rows = [{ source: 'saved.xml', area, serial: '13' },
-    { source: 'cancel.xml', infoType: '取消', notice: 'Report metadata only.' }];
+  const rows = [{ source: 'saved.xml', sourceSha256: 'a'.repeat(64), area, serial: '13' },
+    { source: 'cancel.xml', sourceSha256: 'b'.repeat(64), infoType: '取消', notice: 'Report metadata only.' }];
   local.configureWindArchive({ areaCode: area.code, pendingDownloads: 1, reports: rows }, '2020-09-30');
   const { windHistory } = await local.GET().json();
   assert.ok(windHistory.archiveId);
@@ -712,6 +712,8 @@ test('a locally loaded typhoon archive previews only the selected saved report',
   assert.equal(windHistory.areaCode, area.code);
   assert.equal(windHistory.pendingDownloads, 1);
   assert.equal(windHistory.reports.length, 2);
+  assert.deepEqual(windHistory.reports.map(r => [r.sourceSha256, r.noticeOnly]),
+    [[rows[0].sourceSha256, false], [rows[1].sourceSha256, true]]);
   assert.equal(Object.hasOwn(windHistory.reports[0], 'area'), false);
   assert.equal((await run({ secret: 'wrong', bulletinId: 'saved.xml' })).status, 401);
   for (const args of [{}, { bulletinId: 'other.xml' }, { bulletinId: 'saved.xml', areaCode: '472000' }]) {
@@ -720,10 +722,12 @@ test('a locally loaded typhoon archive previews only the selected saved report',
   const issuance = await (await run({ bulletinId: 'saved.xml' })).json();
   assert.equal(issuance.archiveId, windHistory.archiveId);
   assert.deepEqual(issuance.forecast.area, area);
+  assert.equal(issuance.forecast.sourceSha256, rows[0].sourceSha256);
   assert.deepEqual(issuance.deliveries, []);
   const cancellation = await (await run({ bulletinId: 'cancel.xml' })).json();
   assert.equal(cancellation.archiveId, windHistory.archiveId);
   assert.equal(cancellation.forecastNotice.infoType, '取消');
+  assert.equal(cancellation.forecastNotice.sourceSha256, rows[1].sourceSha256);
   assert.equal(Object.hasOwn(cancellation, 'forecast'), false);
   assert.deepEqual(cancellation.events, []);
 });

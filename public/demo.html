@@ -16,7 +16,7 @@
   .bulletin-choice { grid-column: 1 / -1; }
   .bulletin-choice select { margin-bottom: 8px; }
   #volcano-archive .bulletin-choice { min-width: 0; margin-bottom: 16px; }
-  #volcano-report { overflow-wrap: anywhere; }
+  #volcano-report, #forecast-source, #wind-baseline, #bulletin-detail { overflow-wrap: anywhere; }
   #volcano-report table { table-layout: fixed; }
   .lanes[hidden] { display: none; }
   #follow-choices { display: grid; gap: 8px; margin-bottom: 8px; min-width: 0; }
@@ -593,6 +593,9 @@ function clearResults() {
   $('forecast-day').replaceChildren();
   $('forecast-visible').textContent = '';
   $('forecast-intervals').replaceChildren();
+  $('forecast-source').textContent = '';
+  $('wind-baseline').textContent = '';
+  $('bulletin-detail').textContent = '';
   $('wind-comparison').hidden = true;
   $('wind-differences').replaceChildren();
   $('alert-lanes').hidden = false;
@@ -666,6 +669,7 @@ function showForecast(forecast) {
   };
   $('forecast-summary').textContent = `[DRILL] ${storm} · ${area.district} / ${area.name} (${area.code}). The published chance of all or part of this area entering the storm zone within 24 hours was ${area.cumulative[0]}%.`;
   $('forecast-source').textContent = `Forecast start: ${at(0)} JST · Bulletin issued: ${formatJst(forecast.issuedAt)} JST · JMA ${forecast.eventId}, bulletin ${forecast.serial}`;
+  if (forecast.source) $('forecast-source').textContent += ' · SHA-256 ' + forecast.sourceSha256;
   showForecastSource(forecast.source);
   $('forecast-cumulative').replaceChildren(...area.cumulative.map((p, i) => row(forecast.cumulativeHours[i] + ' hours', p)));
   const periods = area.threeHourly.map((p, i) => ({
@@ -689,7 +693,7 @@ function showForecast(forecast) {
 }
 
 function canCompareWind(prior, current) {
-  if (!prior || !current || prior.source === current.source || !current.storm ||
+  if (!prior || !current || prior.noticeOnly || current.noticeOnly || prior.source === current.source || !current.storm ||
       current.status !== '通常' || current.infoType !== '発表' || prior.infoType !== '発表' ||
       prior.storm !== current.storm || !(Date.parse(prior.issuedAt) < Date.parse(current.issuedAt))) return false;
   // An unidentified intervening notice might belong to this event. Never step past it.
@@ -702,7 +706,11 @@ function matchesWind(result, expected) {
   const actual = result?.forecast ?? result?.forecastNotice;
   return windHistory.archiveId && result?.archiveId === windHistory.archiveId && result.ok === true &&
     expected && actual && !!result.forecast !== !!result.forecastNotice &&
-    (!result.forecast || actual.area?.code === windHistory.areaCode) &&
+    expected.noticeOnly === !!result.forecastNotice &&
+    typeof expected.sourceSha256 === 'string' && /^[a-f0-9]{64}$/.test(expected.sourceSha256) &&
+    actual.sourceSha256 === expected.sourceSha256 &&
+    (result.forecast ? actual.area?.code === windHistory.areaCode :
+      typeof actual.notice === 'string' && !!actual.notice.trim() && !actual.area) &&
     ['source', 'issuedAt', 'eventId', 'serial', 'infoType', 'status', 'storm'].every(k => actual[k] === expected[k]);
 }
 
@@ -737,6 +745,7 @@ function showWindChanges(earlier, selected) {
   $('wind-differences').replaceChildren(...rows);
   $('wind-changes').hidden = !rows.length;
   $('wind-comparison').hidden = false;
+  $('wind-baseline').textContent += ' SHA-256 ' + earlier.sourceSha256;
   showForecastSource(earlier.source, 'wind');
 }
 
@@ -780,7 +789,7 @@ async function run(scenario, button, selection = {}, issue = null, prior = null)
     if (r.forecastNotice) {
       const f = r.forecastNotice;
       $('alert-lanes').hidden = true;
-      $('bulletin-detail').textContent = [formatJst(f.issuedAt) + ' JST', f.status, f.infoType, f.notice].filter(Boolean).join(' · ');
+      $('bulletin-detail').textContent = [formatJst(f.issuedAt) + ' JST', f.status, f.infoType, f.notice, 'SHA-256 ' + f.sourceSha256].filter(Boolean).join(' · ');
       $('bulletin-detail').hidden = false;
       showForecastSource(f.source);
       $('status').textContent = 'Archived bulletin metadata · 0 alerts sent';

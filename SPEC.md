@@ -632,6 +632,8 @@ Use **Open selected JMA bulletin (XML)** and **Open earlier JMA bulletin (XML)**
 
 Only three-hour windows with the same start and end instants count. For example, a three-hour shift leaves 39 shared periods. The comparison lists each changed period in JST with its two published values, including zero. It excludes the unmatched ends and leaves the cumulative table for the selected bulletin alone. No overlap or incompatible boundaries produce an error. The count covers the loaded archive, which may be incomplete. This local comparison sends no alerts.
 
+The console shows the SHA-256 of the saved XML for each forecast or metadata-only notice, including the earlier report in a comparison. It checks the returned checksum and report type against the startup list before displaying results. This checks consistency within the snapshot. It cannot authenticate the publisher or detect edits made before loading. A metadata-only report cannot be compared as a forecast, even when it names the same storm.
+
 The console snapshots the archive at startup. The pending count covers all dates because an outstanding download has no verified issue time. An empty date range shows zero saved reports. For JSON output, run `python3 scripts/archive_jma.py typhoon-history "$archive" 460031 START_DATE END_DATE`. JMA lists this product in the irregular weather feed. [JMA published XML feed catalog](https://xml.kishou.go.jp/open_trial/xmllist.pdf)
 
 ### Replay an archived municipal rain warning through cancellation

@@ -145,7 +145,8 @@ def _forecast_reports(documents, start, end):
             if not start <= issued.astimezone(timezone(timedelta(hours=9))).date() <= end:
                 continue
             head = child(root, HEAD + "Head")
-            row = {"source": source, "issuedAt": report["reportedAt"], "infoType": report["infoType"],
+            row = {"source": source, "sourceSha256": hashlib.sha256(raw).hexdigest(),
+                   "issuedAt": report["reportedAt"], "infoType": report["infoType"],
                    "status": report["status"], "infoKindVersion": report["infoKindVersion"],
                    "eventId": head.findtext(HEAD + "EventID"), "serial": head.findtext(HEAD + "Serial")}
             decoded = None
@@ -157,7 +158,7 @@ def _forecast_reports(documents, start, end):
                 # Some products sharing this title have a different body (for example a final report).
                 # Retain their issue metadata even when there is no usable probability table.
                 try:
-                    decoded = decode_forecast(root, source, hashlib.sha256(raw).hexdigest())
+                    decoded = decode_forecast(root, source, row["sourceSha256"])
                 except ValueError as exc:
                     row["notice"] = f"No validated forecast table: {exc}."
         except (ET.ParseError, ValueError) as exc:
@@ -194,7 +195,7 @@ def forecast_history(documents, code, start, end):
             if area is None:
                 row["notice"] = "The selected area is absent from this forecast."
             else:
-                row.update(area=area, forecastStart=decoded["forecastStart"], sourceSha256=decoded["sourceSha256"])
+                row.update(area=area, forecastStart=decoded["forecastStart"])
         rows.append((issued, row["source"], row))
     rows.sort(key=lambda item: (item[0], item[1]))
     return [row for _, _, row in rows]

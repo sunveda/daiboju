@@ -1,4 +1,5 @@
 from contextlib import closing
+import hashlib
 import json
 import subprocess
 import sys
@@ -66,6 +67,8 @@ class TyphoonForecastTests(unittest.TestCase):
         self.assertEqual([r["source"] for r in rows], ["a.xml", "b.xml"])
         self.assertEqual(rows[0]["area"]["cumulative"], [0, 93, 99, 99, 99])
         self.assertEqual(len(rows[0]["area"]["threeHourly"]), 40)
+        self.assertEqual([row["sourceSha256"] for row in rows],
+                         [hashlib.sha256(raw).hexdigest() for raw in (source, cancellation)])
         self.assertEqual(rows[1]["infoType"], "取消")
         self.assertIn("notice", rows[1])
         self.assertNotIn("area", rows[1])
@@ -135,9 +138,11 @@ class TyphoonForecastTests(unittest.TestCase):
         docs = [("sample", self.raw)]
         row, = forecast_history(docs, "999999", date.min, date.max)
         self.assertIn("absent", row["notice"])
+        self.assertEqual(row["sourceSha256"], hashlib.sha256(self.raw).hexdigest())
         damaged = self.raw.replace(b'refID="1"', b'refID="2"', 1)
         row, = forecast_history([("bad-values", damaged)], "460031", date.min, date.max)
         self.assertIn("No validated forecast table", row["notice"])
+        self.assertEqual(row["sourceSha256"], hashlib.sha256(damaged).hexdigest())
         self.assertNotIn("area", row)
         with self.assertRaisesRegex(ValueError, "six-digit"):
             forecast_history(docs, "46", date.min, date.max)
