@@ -59,7 +59,8 @@
           <select id="volcano-issue"></select>
           <div id="volcano-area-field">
             <label for="volcano-area">Municipality in this report</label>
-            <select id="volcano-area"></select>
+            <select id="volcano-area" aria-describedby="volcano-missing"></select>
+            <p id="volcano-missing" role="status" class="small muted" hidden></p>
           </div>
           <button id="volcano-open" type="button" class="btn">Inspect saved report</button>
         </div>
@@ -170,6 +171,11 @@ function expireFollow() {
   $('follow-status').textContent = 'Municipal archive changed. Reload the drill console before selecting another bulletin.';
 }
 const volcanoScenario = 'jma-local-volcano-history';
+function syncVolcanoButton() {
+  if (!volcanoHistory?.reports.length) return;
+  const report = volcanoHistory.reports[$('volcano-issue').selectedIndex];
+  $('volcano-open').disabled = !!report.areas.length && !$('volcano-area').value;
+}
 if (volcanoHistory) {
   const { archiveId, volcanoCode, start, end, reports, pendingDownloads, retryPending, oldestRetryAttemptJst } = volcanoHistory;
   $('volcano-archive').hidden = false;
@@ -185,19 +191,42 @@ if (volcanoHistory) {
     for (const [index, report] of reports.entries()) {
       issue.add(new Option(`${index + 1}. ${formatJst(report.issuedAt)} · ${report.infoType} · ${report.source.split('/').pop()}`, report.source));
     }
+    let selectedTown;
+    const missing = $('volcano-missing');
     function selectReport() {
       reset();
       const { areas } = reports[issue.selectedIndex];
-      area.replaceChildren(...areas.map(row => new Option(`${row.name} (${row.code})`, row.code)));
+      const index = selectedTown ? areas.findIndex(row => row.code === selectedTown.code) : 0;
+      const unavailable = areas.length > 0 && index < 0;
+      const options = areas.map(row => new Option(`${row.name} (${row.code})`, row.code));
+      if (unavailable) options.unshift(new Option('Choose a municipality', ''));
+      area.replaceChildren(...options);
+      if (areas.length && !unavailable) {
+        area.selectedIndex = index;
+        selectedTown = areas[index];
+      }
+      missing.hidden = !unavailable;
+      missing.textContent = unavailable
+        ? `${selectedTown.name} (${selectedTown.code}) is not listed in this report. Choose another municipality or report.`
+        : '';
       $('volcano-area-field').hidden = !areas.length;
+      syncVolcanoButton();
     }
     issue.onchange = selectReport;
-    area.onchange = reset;
+    area.onchange = () => {
+      const town = reports[issue.selectedIndex].areas.find(row => row.code === area.value);
+      if (town) selectedTown = town;
+      selectReport();
+    };
     selectReport();
     $('volcano-selection').hidden = false;
-    $('volcano-open').onclick = () => run(volcanoScenario, $('volcano-open'), {
-      archiveId, bulletinId: issue.value, ...(area.value && { areaCode: area.value }),
-    });
+    $('volcano-open').onclick = () => {
+      const report = reports[issue.selectedIndex];
+      if (report.areas.length && !area.value) return;
+      return run(volcanoScenario, $('volcano-open'), {
+        archiveId, bulletinId: issue.value, ...(area.value && { areaCode: area.value }),
+      });
+    };
   }
 }
 
@@ -693,6 +722,7 @@ async function run(scenario, button, selection = {}, issue = null, prior = null)
     $('status').textContent = `Error: ${err.message}`;
   } finally {
     document.querySelectorAll('.scen button, .scen select').forEach((b) => (b.disabled = false));
+    syncVolcanoButton();
   }
 }
 </script>

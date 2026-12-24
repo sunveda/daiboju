@@ -35,7 +35,7 @@ async function openArchive(reports) {
       return Response.json(response);
     },
   });
-  return { get, async inspect(data, archiveId = 'load') {
+  return { get, lastRequest: () => request, async inspect(data, archiveId = 'load') {
     response = { ok: true, archiveId, volcanoBulletin: data, events: [], previews: [], deliveries: [] };
     await get('volcano-open').onclick();
     return request;
@@ -73,4 +73,55 @@ test('the console withholds stale archive, volcano, municipality and report resp
     assert.equal(get('volcano-report').hidden, true);
     assert.match(get('status').textContent, /did not match/);
   }
+});
+
+test('a municipality follows its code across reordered reports and source-only revisions', async () => {
+  const reordered = { ...normal, source: 'reordered.xml', areas: [other, town] };
+  const { get, inspect } = await openArchive([normal, revision, reordered]);
+  const issue = get('volcano-issue'), area = get('volcano-area');
+  area.selectedIndex = 1;
+  area.onchange();
+  issue.selectedIndex = 1;
+  issue.onchange();
+  assert.equal(area.value, '');
+  assert.equal(get('volcano-open').disabled, false);
+  assert.equal(Object.hasOwn(await inspect(revision), 'areaCode'), false);
+  issue.selectedIndex = 2;
+  issue.onchange();
+  assert.equal(area.value, other.code);
+  assert.equal(get('volcano-report').hidden, true);
+  const request = await inspect({ ...reordered, volcano: sample.volcano, municipality: other });
+  assert.equal(request.areaCode, other.code);
+  assert.equal(request.bulletinId, reordered.source);
+  assert.equal(get('volcano-report').hidden, false);
+});
+
+test('a missing code requires an explicit choice even when a different town has the same name', async () => {
+  const namesake = { ...other, name: town.name };
+  const changed = { ...normal, source: 'changed.xml', areas: [namesake] };
+  const { get, inspect, lastRequest } = await openArchive([normal, changed]);
+  const issue = get('volcano-issue'), area = get('volcano-area');
+  issue.selectedIndex = 1;
+  issue.onchange();
+  assert.equal(area.value, '');
+  assert.equal(get('volcano-open').disabled, true);
+  assert.equal(get('volcano-missing').hidden, false);
+  assert.ok(get('volcano-missing').textContent.includes(town.code));
+  await get('volcano-open').onclick();
+  assert.equal(lastRequest(), undefined);
+  issue.selectedIndex = 0;
+  issue.onchange();
+  assert.equal(area.value, town.code);
+  assert.equal(get('volcano-missing').hidden, true);
+  issue.selectedIndex = 1;
+  issue.onchange();
+  area.selectedIndex = 1;
+  area.onchange();
+  assert.equal(get('volcano-open').disabled, false);
+  assert.equal(get('volcano-missing').textContent, '');
+  const request = await inspect({ ...changed, volcano: sample.volcano, municipality: namesake });
+  assert.equal(request.areaCode, other.code);
+  issue.selectedIndex = 0;
+  issue.onchange();
+  assert.equal(area.value, other.code);
 });
