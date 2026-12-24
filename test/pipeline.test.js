@@ -1033,7 +1033,7 @@ test('municipal replay verifies a fresh selection even while an older browsing r
   assert.equal((await first).status, 400);
   assert.equal((await second).status, 400);
   slowBrowse.resolve(result([original]));
-  await browsing;
+  assert.deepEqual((await (await browsing).json()).bulletins, []);
   assert.deepEqual((await (await snapshot()).json()).bulletins, []);
   assert.equal(reads, 3);
   assert.equal((await replay()).status, 503);
@@ -1041,6 +1041,45 @@ test('municipal replay verifies a fresh selection even while an older browsing r
   assert.equal((await replay()).status, 200);
   assert.equal((await snapshot()).status, 200);
   assert.equal(reads, 5);
+});
+
+test('a superseded archive read cannot return a bulletin after a failed replay check', async () => {
+  const local = await import('../api/drill.js?municipal-pending-failure');
+  const { default: history } = await import('../api/_lib/jma-nago-rain-history.json', { with: { type: 'json' } });
+  const pending = Promise.withResolvers();
+  let reads = 0;
+  local.configureMunicipalFollow('rain', '4720900', async () => {
+    if (++reads === 1) return pending.promise;
+    throw Error('fixture archive unavailable');
+  });
+  const { followId } = (await local.GET().json()).municipalFollow;
+  const browse = () => local.GET(get('/api/drill?follow=municipal'));
+  const first = browse();
+  const second = browse();
+  const expectedIssue = history.bulletins[0];
+  const response = await local.POST(post('/api/drill', {
+    secret: 'drill-secret', scenario: 'jma-follow-municipality', bulletinId: expectedIssue.id, followId, expectedIssue,
+  }));
+  assert.equal(response.status, 503);
+  pending.resolve({ history, start: '2026-11-27', end: '2026-11-28' });
+  for (const reply of await Promise.all([first, second, browse()])) assert.equal(reply.status, 503);
+  assert.equal(reads, 2);
+});
+
+test('a municipal browse expires if the reader changes during the read', async () => {
+  const local = await import('../api/drill.js?municipal-browse-reader');
+  const { default: history } = await import('../api/_lib/jma-nago-rain-history.json', { with: { type: 'json' } });
+  const result = { history, start: '2026-11-27', end: '2026-11-28' };
+  local.configureMunicipalFollow('rain', '4720900', async () => {
+    local.configureMunicipalFollow('rain', '4720900', async () => result);
+    return result;
+  });
+  const browse = () => local.GET(get('/api/drill?follow=municipal'));
+  const expired = await browse();
+  assert.equal(expired.status, 409);
+  assert.equal((await expired.json()).bulletins, undefined);
+  const current = (await local.GET().json()).municipalFollow;
+  assert.equal((await (await browse()).json()).followId, current.followId);
 });
 
 test('a stale municipal tab cannot replay a shared source under a different reader', async () => {

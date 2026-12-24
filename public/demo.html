@@ -564,7 +564,7 @@ if (municipalFollow) {
     const started = revision;
     try {
       const response = await fetch(API + '/api/drill?follow=municipal', { signal: AbortSignal.timeout(50000) });
-      if (response.status === 404) return expireFollow();
+      if (response.status === 404 || response.status === 409) return expireFollow();
       if (!response.ok) throw new Error(`HTTP ${response.status}`);
       const data = await response.json();
       if (followExpired || started !== revision) return;

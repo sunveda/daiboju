@@ -73,8 +73,20 @@ export function configureMunicipalFollow(hazard, areaCode, read) {
   }
   municipalFollow = {
     followId, hazard, areaCode,
-    latest() {
-      return cached && Date.now() < expiresAt ? cached : refresh();
+    async browse() {
+      let request = cached && Date.now() < expiresAt ? cached : refresh();
+      for (;;) {
+        const state = await request;
+        if (this !== municipalFollow) return expiredReader();
+        // A replay can supersede a pending read. Follow the shared result
+        // without starting another read or returning the obsolete rows.
+        if (request !== cached) {
+          request = cached;
+          continue;
+        }
+        return state ? json(state.snapshot) :
+          json({ error: 'Could not read the municipal archive. Check the collector and dev server log.' }, 503);
+      }
     },
     verify() {
       // Never authorize a replay from a display snapshot. Concurrent replays
@@ -85,11 +97,14 @@ export function configureMunicipalFollow(hazard, areaCode, read) {
   };
 }
 
+function expiredReader() {
+  return json({ error: 'Municipal archive changed. Reload the drill console.' }, 409);
+}
+
 export function GET(request) {
   if (request && new URL(request.url).searchParams.get('follow') === 'municipal') {
     if (!municipalFollow) return json({ error: 'Municipal archive following is unavailable' }, 404);
-    return municipalFollow.latest().then(state => state ? json(state.snapshot) :
-      json({ error: 'Could not read the municipal archive. Check the collector and dev server log.' }, 503));
+    return municipalFollow.browse();
   }
   const bulletins = Object.fromEntries(Object.entries(SCENARIOS).filter(([, s]) => s.bulletins)
     .map(([key, s]) => [key, s.bulletins.filter(b => b.municipality.code === s.defaultArea)]));
@@ -156,10 +171,9 @@ export async function POST(request) {
   let scenario = Object.hasOwn(SCENARIOS, body.scenario) ? SCENARIOS[body.scenario] : null;
   if (body.scenario === followedScenario) {
     const reader = municipalFollow;
-    const stale = () => json({ error: 'Municipal archive changed. Reload the drill console.' }, 409);
-    if (!reader || reader.followId !== body.followId) return stale();
+    if (!reader || reader.followId !== body.followId) return expiredReader();
     const state = await reader.verify();
-    if (reader !== municipalFollow) return stale();
+    if (reader !== municipalFollow) return expiredReader();
     if (!state) return json({ error: 'Could not verify the municipal archive' }, 503);
     scenario = state.scenario;
   }

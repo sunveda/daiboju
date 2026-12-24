@@ -42,6 +42,7 @@ async function mountConsole() {
       }
       if (url === '/api/drill') return Response.json({ scenarios: {},
         municipalFollow: { followId, hazard: 'rain', areaCode: '4720900' } });
+      if (rows instanceof Response) return rows;
       if (!rows) return new Response(null, { status: 503 });
       return Response.json({ followId, hazard: 'rain', bulletins: await rows, unlistedReports, ...queue, areaCode: '4720900' });
     },
@@ -353,6 +354,24 @@ test('a changed or missing municipal issue ends recovery even when the old ID la
       assert.ok(calls.every(method => method === 'GET'));
     }
   }
+});
+
+test('a changed reader response expires an interrupted selection and stops refreshes', async () => {
+  const { get, calls, select, issued, refresh, setRows } = await mountConsole();
+  get('follow-latest').onclick();
+  assert.equal(select.value, issued.id);
+  setRows(null);
+  await refresh();
+  setRows(new Response(null, { status: 409 }));
+  await refresh();
+  assert.equal(get('follow-refresh').hidden, true);
+  assert.equal(select.value, '');
+  assert.match(get('follow-status').textContent, /Reload/);
+  const count = calls.length;
+  setRows([issued]);
+  await refresh();
+  assert.equal(calls.length, count);
+  assert.ok(!calls.includes('POST'));
 });
 
 test('restoring a selection never revives an in-flight result and a different archive expires it', async () => {
