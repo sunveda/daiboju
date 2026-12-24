@@ -59,6 +59,11 @@
             <label for="volcano-town">Find a municipality across saved reports</label>
             <select id="volcano-town" aria-describedby="volcano-span"></select>
             <p id="volcano-span" class="small muted" role="status"></p>
+            <div id="volcano-matches" hidden>
+              <label for="volcano-match">Matching reports for this municipality (JST)</label>
+              <select id="volcano-match"></select>
+              <button id="volcano-go" type="button" class="btn ghost" disabled>Go to selected match</button>
+            </div>
             <div id="volcano-jumps">
               <button id="volcano-jump" type="button" class="btn ghost" disabled>Go to first matching report</button>
               <button id="volcano-last" type="button" class="btn ghost" disabled hidden>Go to last matching report</button>
@@ -255,10 +260,28 @@ if (volcanoHistory) {
         + ' · Source records only: ' + sources + '.'
         + (code && sources + others > 0 ? ' A missing entry does not indicate a change in warning status.' : '');
     }
+    const matchList = $('volcano-match'), go = $('volcano-go');
+    let indexedTown;
+    function syncMatches(entry) {
+      // Keep a pending choice when an inspection finishes. Rebuild on town changes only.
+      if (indexedTown !== entry) {
+        indexedTown = entry;
+        matchList.replaceChildren(new Option('Choose a matching report', ''));
+        if (entry && entry.indices.length > 1) {
+          for (const i of entry.indices) {
+            matchList.add(new Option(reportLabels[i] + ' · ' + entry.groups.get(i), String(i)));
+          }
+        }
+      }
+      $('volcano-matches').hidden = matchList.disabled = !entry || entry.indices.length < 2;
+      go.disabled = matchList.disabled || !matchList.value;
+    }
+    matchList.onchange = () => syncMatches(byTown.get(town.value));
     let before, after;
     syncVolcanoControls = () => {
       const entry = byTown.get(town.value);
       const indices = entry?.indices ?? [];
+      syncMatches(entry);
       jump.disabled = indices.length === 0;
       last.hidden = last.disabled = indices.length < 2;
       const stamp = i => formatJst(reports[i].issuedAt) + ' JST';
@@ -287,6 +310,12 @@ if (volcanoHistory) {
       selectedTown = entry.first;
       move(entry.indices.at(position));
     }
+    go.onclick = () => {
+      const entry = byTown.get(town.value);
+      if (!matchList.value || !entry || entry !== indexedTown || entry.indices.length < 2) return;
+      const position = entry.indices.indexOf(Number(matchList.value));
+      if (position >= 0) jumpToMatch(position);
+    };
     jump.onclick = () => jumpToMatch(0);
     last.onclick = () => jumpToMatch(-1);
     previous.onclick = () => move(before);

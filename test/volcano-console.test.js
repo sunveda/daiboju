@@ -347,6 +347,42 @@ test('municipal group labels follow the exact town across saved reports without 
   assert.equal(lastRequest(), undefined);
 });
 
+test('selecting the middle match follows its town, skips revisions and waits for an explicit jump', async () => {
+  const middle = { ...normal, source: 'middle.xml', areas: [other, { ...town, warning: other.warning }] };
+  const reports = [normal, revision, middle, { ...normal, source: 'last.xml', areas: [town] }];
+  const { get, lastRequest } = await openArchive(reports);
+  const picker = get('volcano-town'), matches = get('volcano-match'), go = get('volcano-go');
+  const selectTown = code => {
+    picker.selectedIndex = picker.children.findIndex(o => o.value === code);
+    picker.onchange();
+  };
+  assert.equal(get('volcano-matches').hidden, true);
+  selectTown(town.code);
+  assert.equal(get('volcano-matches').hidden, false);
+  assert.deepEqual(matches.children.map(o => o.value), ['', '0', '2', '3']);
+  assert.match(matches.children[2].text, /3[.] .*middle.xml .*Both groups/);
+  assert.equal(go.disabled, true);
+  matches.selectedIndex = 2;
+  matches.onchange();
+  assert.equal(go.disabled, false);
+  assert.equal(get('volcano-issue').value, normal.source);
+  selectTown(other.code);
+  assert.equal(matches.value, '');
+  assert.equal(go.disabled, true);
+  go.onclick();
+  assert.equal(get('volcano-issue').value, normal.source);
+  selectTown(town.code);
+  matches.selectedIndex = 2;
+  matches.onchange();
+  go.onclick();
+  assert.equal(get('volcano-issue').value, middle.source);
+  assert.equal(get('volcano-area').value, town.code);
+  assert.equal(get('volcano-issue').focused, true);
+  assert.equal(get('volcano-matches').hidden, true);
+  assert.equal(go.disabled, true);
+  assert.equal(lastRequest(), undefined);
+});
+
 test('coverage counts source-only records without inferring a municipality', async () => {
   const single = await openArchive([normal]);
   assert.equal(single.get('volcano-coverage').hidden, true);
