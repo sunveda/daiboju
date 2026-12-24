@@ -25,7 +25,10 @@ async function openArchive(reports) {
   const fields = new Map([...html.matchAll(/ id="([^"]+)"/g)].map(([, id]) => [id, element()]));
   const get = id => fields.get(id);
   const volcanoHistory = { archiveId: 'load', volcanoCode: '350', start: '2020-07-31', end: '2020-07-31',
-    pendingDownloads: 2, retryPending: 1, reports };
+    pendingDownloads: 2, retryPending: 1, reports: reports.map(report => ({ ...report,
+      areas: report.areas.map(({code, name, warning, response}) =>
+        ({ code, name, hasWarning: !!warning, hasResponse: !!response })),
+    })) };
   let response, request;
   await runInNewContext('(async () => {' + script + '\n})()', {
     window: {}, document: { getElementById: get, querySelectorAll: () => [], createElement: element },
@@ -45,6 +48,7 @@ async function openArchive(reports) {
 
 test('changing volcanic reports clears municipal details, source links and the selected area', async () => {
   const { get, inspect } = await openArchive([normal, revision]);
+  assert.match(get('volcano-summary').textContent, /1 awaiting retry.*Attempt time unavailable/);
   const first = await inspect({ ...normal, volcano: sample.volcano, municipality: town });
   assert.equal(first.areaCode, town.code);
   assert.equal(first.archiveId, 'load');
@@ -63,6 +67,38 @@ test('changing volcanic reports clears municipal details, source links and the s
   assert.equal(get('volcano-link').href, undefined);
   assert.equal(get('alert-lanes').hidden, true);
   assert.match(get('volcano-time').textContent, /Source only/);
+});
+
+test('volcano previews require the original municipal groups, complete fields and a saved digest', async () => {
+  const { get, inspect } = await openArchive([normal]);
+  const data = { ...normal, volcano: sample.volcano, municipality: town };
+  for (const change of [
+    { volcano: { ...sample.volcano, kind: ' ' } },
+    { municipality: { ...town, warning: other.warning } },
+    { municipality: { ...town, response: null } },
+    { municipality: { ...town, response: { ...town.response, previousKind: null } } },
+    { municipality: { ...town, response: { ...town.response, condition: 1 } } },
+    { projectionNote: 'Source only.' },
+  ]) {
+    await inspect(data);
+    assert.equal(get('volcano-report').hidden, false);
+    await inspect({ ...data, ...change });
+    assert.match(get('status').textContent, /did not match/);
+    assert.equal(get('volcano-report').hidden, true);
+    assert.equal(get('volcano-changes').children.length, 0);
+    for (const id of ['volcano-place','volcano-source','volcano-time'])
+      assert.equal(get(id).textContent, '');
+  }
+  for (const sourceSha256 of [undefined, 'z'.repeat(64), 'd'.repeat(63)]) {
+    const tab = await openArchive([{ ...normal, sourceSha256 }]);
+    await tab.inspect({ ...data, sourceSha256 });
+    assert.equal(tab.get('volcano-report').hidden, true);
+  }
+  const only = await openArchive([revision]);
+  for (const change of [{ projectionNote: ' ' }, { projectionNote: 'Source only.', volcano: sample.volcano }]) {
+    await only.inspect({ ...revision, ...change });
+    assert.equal(only.get('volcano-report').hidden, true);
+  }
 });
 
 test('the console withholds stale archive, volcano, municipality and report responses', async () => {
@@ -285,6 +321,65 @@ test('full report labels distinguish other municipalities from source records wi
   assert.ok(issue.children[2].text.startsWith('Lists ' + other.code));
   assert.equal(issue.children[2].text.includes(town.code), false);
   assert.deepEqual(issue.children.map(option => option.value), reports.map(report => report.source));
+  assert.equal(lastRequest(), undefined);
+});
+
+test('municipal group labels follow the exact town across saved reports without inspecting one', async () => {
+  const warningOnly = { ...town, warning: other.warning, response: null };
+  const both = { ...town, warning: other.warning };
+  const reports = [normal, revision, { ...normal, source: 'next.xml', areas: [warningOnly] },
+    { ...normal, source: 'last.xml', areas: [both] }];
+  const { get, lastRequest } = await openArchive(reports);
+  const area = get('volcano-area'), issue = get('volcano-issue'), picker = get('volcano-town');
+  assert.match(area.children[0].text, /Response group only/);
+  assert.match(issue.children[0].text, /Response group only/);
+  assert.match(issue.children[1].text, /^Source record only/);
+  assert.match(issue.children[2].text, /Warning group only/);
+  assert.match(issue.children[3].text, /Both groups/);
+  picker.selectedIndex = picker.children.findIndex(option => option.value === town.code);
+  picker.onchange();
+  assert.match(get('volcano-span').textContent, /Warning group only: 1 .*Response group only: 1 .*Both groups: 1/);
+  assert.equal(issue.value, normal.source);
+  area.selectedIndex = 1;
+  area.onchange();
+  assert.match(issue.children[2].text, /^No entry/);
+  assert.equal(get('volcano-span').textContent, '');
+  assert.equal(lastRequest(), undefined);
+});
+
+test('selecting the middle match follows its town, skips revisions and waits for an explicit jump', async () => {
+  const middle = { ...normal, source: 'middle.xml', areas: [other, { ...town, warning: other.warning }] };
+  const reports = [normal, revision, middle, { ...normal, source: 'last.xml', areas: [town] }];
+  const { get, lastRequest } = await openArchive(reports);
+  const picker = get('volcano-town'), matches = get('volcano-match'), go = get('volcano-go');
+  const selectTown = code => {
+    picker.selectedIndex = picker.children.findIndex(o => o.value === code);
+    picker.onchange();
+  };
+  assert.equal(get('volcano-matches').hidden, true);
+  selectTown(town.code);
+  assert.equal(get('volcano-matches').hidden, false);
+  assert.deepEqual(matches.children.map(o => o.value), ['', '0', '2', '3']);
+  assert.match(matches.children[2].text, /3[.] .*middle.xml .*Both groups/);
+  assert.equal(go.disabled, true);
+  matches.selectedIndex = 2;
+  matches.onchange();
+  assert.equal(go.disabled, false);
+  assert.equal(get('volcano-issue').value, normal.source);
+  selectTown(other.code);
+  assert.equal(matches.value, '');
+  assert.equal(go.disabled, true);
+  go.onclick();
+  assert.equal(get('volcano-issue').value, normal.source);
+  selectTown(town.code);
+  matches.selectedIndex = 2;
+  matches.onchange();
+  go.onclick();
+  assert.equal(get('volcano-issue').value, middle.source);
+  assert.equal(get('volcano-area').value, town.code);
+  assert.equal(get('volcano-issue').focused, true);
+  assert.equal(get('volcano-matches').hidden, true);
+  assert.equal(go.disabled, true);
   assert.equal(lastRequest(), undefined);
 });
 
