@@ -555,6 +555,12 @@ For supported VFVO50 issuances, the result pairs municipal warning and response 
 
 To inspect one fixture without an archive, run `python3 scripts/build_jma_volcano_drill.py --municipal-bulletin test/fixtures/jma/45_03_01_200731_VFVO50.xml`. This prints the reported municipal changes. The existing Hakone exercise still requires the exact published fixture.
 
+### Inspect a volcanic archive in the local drill console
+
+Run `npm run dev -- --volcano-history .jma-replay/bulletins.sqlite 350 2020-07-30 2020-07-31` with a saved archive. The end date defaults to the start date. Open `/demo`, enter the local drill secret, choose a report and select a municipality where available. **Inspect saved report** shows the recorded previous and current descriptions and change for each group in Japanese. A missing group stays explicitly unlisted. A source-only revision has no municipality selector or change table.
+
+This reads one snapshot at startup. The pending and retry totals cover the whole product. Restart to load new data and reload the console after restarting. A choice from an earlier session cannot select a report from a new archive. This inspection never runs the alert pipeline or sends messages.
+
 ### Replay the Hakone volcanic warning exercise
 
 In the drill console, select **Preview JMA’s Hakone Town level 5 volcano exercise**. Both stages run in English and Japanese. The scenario uses JMA’s published VFVO50 example. The original report time is 13:26 JST on May 22, 2020. Its volcanic alert level rose from 1 to 5 for Hakoneyama (volcano code 315). The municipal warning and the municipal response both name Hakone Town (1438200). The sample calls for evacuation in at-risk residential areas. [JMA sample archive](https://xml.kishou.go.jp/jmaxml_20261118_Samples.zip) · [JMA volcanic alert levels](https://www.jma.go.jp/jma/kishou/know/kazan/English/level.html)

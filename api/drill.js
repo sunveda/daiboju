@@ -10,6 +10,14 @@ import typhoon from './_lib/jma-typhoon-sample.json' with { type: 'json' };
 const windScenario = 'jma-typhoon-wind-probability';
 const { areas: windAreas, ...windBulletin } = typhoon;
 
+const archiveVolcanoScenario = 'jma-local-volcano-history';
+let archiveVolcano;
+
+// Only the CLI can load an archive. A browser never supplies a database or date range.
+export function configureVolcanoArchive(history) {
+  archiveVolcano = { ...history, archiveId: randomUUID() };
+}
+
 const archiveWindScenario = 'jma-local-typhoon-history';
 let archiveWind;
 
@@ -80,6 +88,12 @@ export function GET(request) {
       .map(([key, s]) => [key, s.municipalTimelines])),
     forecastAreas: { [windScenario]: windAreas.map(({code, name, district, districtCode}) =>
       ({ code, name, district, districtCode })) },
+    ...(archiveVolcano && { volcanoHistory: {
+      ...archiveVolcano,
+      reports: archiveVolcano.reports.map(({ source, sourceSha256, issuedAt, infoType, municipalities }) => ({
+        source, sourceSha256, issuedAt, infoType, areas: municipalities.map(({ code, name }) => ({ code, name })),
+      })),
+    } }),
     ...(archiveWind && { windHistory: { archiveId: archiveWind.archiveId, areaCode: archiveWind.areaCode, range: archiveWind.range,
       pendingDownloads: archiveWind.pendingDownloads, reports: archiveWind.reports.map(
         ({ source, issuedAt, eventId, serial, infoType, status, storm }) => ({ source, issuedAt, eventId, serial, infoType, status, storm })) } }),
@@ -96,6 +110,18 @@ export async function POST(request) {
   const body = await readJson(request);
   if (!checkSecret(body?.secret, 'DRILL_SECRET')) return json({ error: 'Wrong drill secret' }, 401);
   if (typeof body.scenario !== 'string') return json({ error: 'Unknown scenario' }, 400);
+  if (body.scenario === archiveVolcanoScenario) {
+    if (!archiveVolcano || body.archiveId !== archiveVolcano.archiveId)
+      return json({ error: 'Volcano archive changed. Reload the drill console.' }, 409);
+    const report = archiveVolcano.reports.find(entry => entry.source === body.bulletinId);
+    if (!report) return json({ error: 'Choose a report in this volcano archive' }, 400);
+    const { municipalities, ...bulletin } = report;
+    const municipality = municipalities.find(area => area.code === body.areaCode);
+    if (municipalities.length ? !municipality : Object.hasOwn(body, 'areaCode'))
+      return json({ error: 'Choose a municipality listed in this report' }, 400);
+    return json({ ok: true, archiveId: archiveVolcano.archiveId, volcanoBulletin: { ...bulletin, municipality },
+      events: [], previews: [], deliveries: [] });
+  }
   if (body.scenario === archiveWindScenario) {
     if (!archiveWind || body.archiveId !== archiveWind.archiveId)
       return json({ error: 'Typhoon archive changed. Reload the drill console.' }, 409);

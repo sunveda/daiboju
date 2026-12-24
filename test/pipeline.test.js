@@ -1002,3 +1002,46 @@ test('a failed metrics write cannot stop the next alert stage or replace a proce
   t.mock.method(_memoryStore, 'set', async () => { throw failure; });
   await assert.rejects(handleEvents([{ ...event, stage: 1 }]), err => err === failure);
 });
+
+test('volcano archive binds the report and municipality to a single local load without delivery', async () => {
+  const local = await import('../api/drill.js?volcano-archive-test');
+  const { default: sample } = await import('./fixtures/jma/kusatsu-shirane.json', { with: { type: 'json' } });
+  const scenario = 'jma-local-volcano-history';
+  const selection = { secret: 'drill-secret', scenario, bulletinId: 'report.xml', areaCode: '1042600' };
+  const request = (extra = {}) => local.POST(post('/api/drill', { ...selection, ...extra }));
+  assert.equal((await local.GET().json()).volcanoHistory, undefined);
+  assert.equal((await request()).status, 409);
+  const snapshot = { volcanoCode: '350', start: '2020-07-31', end: '2020-07-31',
+    pendingDownloads: 3, retryPending: 1, oldestRetryAttemptJst: null, reports: [
+      { ...sample, source: selection.bulletinId, infoType: '発表' },
+      { source: 'correct.xml', infoType: '訂正', issuedAt: sample.issuedAt, sourceSha256: 'b'.repeat(64),
+        municipalities: [], projectionNote: 'Source only.' },
+    ] };
+  local.configureVolcanoArchive(snapshot);
+  const { volcanoHistory } = await local.GET().json();
+  assert.ok(volcanoHistory.archiveId);
+  assert.equal(volcanoHistory.retryPending, 1);
+  const [normal, revision] = volcanoHistory.reports;
+  assert.deepEqual(normal.areas, sample.municipalities.map(({ code, name }) => ({ code, name })));
+  assert.equal(normal.municipalities, undefined);
+  assert.equal(normal.volcano, undefined);
+  assert.deepEqual(revision.areas, []);
+  selection.archiveId = volcanoHistory.archiveId;
+  assert.equal((await request({ secret: 'wrong' })).status, 401);
+  for (const args of [{ bulletinId: 'unknown' }, { areaCode: '1438200' }, { areaCode: undefined },
+    { bulletinId: 'correct.xml' }]) assert.equal((await request(args)).status, 400);
+  for (const area of sample.municipalities) {
+    const result = await (await request({ areaCode: area.code })).json();
+    assert.equal(result.archiveId, selection.archiveId);
+    assert.deepEqual(result.volcanoBulletin.municipality, area);
+    assert.deepEqual(result.volcanoBulletin.volcano, sample.volcano);
+    assert.equal(result.volcanoBulletin.municipalities, undefined);
+    for (const list of ['previews', 'deliveries', 'events']) assert.deepEqual(result[list], []);
+  }
+  const meta = await (await request({ bulletinId: revision.source, areaCode: undefined })).json();
+  assert.equal(meta.volcanoBulletin.projectionNote, 'Source only.');
+  assert.equal(meta.volcanoBulletin.municipality, undefined);
+  assert.deepEqual(meta.deliveries, []);
+  local.configureVolcanoArchive(snapshot);
+  assert.equal((await request()).status, 409);
+});
