@@ -55,6 +55,11 @@
         <h2>Volcanic reports · Local archive</h2>
         <p id="volcano-summary" class="small muted"></p>
         <div id="volcano-selection" hidden>
+          <div id="volcano-index" hidden>
+            <label for="volcano-town">Find a municipality across saved reports</label>
+            <select id="volcano-town"></select>
+            <button id="volcano-jump" type="button" class="btn ghost" disabled>Go to first matching report</button>
+          </div>
           <label for="volcano-issue">Saved report (JST)</label>
           <select id="volcano-issue"></select>
           <div id="volcano-area-field">
@@ -197,13 +202,23 @@ if (volcanoHistory) {
     const previous = $('volcano-previous'), next = $('volcano-next');
     const byTown = new Map();
     for (const [i, report] of reports.entries()) {
-      for (const { code } of report.areas) {
-        if (!byTown.has(code)) byTown.set(code, []);
-        byTown.get(code).push(i);
+      for (const entry of report.areas) {
+        if (!byTown.has(entry.code)) byTown.set(entry.code, { first: entry, indices: [] });
+        byTown.get(entry.code).indices.push(i);
+      }
+    }
+    const town = $('volcano-town'), jump = $('volcano-jump');
+    if (reports.length > 1 && byTown.size) {
+      $('volcano-index').hidden = false;
+      town.add(new Option('Choose a municipality', ''));
+      for (const code of [...byTown.keys()].sort()) {
+        const { first, indices: matches } = byTown.get(code);
+        town.add(new Option(`${first.name} (${code}) · ${matches.length} report(s)`, code));
       }
     }
     let before, after;
     syncVolcanoControls = () => {
+      jump.disabled = !byTown.has(town.value);
       $('volcano-open').disabled = !!reports[issue.selectedIndex].areas.length && !area.value;
       previous.disabled = before === undefined;
       next.disabled = after === undefined;
@@ -214,10 +229,18 @@ if (volcanoHistory) {
       selectReport();
       issue.focus();
     }
+    town.onchange = syncVolcanoControls;
+    jump.onclick = () => {
+      const entry = byTown.get(town.value);
+      if (!entry) return;
+      selectedTown = entry.first;
+      move(entry.indices[0]);
+    };
     previous.onclick = () => move(before);
     next.onclick = () => move(after);
     function selectReport() {
       reset();
+      town.selectedIndex = 0;
       const { areas } = reports[issue.selectedIndex];
       const index = selectedTown ? areas.findIndex(row => row.code === selectedTown.code) : 0;
       const unavailable = areas.length > 0 && index < 0;
@@ -233,7 +256,7 @@ if (volcanoHistory) {
         ? `${selectedTown.name} (${selectedTown.code}) is not listed in this report. Choose another municipality or report.`
         : '';
       $('volcano-area-field').hidden = !areas.length;
-      const matches = byTown.get(selectedTown?.code) ?? [];
+      const matches = byTown.get(selectedTown?.code)?.indices ?? [];
       before = matches.findLast(i => i < issue.selectedIndex);
       after = matches.find(i => i > issue.selectedIndex);
       const position = matches.indexOf(issue.selectedIndex);

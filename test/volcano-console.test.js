@@ -170,3 +170,54 @@ test('an archive of source-only revisions has no town navigation or implicit sel
   assert.equal(get('volcano-navigation').hidden, true);
   assert.equal(get('volcano-open').disabled, false);
 });
+
+test('archive index finds a later namesake by code without inspecting or mixing reports', async () => {
+  const namesake = { ...other, name: town.name };
+  const early = { ...normal, areas: [town] };
+  const later = { ...normal, source: 'later.xml', areas: [town, namesake] };
+  const renamed = { ...normal, source: 'new-name.xml', areas: [other] };
+  const { get, inspect, lastRequest } = await openArchive([early, revision, later, renamed]);
+  const picker = get('volcano-town'), jump = get('volcano-jump');
+  assert.equal(get('volcano-index').hidden, false);
+  assert.equal(picker.children.length, 3);
+  assert.equal(jump.disabled, true);
+  const initial = await inspect({ ...early, volcano: sample.volcano, municipality: town });
+  picker.selectedIndex = picker.children.findIndex(item => item.value === namesake.code);
+  assert.ok(picker.children[picker.selectedIndex].text.includes(namesake.name));
+  assert.match(picker.children[picker.selectedIndex].text, /2 report/);
+  picker.onchange();
+  assert.equal(get('volcano-issue').value, early.source);
+  assert.equal(jump.disabled, false);
+  jump.onclick();
+  assert.equal(get('volcano-report').hidden, true);
+  assert.equal(get('volcano-issue').value, later.source);
+  assert.equal(get('volcano-issue').focused, true);
+  assert.equal(get('volcano-area').value, namesake.code);
+  assert.equal(lastRequest(), initial);
+  assert.equal(jump.disabled, true);
+  assert.equal(picker.value, '');
+  assert.equal(get('volcano-previous').disabled, true);
+  get('volcano-next').onclick();
+  assert.equal(get('volcano-issue').value, renamed.source);
+  assert.equal(get('volcano-area').value, other.code);
+  const request = await inspect({ ...renamed, volcano: sample.volcano, municipality: other });
+  assert.equal(request.areaCode, other.code);
+  assert.equal(request.bulletinId, renamed.source);
+});
+
+test('the town index skips source-only starts and hides without a usable report choice', async () => {
+  for (const reports of [[normal], [revision, { ...revision, source: 'other.xml' }]]) {
+    const { get } = await openArchive(reports);
+    assert.notEqual(get('volcano-index').hidden, false);
+    assert.equal(get('volcano-jump').disabled, true);
+  }
+  const { get, lastRequest } = await openArchive([revision, normal]);
+  const picker = get('volcano-town');
+  picker.selectedIndex = 1;
+  picker.onchange();
+  const code = picker.value;
+  get('volcano-jump').onclick();
+  assert.equal(get('volcano-issue').value, normal.source);
+  assert.equal(get('volcano-area').value, code);
+  assert.equal(lastRequest(), undefined);
+});
