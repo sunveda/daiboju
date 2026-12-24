@@ -538,6 +538,14 @@ def weather_snapshot(db, title):
     return documents, pending
 
 
+def history_retry_time(timestamp):
+    """Keep saved bulletins readable even when a pending download has a bad timestamp."""
+    try:
+        return retry_time_jst(timestamp)
+    except ValueError:
+        return None
+
+
 def retry_time_jst(timestamp):
     if timestamp is None:
         return None
@@ -801,16 +809,12 @@ def main():
                 rows = volcano_history(docs, args.volcano_code, args.start, end)
                 print(json.dumps({"volcanoCode": args.volcano_code, "start": args.start.isoformat(),
                                   "end": end.isoformat(), "reports": rows, "pendingDownloads": pending,
-                                  "retryPending": retries, "oldestRetryAttemptJst": retry_time_jst(oldest)},
+                                  "retryPending": retries, "oldestRetryAttemptJst": history_retry_time(oldest)},
                                  ensure_ascii=False, indent=2))
                 return 0
             if args.command in ("typhoon-history", "typhoon-areas"):
                 docs, pending, retries, oldest = weather_queue_snapshot(db, WIND_TITLE)
-                try:
-                    retry_time = retry_time_jst(oldest)
-                except ValueError:
-                    # Keep a readable product available even if a retry clock is out of range.
-                    retry_time = None
+                retry_time = history_retry_time(oldest)
                 if args.command == "typhoon-areas":
                     result = forecast_areas(docs, args.start, args.end or args.start)
                 else:

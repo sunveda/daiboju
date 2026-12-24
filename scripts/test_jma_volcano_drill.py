@@ -139,3 +139,9 @@ class VolcanoArchiveTests(unittest.TestCase):
             self.assertEqual((result["pendingDownloads"], result["retryPending"]), (2, 1))
             self.assertEqual(result["oldestRetryAttemptJst"], "1970-01-01T09:01:00.000+09:00")
             self.assertEqual(path.read_bytes(), before)
+            with closing(open_archive(path)) as db, db:
+                db.execute("UPDATE entries SET attempted=1e30 WHERE url='retry'")
+            before = path.read_bytes()
+            recovered = json.loads(subprocess.check_output(args))
+            self.assertEqual(recovered, {**result, "oldestRetryAttemptJst": None})
+            self.assertEqual(path.read_bytes(), before)

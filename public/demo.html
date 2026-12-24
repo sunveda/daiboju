@@ -193,7 +193,8 @@ if (volcanoHistory) {
   $('volcano-summary').textContent = [
     'Volcano ' + volcanoCode, (start === end ? start : start + ' to ' + end) + ' JST',
     reports.length + ' saved report(s)', pendingDownloads + ' pending across all volcanoes',
-    retryPending + ' awaiting retry', oldestRetryAttemptJst && 'Oldest attempt ' + oldestRetryAttemptJst,
+    retryPending + ' awaiting retry', retryPending > 0 &&
+      (oldestRetryAttemptJst ? 'Oldest attempt ' + oldestRetryAttemptJst : 'Attempt time unavailable'),
     'Inspection only. No alerts are sent.',
   ].filter(Boolean).join(' · ');
   if (reports.length) {
@@ -589,6 +590,9 @@ function clearResults() {
   activeFollowedReplay = null;
   $('volcano-report').hidden = true;
   $('volcano-changes').replaceChildren();
+  $('volcano-place').textContent = '';
+  $('volcano-source').textContent = '';
+  $('volcano-time').textContent = '';
   showForecastSource(null, 'volcano');
   showForecastSource(null);
   showForecastSource(null, 'wind');
@@ -625,6 +629,23 @@ function showForecastSource(source, prefix = 'forecast') {
   $(prefix + '-origin').hidden = !valid;
 }
 
+function validVolcanoChange(change) {
+  return ['previousKind', 'previousCode', 'kind', 'code', 'condition']
+    .every(key => typeof change?.[key] === 'string' && change[key].trim());
+}
+
+function matchesVolcanoDetails(data, area) {
+  if (!area) return !data.volcano && !data.municipality &&
+    typeof data.projectionNote === 'string' && !!data.projectionNote.trim();
+  const town = data.municipality;
+  return !data.projectionNote && town?.code === area.code && town.name === area.name &&
+    data.volcano?.areaCode === volcanoHistory.volcanoCode && validVolcanoChange(data.volcano) &&
+    typeof data.volcano.area === 'string' && !!data.volcano.area.trim() &&
+    (area.hasWarning || area.hasResponse) &&
+    (area.hasWarning ? validVolcanoChange(town.warning) : town.warning === null) &&
+    (area.hasResponse ? validVolcanoChange(town.response) : town.response === null);
+}
+
 function showVolcano(result, selection) {
   const report = volcanoHistory.reports.find(row => row.source === selection.bulletinId);
   const area = report?.areas.find(row => row.code === selection.areaCode);
@@ -632,9 +653,8 @@ function showVolcano(result, selection) {
   if (!report || !data || result.ok !== true || result.archiveId !== volcanoHistory.archiveId ||
       data.source !== report.source || data.sourceSha256 !== report.sourceSha256 ||
       data.issuedAt !== report.issuedAt || data.infoType !== report.infoType ||
-      (report.areas.length ? !area || data.municipality?.code !== area.code ||
-        data.municipality.name !== area.name || data.volcano?.areaCode !== volcanoHistory.volcanoCode :
-        !!data.municipality || !data.projectionNote)) {
+      typeof report.sourceSha256 !== 'string' || !/^[a-f0-9]{64}$/.test(report.sourceSha256) ||
+      (report.areas.length && !area) || !matchesVolcanoDetails(data, area)) {
     throw new Error('The report did not match the selected volcano archive. Reload the drill console.');
   }
   $('volcano-place').textContent = '[DRILL] ' + (area

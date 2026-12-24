@@ -25,7 +25,10 @@ async function openArchive(reports) {
   const fields = new Map([...html.matchAll(/ id="([^"]+)"/g)].map(([, id]) => [id, element()]));
   const get = id => fields.get(id);
   const volcanoHistory = { archiveId: 'load', volcanoCode: '350', start: '2020-07-31', end: '2020-07-31',
-    pendingDownloads: 2, retryPending: 1, reports };
+    pendingDownloads: 2, retryPending: 1, reports: reports.map(report => ({ ...report,
+      areas: report.areas.map(({code, name, warning, response}) =>
+        ({ code, name, hasWarning: !!warning, hasResponse: !!response })),
+    })) };
   let response, request;
   await runInNewContext('(async () => {' + script + '\n})()', {
     window: {}, document: { getElementById: get, querySelectorAll: () => [], createElement: element },
@@ -45,6 +48,7 @@ async function openArchive(reports) {
 
 test('changing volcanic reports clears municipal details, source links and the selected area', async () => {
   const { get, inspect } = await openArchive([normal, revision]);
+  assert.match(get('volcano-summary').textContent, /1 awaiting retry.*Attempt time unavailable/);
   const first = await inspect({ ...normal, volcano: sample.volcano, municipality: town });
   assert.equal(first.areaCode, town.code);
   assert.equal(first.archiveId, 'load');
@@ -63,6 +67,38 @@ test('changing volcanic reports clears municipal details, source links and the s
   assert.equal(get('volcano-link').href, undefined);
   assert.equal(get('alert-lanes').hidden, true);
   assert.match(get('volcano-time').textContent, /Source only/);
+});
+
+test('volcano previews require the original municipal groups, complete fields and a saved digest', async () => {
+  const { get, inspect } = await openArchive([normal]);
+  const data = { ...normal, volcano: sample.volcano, municipality: town };
+  for (const change of [
+    { volcano: { ...sample.volcano, kind: ' ' } },
+    { municipality: { ...town, warning: other.warning } },
+    { municipality: { ...town, response: null } },
+    { municipality: { ...town, response: { ...town.response, previousKind: null } } },
+    { municipality: { ...town, response: { ...town.response, condition: 1 } } },
+    { projectionNote: 'Source only.' },
+  ]) {
+    await inspect(data);
+    assert.equal(get('volcano-report').hidden, false);
+    await inspect({ ...data, ...change });
+    assert.match(get('status').textContent, /did not match/);
+    assert.equal(get('volcano-report').hidden, true);
+    assert.equal(get('volcano-changes').children.length, 0);
+    for (const id of ['volcano-place','volcano-source','volcano-time'])
+      assert.equal(get(id).textContent, '');
+  }
+  for (const sourceSha256 of [undefined, 'z'.repeat(64), 'd'.repeat(63)]) {
+    const tab = await openArchive([{ ...normal, sourceSha256 }]);
+    await tab.inspect({ ...data, sourceSha256 });
+    assert.equal(tab.get('volcano-report').hidden, true);
+  }
+  const only = await openArchive([revision]);
+  for (const change of [{ projectionNote: ' ' }, { projectionNote: 'Source only.', volcano: sample.volcano }]) {
+    await only.inspect({ ...revision, ...change });
+    assert.equal(only.get('volcano-report').hidden, true);
+  }
 });
 
 test('the console withholds stale archive, volcano, municipality and report responses', async () => {

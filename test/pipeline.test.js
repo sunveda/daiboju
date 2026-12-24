@@ -1029,7 +1029,8 @@ test('volcano archive binds the report and municipality to a single local load w
   assert.ok(volcanoHistory.archiveId);
   assert.equal(volcanoHistory.retryPending, 1);
   const [normal, revision] = volcanoHistory.reports;
-  assert.deepEqual(normal.areas, sample.municipalities.map(({ code, name }) => ({ code, name })));
+  assert.deepEqual(normal.areas, sample.municipalities.map(({ code, name, warning, response }) =>
+    ({ code, name, hasWarning: !!warning, hasResponse: !!response })));
   assert.equal(normal.municipalities, undefined);
   assert.equal(normal.volcano, undefined);
   assert.deepEqual(revision.areas, []);

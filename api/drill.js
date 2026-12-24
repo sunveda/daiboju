@@ -91,7 +91,8 @@ export function GET(request) {
     ...(archiveVolcano && { volcanoHistory: {
       ...archiveVolcano,
       reports: archiveVolcano.reports.map(({ source, sourceSha256, issuedAt, infoType, municipalities }) => ({
-        source, sourceSha256, issuedAt, infoType, areas: municipalities.map(({ code, name }) => ({ code, name })),
+        source, sourceSha256, issuedAt, infoType, areas: municipalities.map(({ code, name, warning, response }) =>
+          ({ code, name, hasWarning: !!warning, hasResponse: !!response })),
       })),
     } }),
     ...(archiveWind && { windHistory: { archiveId: archiveWind.archiveId, areaCode: archiveWind.areaCode, range: archiveWind.range,
