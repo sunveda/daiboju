@@ -82,6 +82,10 @@
             <button id="volcano-previous" type="button" class="btn ghost">Previous report for this town</button>
             <button id="volcano-next" type="button" class="btn ghost">Next report for this town</button>
           </div>
+          <div id="volcano-compare-field" hidden>
+            <label for="volcano-compare-from">Earlier report for this town (JST)</label>
+            <select id="volcano-compare-from" disabled></select>
+          </div>
           <button id="volcano-compare" type="button" class="btn ghost" hidden disabled>Compare with previous report for this town</button>
           <button id="volcano-open" type="button" class="btn">Inspect saved report</button>
         </div>
@@ -228,7 +232,25 @@ if (volcanoHistory) {
     let selectedTown;
     const missing = $('volcano-missing');
     const previous = $('volcano-previous'), next = $('volcano-next');
-    const compare = $('volcano-compare');
+    const compare = $('volcano-compare'), compareFrom = $('volcano-compare-from');
+    let earlierMatches = [];
+    function comparisonIndex() {
+      const index = earlierMatches[compareFrom.selectedIndex];
+      if (index !== undefined && compareFrom.value === String(index)) return index;
+    }
+    function syncComparison() {
+      const index = comparisonIndex();
+      $('volcano-compare-field').hidden = compareFrom.disabled = earlierMatches.length < 2;
+      compare.hidden = !earlierMatches.length;
+      compare.disabled = index === undefined;
+      compare.textContent = index === undefined || index === earlierMatches[0]
+        ? 'Compare with previous report for this town'
+        : 'Compare with report ' + (index + 1) + ' for this town';
+    }
+    compareFrom.onchange = () => {
+      reset();
+      syncComparison();
+    };
     const byTown = new Map();
     function groupLabel(area) {
       if (area.hasWarning && area.hasResponse) return 'Both groups';
@@ -310,7 +332,7 @@ if (volcanoHistory) {
         $('volcano-span').textContent += ' · ' + [...counts].map(([label, n]) => label + ': ' + n).join(' · ');
       }
       $('volcano-open').disabled = !!reports[issue.selectedIndex].areas.length && !area.value;
-      compare.hidden = compare.disabled = before === undefined || !area.value;
+      syncComparison();
       previous.disabled = before === undefined;
       next.disabled = after === undefined;
     };
@@ -360,6 +382,9 @@ if (volcanoHistory) {
       before = matches.findLast(i => i < issue.selectedIndex);
       after = matches.find(i => i > issue.selectedIndex);
       const position = matches.indexOf(issue.selectedIndex);
+      earlierMatches = position > 0 ? matches.slice(0, position).reverse() : [];
+      compareFrom.replaceChildren(...earlierMatches.map(i =>
+        new Option(reportLabels[i] + ' · ' + byTown.get(area.value).groups.get(i), String(i))));
       $('volcano-navigation').hidden = before === undefined && after === undefined;
       $('volcano-position').textContent = selectedTown
         ? `${selectedTown.name} (${selectedTown.code}) · ` + (position < 0
@@ -377,10 +402,11 @@ if (volcanoHistory) {
     selectReport();
     $('volcano-selection').hidden = false;
     compare.onclick = () => {
-      if (before === undefined || !area.value) return;
+      const index = comparisonIndex();
+      if (index === undefined || !area.value) return;
       return run(volcanoScenario, compare, {
         archiveId, bulletinId: issue.value, areaCode: area.value,
-      }, null, reports[before]);
+      }, null, reports[index]);
     };
     $('volcano-open').onclick = () => {
       const report = reports[issue.selectedIndex];
@@ -746,12 +772,13 @@ function showVolcanoComparison(current, earlier) {
   const baseline = earlier.data;
   const between = reports.slice(start + 1, end);
   const sourceOnly = between.filter(report => !report.areas.length).length;
+  const sameTown = between.filter(report => report.areas.some(area => area.code === current.area.code)).length;
   showForecastSource(baseline.source, 'earlier-volcano');
   $('volcano-baseline').textContent = [
     `Earlier report ${start + 1} · ${formatJst(baseline.issuedAt)} JST · ${baseline.infoType}`,
     `${earlier.area.name} (${earlier.area.code})`,
     `Selected report ${end + 1} · Intervening saved records: ${end - start - 1}`,
-    `Source records only: ${sourceOnly} · Other municipalities only: ${between.length - sourceOnly}`,
+    `Listing this town: ${sameTown} · Source records only: ${sourceOnly} · Other municipalities only: ${between.length - sourceOnly - sameTown}`,
     `Earlier source: ${baseline.source} · SHA-256 ${baseline.sourceSha256}`,
   ].join(' · ');
   const previous = new Map(volcanoGroups(baseline));

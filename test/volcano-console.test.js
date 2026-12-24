@@ -103,6 +103,65 @@ test('compares the nearest earlier entry by town code and shows the intervening 
   assert.equal(get('volcano-pairs').children.length, 0);
 });
 
+test('selects only earlier reports for the same code and recounts gaps without changing navigation', async () => {
+  const prior = { ...normal, source: 'prior.xml', areas: [town] };
+  const absent = { ...normal, source: 'namesake.xml', areas: [{ ...other, name: town.name }] };
+  const last = { ...normal, source: 'last.xml' };
+  const { get, compare, lastRequest } = await openArchive([normal, revision, prior, absent, last]);
+  const from = get('volcano-compare-from'), issue = get('volcano-issue'), area = get('volcano-area');
+  const button = get('volcano-compare');
+  const select = index => { issue.selectedIndex = index; issue.onchange(); };
+  for (const index of [0, 1, 2, 3]) {
+    select(index);
+    assert.equal(get('volcano-compare-field').hidden, true);
+    assert.equal(from.disabled, true);
+    assert.equal(button.disabled, index !== 2);
+  }
+  select(4);
+  assert.equal(get('volcano-compare-field').hidden, false);
+  assert.equal(from.disabled, false);
+  assert.deepEqual(Array.from(from.children, option => option.value), ['2', '0']);
+  assert.match(from.children[0].text, /^3\. .*prior.xml .*group/i);
+  assert.equal(from.value, '2');
+  from.selectedIndex = 1;
+  from.onchange();
+  assert.equal(lastRequest(), undefined);
+  assert.match(button.textContent, /report 1 /);
+  const reply = report => ({ ...report, volcano: sample.volcano, municipality: town });
+  const requests = await compare([reply(last), reply(normal)]);
+  assert.deepEqual(requests.map(r => [r.bulletinId, r.areaCode]),
+    [[last.source, town.code], [normal.source, town.code]]);
+  assert.match(get('volcano-baseline').textContent,
+    /Intervening saved records: 3 .*Listing this town: 1 .*Source records only: 1 .*Other municipalities only: 1/);
+  assert.equal(from.value, '0');
+  assert.equal(from.disabled, false);
+  from.selectedIndex = 0;
+  from.onchange();
+  assert.equal(get('volcano-report').hidden, true);
+  assert.equal(get('volcano-baseline').textContent, '');
+  assert.equal(lastRequest().bulletinId, normal.source);
+  from.selectedIndex = -1;
+  from.onchange();
+  assert.equal(button.disabled, true);
+  assert.deepEqual(await compare([]), []);
+  from.selectedIndex = 1;
+  from.onchange();
+  area.selectedIndex = 1;
+  area.onchange();
+  assert.equal(from.value, '3');
+  assert.equal(from.children.length, 2);
+  area.selectedIndex = 0;
+  area.onchange();
+  assert.equal(from.value, '2');
+  from.selectedIndex = 1;
+  from.onchange();
+  get('volcano-previous').onclick();
+  assert.equal(issue.selectedIndex, 2);
+  get('volcano-next').onclick();
+  assert.equal(from.value, '2');
+  assert.equal(button.textContent, 'Compare with previous report for this town');
+});
+
 test('compares saved code strings exactly and keeps the two XML sources separate', async () => {
   const later = { ...normal, source: normal.source.replace('fixture.xml', 'later.xml') };
   const { get, compare, inspect } = await openArchive([normal, later]);
