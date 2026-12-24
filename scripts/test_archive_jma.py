@@ -705,6 +705,48 @@ class ArchiveTests(unittest.TestCase):
         self.assertFalse(output.exists())
         self.assertEqual(json.loads(compare.stdout)["comparison"], failure["comparison"])
 
+    def test_collector_state_requires_reusable_entries_and_validators(self):
+        capture(self.db, "weather", TITLE, request=self.request)
+        baseline = archive_jma.verify_reports(self.db, collector_state=True)
+        reports = archive_jma.verify_reports(self.db, sha256=True)
+        for column, value in [
+            ("entries.feed", LONG_FEEDS["weather"]), ("entries.title", " \t"),
+            ("entries.title", b"title"), ("entries.url", R2 + "?not-a-report"),
+            ("entries.url", b"url"), ("entries.attempted", -1), ("entries.attempted", "yesterday"),
+            ("entries.attempted", 1e25), ("entries.attempted", float("inf")),
+            ("feeds.feed", "unknown"), ("feeds.title", ""), ("feeds.modified", "a\nb"),
+            ("feeds.modified", b"bad"), ("feeds.modified", "更新"),
+        ]:
+            table, field = column.split(".")
+            with self.subTest(column=column, value=value):
+                try:
+                    where = " WHERE url=?" if table == "entries" else ""
+                    self.db.execute(f"UPDATE {table} SET {field}=?" + where,
+                                    (value, R2) if where else (value,))
+                    with self.assertRaisesRegex(ValueError, "Invalid collector data in " + table):
+                        archive_jma.verify_reports(self.db, collector_state=True)
+                    with self.assertRaisesRegex(ValueError, "Invalid collector data in " + table):
+                        archive_jma.verify_reports(self.db, expected=baseline)
+                    self.assertEqual(archive_jma.verify_reports(self.db, sha256=True), reports)
+                finally:
+                    self.db.rollback()
+        self.assertEqual(archive_jma.verify_reports(self.db, collector_state=True), baseline)
+
+    def test_invalid_pending_url_cannot_become_a_trusted_baseline_or_backup(self):
+        capture(self.db, "weather", TITLE, request=self.request)
+        with self.db:
+            self.db.execute("UPDATE entries SET url='private fixture' WHERE url=?", (R2,))
+        for command in ("verify", "backup"):
+            destination = self.path.with_name(command + ".out")
+            args = [sys.executable, archive_jma.__file__, command, self.path, "--collector-state"]
+            if command == "verify":
+                args.append("--write-manifest")
+            result = subprocess.run([*args, destination], capture_output=True)
+            self.assertEqual(result.returncode, 1)
+            self.assertFalse(destination.exists())
+            self.assertFalse(result.stdout)
+            self.assertEqual(result.stderr.strip(), b"Invalid collector data in entries")
+
     def test_collector_state_covers_retries_discovery_order_and_feed_versions(self):
         capture(self.db, "weather", TITLE, request=self.request)
         with self.db:

@@ -368,6 +368,8 @@ python3 scripts/archive_jma.py verify "$snapshot" --collector-state --against sn
 
 The receipt adds row counts and SHA-256 digests for `feeds` and `entries`. It covers the current and historical feed validators, title and URL assignments, retry times and the discovery order used to break ties. The collector can append while previously saved XML is being checked. Verification uses the queue and saved URL list from the same snapshot.
 
+Full verification checks the queue before writing a receipt or publishing a backup. Each entry needs a known feed, a nonblank title, an official report URL and either zero or a nonnegative timestamp that can be shown in Japan time. Long-term feed URLs are valid only as validator keys. A missing validator is allowed for a feed that needs a fresh read. An invalid row stops the check and identifies its table without printing its contents. Report-only verification remains available to recover previously saved XML.
+
 Both `verify --against` and `backup --against` automatically check collector state when present. Specify `--collector-state` to require this evidence and reject a report-only baseline. A difference in either group appears under `comparison.collectorChanged` and prevents publication of a new backup or checksum manifest. A later poll may legitimately change the queue even when all saved XML still matches. Compare a restored copy before restarting collection. Older report-only checks remain available for archives that intentionally omit collector history.
 
 After copying or restoring an archive, check its saved reports before replaying them.

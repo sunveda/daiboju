@@ -288,6 +288,31 @@ def backup_archive(db, destination, *, verify=False, expected=None, collector_st
         return {"published": True, **verification}
 
 
+def validate_collector_row(table, row):
+    # Historical feed URLs are validator keys only. Pending downloads from
+    # both feeds use the short feed name and an exact, plain Atom title.
+    feed, title = row[:2]
+    if not isinstance(title, str) or not title.strip() or "\x00" in title:
+        raise ValueError("Invalid product title")
+    if table == "feeds":
+        modified = row[2]
+        if feed not in FEEDS and feed not in LONG_FEEDS.values():
+            raise ValueError("Unknown feed")
+        if modified is not None:
+            if not isinstance(modified, str) or any(char in modified for char in "\r\n\x00"):
+                raise ValueError("Invalid feed validator")
+            # urllib has to send this value back as an HTTP header.
+            modified.encode("latin-1")
+        return
+    url, attempted = row[2:]
+    if feed not in FEEDS or not isinstance(url, str) or not REPORT_URL.fullmatch(url):
+        raise ValueError("Invalid report location")
+    if not isinstance(attempted, (int, float)) or attempted < 0:
+        raise ValueError("Invalid retry time")
+    if attempted:
+        retry_time_jst(attempted)
+
+
 def collector_checksums(db):
     # Equal retry times are resolved by first discovery (rowid). Preserve the
     # relative order, without tying a logical backup to physical row numbers.
@@ -301,6 +326,7 @@ def collector_checksums(db):
         count = 0
         for row in db.execute(query):
             try:
+                validate_collector_row(name, row)
                 encoded = json.dumps(row, separators=(",", ":"), allow_nan=False).encode("ascii")
             except (ValueError, TypeError) as exc:
                 raise ValueError(f"Invalid collector data in {name}") from exc
