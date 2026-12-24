@@ -22,7 +22,7 @@
   #follow-choices { display: grid; gap: 8px; margin-bottom: 8px; min-width: 0; }
   #follow-choices select { margin-bottom: 0; min-width: 0; }
   #follow-position { margin: 0; }
-  #follow-navigation, #volcano-navigation:not([hidden]), .wind-navigation { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 12rem), 1fr)); gap: 8px; }
+  #follow-navigation, #volcano-navigation:not([hidden]), #volcano-jumps, .wind-navigation { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 12rem), 1fr)); gap: 8px; }
   .wind-navigation { margin-bottom: 8px; }
   .wind-navigation .wind-compare { grid-column: 1 / -1; }
   .scen .btn { margin: 0; text-align: left; justify-content: flex-start; }
@@ -55,8 +55,18 @@
         <h2>Volcanic reports · Local archive</h2>
         <p id="volcano-summary" class="small muted"></p>
         <div id="volcano-selection" hidden>
+          <div id="volcano-index" hidden>
+            <label for="volcano-town">Find a municipality across saved reports</label>
+            <select id="volcano-town" aria-describedby="volcano-span"></select>
+            <p id="volcano-span" class="small muted" role="status"></p>
+            <div id="volcano-jumps">
+              <button id="volcano-jump" type="button" class="btn ghost" disabled>Go to first matching report</button>
+              <button id="volcano-last" type="button" class="btn ghost" disabled hidden>Go to last matching report</button>
+            </div>
+          </div>
           <label for="volcano-issue">Saved report (JST)</label>
-          <select id="volcano-issue"></select>
+          <select id="volcano-issue" aria-describedby="volcano-coverage"></select>
+          <p id="volcano-coverage" class="small muted" hidden></p>
           <div id="volcano-area-field">
             <label for="volcano-area">Municipality in this report</label>
             <select id="volcano-area" aria-describedby="volcano-missing"></select>
@@ -189,21 +199,61 @@ if (volcanoHistory) {
   if (reports.length) {
     const issue = $('volcano-issue'), area = $('volcano-area');
     const reset = () => { clearResults(); $('status').textContent = ''; };
+    const reportLabels = reports.map((report, index) =>
+      `${index + 1}. ${formatJst(report.issuedAt)} · ${report.infoType} · ${report.source.split('/').pop()}`);
     for (const [index, report] of reports.entries()) {
-      issue.add(new Option(`${index + 1}. ${formatJst(report.issuedAt)} · ${report.infoType} · ${report.source.split('/').pop()}`, report.source));
+      issue.add(new Option(reportLabels[index], report.source));
     }
     let selectedTown;
     const missing = $('volcano-missing');
     const previous = $('volcano-previous'), next = $('volcano-next');
     const byTown = new Map();
     for (const [i, report] of reports.entries()) {
-      for (const { code } of report.areas) {
-        if (!byTown.has(code)) byTown.set(code, []);
-        byTown.get(code).push(i);
+      for (const entry of report.areas) {
+        if (!byTown.has(entry.code)) byTown.set(entry.code, { first: entry, indices: [] });
+        byTown.get(entry.code).indices.push(i);
       }
+    }
+    const town = $('volcano-town'), jump = $('volcano-jump'), last = $('volcano-last');
+    if (reports.length > 1 && byTown.size) {
+      $('volcano-index').hidden = false;
+      town.add(new Option('Choose a municipality', ''));
+      for (const code of [...byTown.keys()].sort()) {
+        const { first, indices: matches } = byTown.get(code);
+        town.add(new Option(`${first.name} (${code}) · ${matches.length} report(s)`, code));
+      }
+    }
+    // Keep the original report order and values. A missing code has no alert meaning.
+    let labelledCode = null;
+    function labelCoverage(code, indices) {
+      if (labelledCode === code) return;
+      labelledCode = code;
+      const listed = new Set(indices);
+      let sources = 0;
+      for (const [index, report] of reports.entries()) {
+        if (!report.areas.length) sources++;
+        const label = !report.areas.length ? 'Source record only'
+          : !code ? 'Municipal entries' : listed.has(index) ? 'Lists ' + code : 'No entry for ' + code;
+        issue.children[index].text = label + ' · ' + reportLabels[index];
+      }
+      const coverage = $('volcano-coverage');
+      const others = reports.length - sources - listed.size;
+      coverage.hidden = reports.length < 2;
+      coverage.textContent = (code
+        ? 'Lists ' + code + ': ' + listed.size + ' · Other municipalities only: ' + others
+        : 'Reports with municipalities: ' + others)
+        + ' · Source records only: ' + sources + '.'
+        + (code && sources + others > 0 ? ' A missing entry does not indicate a change in warning status.' : '');
     }
     let before, after;
     syncVolcanoControls = () => {
+      const indices = byTown.get(town.value)?.indices ?? [];
+      jump.disabled = indices.length === 0;
+      last.hidden = last.disabled = indices.length < 2;
+      const stamp = i => formatJst(reports[i].issuedAt) + ' JST';
+      $('volcano-span').textContent = indices.length > 1
+        ? 'First saved match ' + stamp(indices[0]) + ' · Last saved match ' + stamp(indices.at(-1)) + ' · History may have gaps.'
+        : indices.length ? 'One saved match · ' + stamp(indices[0]) : '';
       $('volcano-open').disabled = !!reports[issue.selectedIndex].areas.length && !area.value;
       previous.disabled = before === undefined;
       next.disabled = after === undefined;
@@ -214,10 +264,20 @@ if (volcanoHistory) {
       selectReport();
       issue.focus();
     }
+    town.onchange = syncVolcanoControls;
+    function jumpToMatch(position) {
+      const entry = byTown.get(town.value);
+      if (!entry || (position === -1 && entry.indices.length < 2)) return;
+      selectedTown = entry.first;
+      move(entry.indices.at(position));
+    }
+    jump.onclick = () => jumpToMatch(0);
+    last.onclick = () => jumpToMatch(-1);
     previous.onclick = () => move(before);
     next.onclick = () => move(after);
     function selectReport() {
       reset();
+      town.selectedIndex = 0;
       const { areas } = reports[issue.selectedIndex];
       const index = selectedTown ? areas.findIndex(row => row.code === selectedTown.code) : 0;
       const unavailable = areas.length > 0 && index < 0;
@@ -233,7 +293,8 @@ if (volcanoHistory) {
         ? `${selectedTown.name} (${selectedTown.code}) is not listed in this report. Choose another municipality or report.`
         : '';
       $('volcano-area-field').hidden = !areas.length;
-      const matches = byTown.get(selectedTown?.code) ?? [];
+      const matches = byTown.get(selectedTown?.code)?.indices ?? [];
+      labelCoverage(selectedTown?.code, matches);
       before = matches.findLast(i => i < issue.selectedIndex);
       after = matches.find(i => i > issue.selectedIndex);
       const position = matches.indexOf(issue.selectedIndex);
