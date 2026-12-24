@@ -36,11 +36,14 @@ async function mountConsole() {
     setInterval(fn) { refresh = fn; },
     async fetch(url, options) {
       calls.push(options.method ?? 'GET');
-      if (options.method === 'POST') return Response.json(await replay(JSON.parse(options.body)));
+      if (options.method === 'POST') {
+        const reply = await replay(JSON.parse(options.body));
+        return reply instanceof Response ? reply : Response.json(reply);
+      }
       if (url === '/api/drill') return Response.json({ scenarios: {},
         municipalFollow: { followId, hazard: 'rain', areaCode: '4720900' } });
       if (!rows) return new Response(null, { status: 503 });
-      return Response.json({ followId, hazard: 'rain', bulletins: rows, unlistedReports, ...queue, areaCode: '4720900' });
+      return Response.json({ followId, hazard: 'rain', bulletins: await rows, unlistedReports, ...queue, areaCode: '4720900' });
     },
   });
   await setImmediate();
@@ -148,6 +151,10 @@ test('only displays a replay that matches the selected saved bulletin and munici
     replay.onclick();
     await setImmediate();
     assert.match(get('status').textContent, /did not match/);
+    assert.equal(get('follow-choices').hidden, true);
+    const count = calls.length;
+    replay.onclick();
+    assert.equal(calls.length, count);
     assert.equal(get('bulletin-detail').hidden, true);
     assert.equal(get('s1').textContent, '');
     assert.equal(get('s2').textContent, '');
@@ -155,7 +162,7 @@ test('only displays a replay that matches the selected saved bulletin and munici
   }
   assert.equal(requests.length, replies.length);
   for (const body of requests) assert.deepEqual(body, {
-    scenario: 'jma-follow-municipality', bulletinId: 'a', followId: 'original',
+    scenario: 'jma-follow-municipality', bulletinId: 'a', followId: 'original', expectedIssue: issued,
   });
   get('follow-latest').onclick();
   setReplay(() => valid);
@@ -431,4 +438,32 @@ test('forgetting during a read prevents restoration without replay or another re
   get('follow-latest').onclick();
   assert.equal(select.value, issued.id);
   assert.ok(calls.every(method => method === 'GET'));
+});
+
+test('rejected replay needs a new read and explicit selection even if a previous refresh finishes late', async () => {
+  for (const status of [400, 412, 503]) {
+    const { get, calls, select, issued, refresh, setRows, setReplay } = await mountConsole();
+    get('follow-latest').onclick();
+    let finish;
+    setRows(new Promise(resolve => { finish = resolve; }));
+    const oldRead = refresh();
+    setReplay(() => new Response(null, { status }));
+    get('follow-replay').onclick();
+    await setImmediate();
+    assert.match(get('status').textContent, /could not be verified/);
+    assert.equal(get('follow-choices').hidden, true);
+    assert.equal(get('follow-forget').hidden, true);
+    finish([issued]);
+    await oldRead;
+    assert.equal(get('follow-choices').hidden, true);
+    get('follow-replay').onclick();
+    setRows([issued]);
+    await refresh();
+    assert.equal(get('follow-choices').hidden, false);
+    assert.equal(select.value, '');
+    get('follow-replay').onclick();
+    assert.deepEqual(calls, ['GET', 'GET', 'GET', 'POST', 'GET']);
+    get('follow-latest').onclick();
+    assert.equal(select.value, issued.id);
+  }
 });

@@ -157,6 +157,16 @@ export async function POST(request) {
   const code = Object.hasOwn(body, 'areaCode') ? body.areaCode : scenario?.defaultArea;
   const bulletin = choices?.find(b => b.id === body.bulletinId && b.municipality.code === code);
   if ((choices || Object.hasOwn(body, 'bulletinId')) && !bulletin) return json({ error: 'Choose a bulletin from this exercise' }, 400);
+  if (body.scenario === followedScenario) {
+    // The tab may have read an older snapshot. Compare the selection before any drill
+    // work. Only the server's archived bulletin is passed to the event builder.
+    const expected = body.expectedIssue;
+    if (!bulletin || !expected || typeof expected !== 'object' || Array.isArray(expected) ||
+        expected.id !== bulletin.id || expected.issuedAt !== bulletin.issuedAt ||
+        expected.status !== bulletin.status || expected.level !== bulletin.level ||
+        expected.previousLevel !== bulletin.previousLevel)
+      return json({ error: 'Saved bulletin changed. Refresh and select it again.' }, 412);
+  }
   const events = await buildDrill(body.scenario, bulletin, scenario).catch((e) => ({ error: e.message }));
   if (!events || events.error) return json({ error: events?.error || 'Unknown scenario' }, 400);
 

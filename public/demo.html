@@ -540,6 +540,7 @@ if (municipalFollow) {
   let displayed = [];
   // Retain only the selected row across read failures. Never retain a replay result.
   let interrupted;
+  let revision = 0;
   const forget = $('follow-forget');
   forget.onclick = () => {
     if (!interrupted || followExpired) return;
@@ -560,12 +561,13 @@ if (municipalFollow) {
   async function refresh() {
     if (loading || followExpired) return;
     loading = true;
+    const started = revision;
     try {
       const response = await fetch(API + '/api/drill?follow=municipal', { signal: AbortSignal.timeout(50000) });
       if (response.status === 404) return expireFollow();
       if (!response.ok) throw new Error(`HTTP ${response.status}`);
       const data = await response.json();
-      if (followExpired) return;
+      if (followExpired || started !== revision) return;
       if (!municipalFollow.followId || data.followId !== municipalFollow.followId ||
           data.hazard !== municipalFollow.hazard || data.areaCode !== municipalFollow.areaCode) return expireFollow();
       const rows = data.bulletins;
@@ -611,7 +613,7 @@ if (municipalFollow) {
       interrupted = undefined;
       forget.hidden = true;
     } catch {
-      if (followExpired) return;
+      if (followExpired || started !== revision) return;
       interrupted ??= displayed[select.selectedIndex - 1];
       forget.hidden = !interrupted;
       invalidateReplay('The previous replay was cleared because the archive could not be read.');
@@ -644,10 +646,27 @@ if (municipalFollow) {
   previousChangeButton.onclick = () => selectSaved(changeIndex(-1));
   changeButton.onclick = () => selectSaved(changeIndex(1));
   latest.onclick = () => selectSaved(select.options.length - 1);
+  function discardReplay(message) {
+    // A refresh started before the mismatch cannot re-enable the previous choices.
+    revision++;
+    interrupted = undefined;
+    forget.hidden = true;
+    displayed = [];
+    select.replaceChildren();
+    updatePosition();
+    $('follow-choices').hidden = true;
+    summary.textContent = 'Refresh the archive and choose a saved bulletin again.';
+    clearResults();
+    $('status').textContent = message;
+  }
   $('follow-replay').onclick = () => {
     const issue = displayed.find(row => row.id === select.value);
     if (!issue) { select.focus(); return; }
-    run('jma-follow-municipality', $('follow-replay'), { bulletinId: issue.id, followId: municipalFollow.followId }, issue);
+    const { id, issuedAt, status, level, previousLevel } = issue;
+    run('jma-follow-municipality', $('follow-replay'), {
+      bulletinId: id, followId: municipalFollow.followId,
+      expectedIssue: { id, issuedAt, status, level, previousLevel },
+    }, { issue, discardReplay });
   };
   refresh();
   setInterval(refresh, 60000);
@@ -1081,10 +1100,9 @@ function showWindChanges(earlier, selected) {
   showForecastSource(earlier.source, 'wind');
 }
 
-async function run(scenario, button, selection = {}, issue = null, prior = null) {
+async function run(scenario, button, selection = {}, followedReplay = null, prior = null) {
   document.querySelectorAll('.scen button, .scen select').forEach((b) => (b.disabled = true));
   clearResults();
-  const followedReplay = scenario === 'jma-follow-municipality' ? { issue } : null;
   activeFollowedReplay = followedReplay;
   $('status').textContent = `Running “${button.textContent}”…`;
   try {
@@ -1092,9 +1110,12 @@ async function run(scenario, button, selection = {}, issue = null, prior = null)
     const inspect = fields => fetch(API + '/api/drill', { method: 'POST', headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ secret, scenario, ...fields }), signal: AbortSignal.timeout(90000) });
     const res = await inspect(selection);
-    const r = await res.json();
     if (followedReplay && activeFollowedReplay !== followedReplay) return;
     if (followedReplay && res.status === 409) return expireFollow();
+    if (followedReplay && [400, 412, 503].includes(res.status))
+      return followedReplay.discardReplay('The selected bulletin could not be verified. Refresh the archive before trying again.');
+    const r = await res.json();
+    if (followedReplay && activeFollowedReplay !== followedReplay) return;
     if (!res.ok) throw new Error(r.error);
     if (scenario === volcanoScenario) {
       const current = readVolcano(r, selection);
@@ -1107,9 +1128,7 @@ async function run(scenario, button, selection = {}, issue = null, prior = null)
     }
     if (followedReplay && (r?.ok !== true || r.forecastNotice || r.forecast ||
         !sameIssue(followedReplay.issue, r.bulletin) || r.bulletin.municipality?.code !== municipalFollow.areaCode)) {
-      activeFollowedReplay = null;
-      $('status').textContent = 'Replay result did not match the selected bulletin. Refresh the archive before trying again.';
-      return;
+      return followedReplay.discardReplay('Replay result did not match the selected bulletin. Refresh the archive before trying again.');
     }
     if (scenario === 'jma-local-typhoon-history') {
       const expected = windHistory.reports.find(report => report.source === selection.bulletinId);
