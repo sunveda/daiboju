@@ -22,7 +22,7 @@
   #follow-choices { display: grid; gap: 8px; margin-bottom: 8px; min-width: 0; }
   #follow-choices select { margin-bottom: 0; min-width: 0; }
   #follow-position { margin: 0; }
-  #follow-navigation, .wind-navigation { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 12rem), 1fr)); gap: 8px; }
+  #follow-navigation, #volcano-navigation:not([hidden]), .wind-navigation { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 12rem), 1fr)); gap: 8px; }
   .wind-navigation { margin-bottom: 8px; }
   .wind-navigation .wind-compare { grid-column: 1 / -1; }
   .scen .btn { margin: 0; text-align: left; justify-content: flex-start; }
@@ -61,6 +61,11 @@
             <label for="volcano-area">Municipality in this report</label>
             <select id="volcano-area" aria-describedby="volcano-missing"></select>
             <p id="volcano-missing" role="status" class="small muted" hidden></p>
+          </div>
+          <p id="volcano-position" role="status" class="small muted"></p>
+          <div id="volcano-navigation" hidden>
+            <button id="volcano-previous" type="button" class="btn ghost">Previous report for this town</button>
+            <button id="volcano-next" type="button" class="btn ghost">Next report for this town</button>
           </div>
           <button id="volcano-open" type="button" class="btn">Inspect saved report</button>
         </div>
@@ -171,11 +176,7 @@ function expireFollow() {
   $('follow-status').textContent = 'Municipal archive changed. Reload the drill console before selecting another bulletin.';
 }
 const volcanoScenario = 'jma-local-volcano-history';
-function syncVolcanoButton() {
-  if (!volcanoHistory?.reports.length) return;
-  const report = volcanoHistory.reports[$('volcano-issue').selectedIndex];
-  $('volcano-open').disabled = !!report.areas.length && !$('volcano-area').value;
-}
+let syncVolcanoControls;
 if (volcanoHistory) {
   const { archiveId, volcanoCode, start, end, reports, pendingDownloads, retryPending, oldestRetryAttemptJst } = volcanoHistory;
   $('volcano-archive').hidden = false;
@@ -193,6 +194,28 @@ if (volcanoHistory) {
     }
     let selectedTown;
     const missing = $('volcano-missing');
+    const previous = $('volcano-previous'), next = $('volcano-next');
+    const byTown = new Map();
+    for (const [i, report] of reports.entries()) {
+      for (const { code } of report.areas) {
+        if (!byTown.has(code)) byTown.set(code, []);
+        byTown.get(code).push(i);
+      }
+    }
+    let before, after;
+    syncVolcanoControls = () => {
+      $('volcano-open').disabled = !!reports[issue.selectedIndex].areas.length && !area.value;
+      previous.disabled = before === undefined;
+      next.disabled = after === undefined;
+    };
+    function move(index) {
+      if (index === undefined) return;
+      issue.selectedIndex = index;
+      selectReport();
+      issue.focus();
+    }
+    previous.onclick = () => move(before);
+    next.onclick = () => move(after);
     function selectReport() {
       reset();
       const { areas } = reports[issue.selectedIndex];
@@ -210,7 +233,17 @@ if (volcanoHistory) {
         ? `${selectedTown.name} (${selectedTown.code}) is not listed in this report. Choose another municipality or report.`
         : '';
       $('volcano-area-field').hidden = !areas.length;
-      syncVolcanoButton();
+      const matches = byTown.get(selectedTown?.code) ?? [];
+      before = matches.findLast(i => i < issue.selectedIndex);
+      after = matches.find(i => i > issue.selectedIndex);
+      const position = matches.indexOf(issue.selectedIndex);
+      $('volcano-navigation').hidden = before === undefined && after === undefined;
+      $('volcano-position').textContent = selectedTown
+        ? `${selectedTown.name} (${selectedTown.code}) · ` + (position < 0
+          ? `This record has no entry for this town. ${matches.length} saved report(s) list it.`
+          : `Report ${position + 1} of ${matches.length} for this town. Saved history may have gaps.`)
+        : '';
+      syncVolcanoControls();
     }
     issue.onchange = selectReport;
     area.onchange = () => {
@@ -722,7 +755,7 @@ async function run(scenario, button, selection = {}, issue = null, prior = null)
     $('status').textContent = `Error: ${err.message}`;
   } finally {
     document.querySelectorAll('.scen button, .scen select').forEach((b) => (b.disabled = false));
-    syncVolcanoButton();
+    syncVolcanoControls?.();
   }
 }
 </script>

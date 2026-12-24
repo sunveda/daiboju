@@ -561,6 +561,8 @@ Run `npm run dev -- --volcano-history .jma-replay/bulletins.sqlite 350 2020-07-3
 
 The console follows the selected municipality code across reports in the same snapshot, even when the list order changes. If the code is missing from a report with municipalities, the console names the missing selection and requires an explicit replacement before inspection. An omission says nothing about a change in warning status. Source-only records remain available without sending a municipality code. Returning to a report that covers the last selected municipality restores that choice. Selecting a report or town clears the old result without requesting another one.
 
+Use **Previous report for this town** and **Next report for this town** to move between saved reports that list the same municipality code. The counter describes matching archive entries in report order. It does not imply continuous coverage. Reports without that code and source-only revisions remain accessible from the full report list. Moving never inspects a report automatically.
+
 This reads one snapshot at startup. The pending and retry totals cover the whole product. Restart to load new data and reload the console after restarting. A choice from an earlier session cannot select a report from a new archive. This inspection never runs the alert pipeline or sends messages.
 
 ### Replay the Hakone volcanic warning exercise

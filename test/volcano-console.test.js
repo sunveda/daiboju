@@ -15,6 +15,7 @@ async function openArchive(reports) {
   const script = html.match(/<script type="module">([\s\S]*?)<\/script>/)[1];
   const element = () => ({
     children: [], selectedIndex: 0,
+    focus() { this.focused = true; },
     append(...rows) { this.children.push(...rows); },
     add(row) { this.children.push(row); },
     replaceChildren(...rows) { this.children = rows; this.selectedIndex = 0; },
@@ -124,4 +125,48 @@ test('a missing code requires an explicit choice even when a different town has 
   issue.selectedIndex = 0;
   issue.onchange();
   assert.equal(area.value, other.code);
+});
+
+test('town navigation skips gaps, keeps the complete list and never runs an inspection', async () => {
+  const gap = { ...normal, source: 'gap.xml', areas: [other] };
+  const later = { ...normal, source: 'later.xml', areas: [other, town] };
+  const { get, lastRequest, inspect } = await openArchive([normal, revision, gap, later]);
+  const issue = get('volcano-issue'), previous = get('volcano-previous'), next = get('volcano-next');
+  const position = get('volcano-position');
+  assert.equal(issue.children.length, 4);
+  assert.equal(previous.disabled, true);
+  assert.match(position.textContent, /Report 1 of 2/);
+  next.onclick();
+  assert.equal(issue.value, later.source);
+  assert.equal(issue.focused, true);
+  assert.equal(get('volcano-area').value, town.code);
+  assert.equal(next.disabled, true);
+  assert.match(position.textContent, /Report 2 of 2/);
+  assert.equal(lastRequest(), undefined);
+  const last = await inspect({ ...later, volcano: sample.volcano, municipality: town });
+  assert.equal(next.disabled, true);
+  previous.onclick();
+  assert.equal(issue.value, normal.source);
+  assert.equal(get('volcano-report').hidden, true);
+  issue.selectedIndex = 2;
+  issue.onchange();
+  assert.equal(get('volcano-open').disabled, true);
+  assert.equal(previous.disabled, false);
+  assert.equal(next.disabled, false);
+  next.onclick();
+  assert.equal(issue.value, later.source);
+  get('volcano-area').selectedIndex = 0;
+  get('volcano-area').onchange();
+  assert.match(position.textContent, /Report 3 of 3/);
+  previous.onclick();
+  assert.equal(issue.value, gap.source);
+  assert.equal(get('volcano-area').value, other.code);
+  assert.equal(lastRequest(), last);
+});
+
+test('an archive of source-only revisions has no town navigation or implicit selection', async () => {
+  const { get } = await openArchive([revision]);
+  assert.equal(get('volcano-position').textContent, '');
+  assert.equal(get('volcano-navigation').hidden, true);
+  assert.equal(get('volcano-open').disabled, false);
 });
