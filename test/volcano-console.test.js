@@ -209,6 +209,84 @@ test('browses the saved interval in order and moves without fetching or substitu
   assert.equal(choice.children.length, 0);
 });
 
+test('filters the open interval by town code and keeps archive positions across skipped records', async () => {
+  const gap = { ...normal, source: 'absent.xml', areas: [{ ...other, name: town.name }] };
+  const match = { ...normal, source: 'match.xml', areas: [town] };
+  const last = { ...normal, source: 'last.xml', areas: [town] };
+  const { get, compare, lastRequest } = await openArchive([normal, revision, gap, match, last]);
+  const issue = get('volcano-issue'), from = get('volcano-compare-from');
+  const filter = get('volcano-between-filter'), choice = get('volcano-between-choice');
+  const later = get('volcano-between-later'), earlier = get('volcano-between-earlier');
+  const go = get('volcano-between-go');
+  const reply = report => ({ ...report, volcano: sample.volcano, municipality: town });
+  issue.selectedIndex = 4;
+  issue.onchange();
+  from.selectedIndex = 1;
+  from.onchange();
+  await compare([reply(last), reply(normal)]);
+  const request = lastRequest();
+  assert.deepEqual(Array.from(filter.children, row => row.text), [
+    'All records (3)', 'Lists 1042100 (1)', 'Other municipalities only (1)', 'Source records only (1)',
+  ]);
+  for (const [index, source] of [[2, gap.source], [3, revision.source], [1, match.source]]) {
+    filter.selectedIndex = index;
+    filter.onchange();
+    assert.equal(choice.children.length, 1);
+    assert.equal(choice.value, source);
+    assert.equal(go.disabled, false);
+    assert.equal(earlier.hidden, index !== 1);
+    assert.equal(later.hidden, index !== 1);
+    filter.selectedIndex = 0;
+    filter.onchange();
+    assert.equal(choice.value, source);
+  }
+  filter.selectedIndex = 1;
+  filter.onchange();
+  later.onclick();
+  assert.equal(issue.selectedIndex, 3);
+  assert.equal(from.value, '0');
+  assert.equal(lastRequest(), request);
+  assert.equal(filter.children.length, 0);
+  assert.equal(get('volcano-between').hidden, true);
+  await compare([reply(match), reply(normal)]);
+  assert.equal(filter.value, 'all');
+  filter.selectedIndex = 2;
+  filter.onchange();
+  go.onclick();
+  assert.equal(issue.selectedIndex, 2);
+  assert.equal(get('volcano-area').value, '');
+  assert.equal(get('volcano-open').disabled, true);
+});
+
+test('an empty interval filter blocks all actions until a real record is selected again', async () => {
+  const last = { ...normal, source: 'last.xml', areas: [town] };
+  const { get, compare, lastRequest } = await openArchive([normal, revision, last]);
+  const issue = get('volcano-issue'), filter = get('volcano-between-filter');
+  const choice = get('volcano-between-choice'), go = get('volcano-between-go');
+  const reply = report => ({ ...report, volcano: sample.volcano, municipality: town });
+  issue.selectedIndex = 2;
+  issue.onchange();
+  await compare([reply(last), reply(normal)]);
+  const request = lastRequest();
+  filter.selectedIndex = 1;
+  filter.onchange();
+  assert.equal(choice.disabled, true);
+  assert.equal(choice.children.length, 0);
+  assert.equal(go.disabled, true);
+  assert.match(get('volcano-between-detail').textContent, /No intervening records/);
+  for (const action of ['earlier', 'later', 'go']) get('volcano-between-' + action).onclick();
+  assert.equal(issue.selectedIndex, 2);
+  assert.equal(lastRequest(), request);
+  filter.selectedIndex = 3;
+  filter.onchange();
+  assert.equal(choice.disabled, false);
+  assert.equal(go.disabled, false);
+  assert.equal(choice.value, revision.source);
+  go.onclick();
+  assert.equal(issue.selectedIndex, 1);
+  assert.equal(lastRequest(), request);
+});
+
 test('uses only an intervening match as the earlier endpoint and waits for explicit comparison', async () => {
   const first = { ...normal, source: 'first.xml', areas: [town] };
   const gap = { ...normal, source: 'absent.xml', areas: [other] };

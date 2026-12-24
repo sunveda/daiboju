@@ -133,6 +133,8 @@
       <p id="volcano-baseline" class="small muted"></p>
       <details id="volcano-between" hidden>
         <summary>Browse intervening saved records</summary>
+        <label for="volcano-between-filter">Intervening records to show</label>
+        <select id="volcano-between-filter"></select>
         <label for="volcano-between-choice">Report between the two selections (JST)</label>
         <select id="volcano-between-choice" aria-describedby="volcano-between-detail"></select>
         <p id="volcano-between-detail" class="small muted" role="status"></p>
@@ -206,6 +208,8 @@ function sameIssue(expected, actual) {
     actual.previousLevel === expected.previousLevel;
 }
 let activeFollowedReplay = null;
+// The filtered menu can skip reports, so its option positions are not archive positions.
+let intervalIndices = [];
 let followExpired = false;
 function expireFollow() {
   followExpired = true;
@@ -420,13 +424,18 @@ if (volcanoHistory) {
       const start = comparisonIndex();
       const offset = betweenChoice.selectedIndex;
       if ($('volcano-between').hidden || start === undefined || offset < 0) return;
-      const index = start + 1 + offset;
-      if (index < issue.selectedIndex && betweenChoice.value === reports[index].source) return index;
+      const index = intervalIndices[offset];
+      if (index > start && index < issue.selectedIndex && betweenChoice.value === reports[index].source) return index;
     }
     betweenChoice.onchange = () => {
       // The full label remains readable even when a native select truncates it.
-      $('volcano-between-detail').textContent = betweenChoice.children[betweenChoice.selectedIndex]?.text ?? '';
-      useEarlier.hidden = useLater.hidden = !earlierMatches.includes(interveningIndex());
+      const index = interveningIndex();
+      const empty = !intervalIndices.length;
+      $('volcano-between-detail').textContent = empty ? 'No intervening records match this filter.'
+        : betweenChoice.children[betweenChoice.selectedIndex]?.text ?? '';
+      betweenChoice.disabled = empty;
+      $('volcano-between-go').disabled = index === undefined;
+      useEarlier.hidden = useLater.hidden = !earlierMatches.includes(index);
     };
     useEarlier.onclick = () => {
       const position = earlierMatches.indexOf(interveningIndex());
@@ -757,6 +766,10 @@ function clearResults() {
   $('volcano-between').open = false;
   $('volcano-between-earlier').hidden = true;
   $('volcano-between-later').hidden = true;
+  intervalIndices = [];
+  $('volcano-between-filter').onchange = null;
+  $('volcano-between-filter').replaceChildren();
+  $('volcano-between-go').disabled = true;
   $('volcano-between-choice').replaceChildren();
   $('volcano-between-detail').textContent = '';
   $('volcano-pairs').replaceChildren();
@@ -845,24 +858,43 @@ function showVolcanoComparison(current, earlier) {
   }
   const baseline = earlier.data;
   const between = reports.slice(start + 1, end);
-  const sourceOnly = between.filter(report => !report.areas.length).length;
-  const sameTown = between.filter(report => report.areas.some(area => area.code === current.area.code)).length;
+  const groups = { all: [], town: [], other: [], source: [] };
+  for (const [offset, report] of between.entries()) {
+    const index = start + offset + 1;
+    const group = !report.areas.length ? 'source'
+      : report.areas.some(area => area.code === current.area.code) ? 'town' : 'other';
+    groups.all.push(index);
+    groups[group].push(index);
+  }
   showForecastSource(baseline.source, 'earlier-volcano');
   $('volcano-baseline').textContent = [
     `Earlier report ${start + 1} · ${formatJst(baseline.issuedAt)} JST · ${baseline.infoType}`,
     `${earlier.area.name} (${earlier.area.code})`,
     `Selected report ${end + 1} · Intervening saved records: ${end - start - 1}`,
-    `Listing this town: ${sameTown} · Source records only: ${sourceOnly} · Other municipalities only: ${between.length - sourceOnly - sameTown}`,
+    `Listing this town: ${groups.town.length} · Source records only: ${groups.source.length} · Other municipalities only: ${groups.other.length}`,
     `Earlier source: ${baseline.source} · SHA-256 ${baseline.sourceSha256}`,
   ].join(' · ');
   if (between.length) {
     const choice = $('volcano-between-choice');
     const options = $('volcano-issue').children;
-    for (const [offset, report] of between.entries()) {
-      choice.add(new Option(options[start + offset + 1].text, report.source));
+    const filter = $('volcano-between-filter');
+    for (const [key, label] of [['all', 'All records'], ['town', 'Lists ' + current.area.code],
+        ['other', 'Other municipalities only'], ['source', 'Source records only']]) {
+      filter.add(new Option(label + ' (' + groups[key].length + ')', key));
     }
+    filter.onchange = () => {
+      const selected = intervalIndices[choice.selectedIndex];
+      intervalIndices = Object.hasOwn(groups, filter.value) ? groups[filter.value] : [];
+      choice.replaceChildren();
+      for (const index of intervalIndices) {
+        choice.add(new Option(options[index].text, reports[index].source));
+      }
+      const retained = intervalIndices.indexOf(selected);
+      if (retained >= 0) choice.selectedIndex = retained;
+      choice.onchange();
+    };
     $('volcano-between').hidden = false;
-    choice.onchange();
+    filter.onchange();
   }
   const previous = new Map(volcanoGroups(baseline));
   for (const [name, change] of volcanoGroups(current.data)) {
