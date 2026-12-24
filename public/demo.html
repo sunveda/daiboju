@@ -135,6 +135,7 @@
         <label for="volcano-between-choice">Report between the two selections (JST)</label>
         <select id="volcano-between-choice" aria-describedby="volcano-between-detail"></select>
         <p id="volcano-between-detail" class="small muted" role="status"></p>
+        <button id="volcano-between-earlier" type="button" class="btn ghost" hidden>Use as earlier report</button>
         <button id="volcano-between-go" type="button" class="btn ghost">Go to this saved report</button>
       </details>
       <p id="earlier-volcano-origin" hidden><a id="earlier-volcano-link" target="_blank" rel="noopener noreferrer">Open earlier JMA source (XML)</a></p>
@@ -401,16 +402,29 @@ if (volcanoHistory) {
       syncVolcanoControls();
     }
     const betweenChoice = $('volcano-between-choice');
-    betweenChoice.onchange = () => {
-      // The full label remains readable even when a native select truncates it.
-      $('volcano-between-detail').textContent = betweenChoice.children[betweenChoice.selectedIndex]?.text ?? '';
-    };
-    $('volcano-between-go').onclick = () => {
+    const useEarlier = $('volcano-between-earlier');
+    function interveningIndex() {
       const start = comparisonIndex();
       const offset = betweenChoice.selectedIndex;
       if ($('volcano-between').hidden || start === undefined || offset < 0) return;
       const index = start + 1 + offset;
-      if (index < issue.selectedIndex && betweenChoice.value === reports[index].source) move(index);
+      if (index < issue.selectedIndex && betweenChoice.value === reports[index].source) return index;
+    }
+    betweenChoice.onchange = () => {
+      // The full label remains readable even when a native select truncates it.
+      $('volcano-between-detail').textContent = betweenChoice.children[betweenChoice.selectedIndex]?.text ?? '';
+      useEarlier.hidden = !earlierMatches.includes(interveningIndex());
+    };
+    useEarlier.onclick = () => {
+      const position = earlierMatches.indexOf(interveningIndex());
+      if (position < 0) return;
+      compareFrom.selectedIndex = position;
+      compareFrom.onchange();
+      compareFrom.focus();
+    };
+    $('volcano-between-go').onclick = () => {
+      const index = interveningIndex();
+      if (index !== undefined) move(index);
     };
     issue.onchange = selectReport;
     area.onchange = () => {
@@ -706,6 +720,7 @@ function clearResults() {
   $('volcano-baseline').textContent = '';
   $('volcano-between').hidden = true;
   $('volcano-between').open = false;
+  $('volcano-between-earlier').hidden = true;
   $('volcano-between-choice').replaceChildren();
   $('volcano-between-detail').textContent = '';
   $('volcano-pairs').replaceChildren();
@@ -810,8 +825,8 @@ function showVolcanoComparison(current, earlier) {
     for (const [offset, report] of between.entries()) {
       choice.add(new Option(options[start + offset + 1].text, report.source));
     }
-    choice.onchange();
     $('volcano-between').hidden = false;
+    choice.onchange();
   }
   const previous = new Map(volcanoGroups(baseline));
   for (const [name, change] of volcanoGroups(current.data)) {

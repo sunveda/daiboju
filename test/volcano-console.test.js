@@ -209,6 +209,45 @@ test('browses the saved interval in order and moves without fetching or substitu
   assert.equal(choice.children.length, 0);
 });
 
+test('uses only an intervening match as the earlier endpoint and waits for explicit comparison', async () => {
+  const first = { ...normal, source: 'first.xml', areas: [town] };
+  const gap = { ...normal, source: 'absent.xml', areas: [other] };
+  const last = { ...normal, source: 'last.xml', areas: [town] };
+  const { get, compare, lastRequest } = await openArchive([first, normal, revision, gap, last]);
+  const issue = get('volcano-issue'), from = get('volcano-compare-from');
+  const use = get('volcano-between-earlier'), choice = get('volcano-between-choice');
+  const reply = report => ({ ...report, volcano: sample.volcano, municipality: town });
+  issue.selectedIndex = 4;
+  issue.onchange();
+  from.selectedIndex = 1;
+  from.onchange();
+  await compare([reply(last), reply(first)]);
+  assert.equal(use.hidden, false);
+  const previous = lastRequest();
+  for (const offset of [1, 2, -1]) {
+    choice.selectedIndex = offset;
+    choice.onchange();
+    assert.equal(use.hidden, true);
+    use.onclick();
+    assert.equal(from.value, '0');
+  }
+  choice.selectedIndex = 0;
+  choice.onchange();
+  use.onclick();
+  assert.equal(lastRequest(), previous);
+  assert.equal(from.value, '1');
+  assert.equal(from.focused, true);
+  assert.equal(issue.selectedIndex, 4);
+  assert.equal(get('volcano-area').value, town.code);
+  assert.equal(get('volcano-comparison').hidden, true);
+  assert.equal(use.hidden, true);
+  assert.equal(choice.children.length, 0);
+  use.onclick();
+  const requests = await compare([reply(last), reply(normal)]);
+  assert.deepEqual(requests.map(r => r.bulletinId), [last.source, normal.source]);
+  assert.equal(use.hidden, true);
+});
+
 test('compares saved code strings exactly and keeps the two XML sources separate', async () => {
   const later = { ...normal, source: normal.source.replace('fixture.xml', 'later.xml') };
   const { get, compare, inspect } = await openArchive([normal, later]);
