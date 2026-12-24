@@ -78,7 +78,8 @@ svg.i { width: 1.25em; height: 1.25em; flex: none; display: block; }
 
 /* ── Cards and form ───────────────────────────────────────────────────── */
 .card { background: var(--card); border: 1px solid var(--line); border-radius: var(--radius); padding: 20px; margin-bottom: 14px; }
-.field { display: grid; grid-template-columns: auto 1fr; gap: 6px 12px; align-items: center; margin-top: 18px; }
+.field { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 6px 12px; align-items: center; margin-top: 18px; }
+.field select { min-width: 0; }
 .field:first-of-type { margin-top: 12px; }
 .field .num { width: 28px; height: 28px; border-radius: 50%; background: var(--ink); color: var(--paper); display: grid; place-items: center; font-weight: 900; font-size: .9rem; }
 .field > label, .field > .label { font-weight: 700; display: flex; align-items: center; gap: 8px; }
