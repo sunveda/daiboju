@@ -205,6 +205,70 @@ class ArchiveTests(unittest.TestCase):
         self.assertEqual([weather["pending"], volcanic["pending"]], [1, 1])
         self.assertEqual(downloaded, [fresh[0], R1, fresh[2], R2])
 
+    def test_pending_hazards_predicts_both_batches_and_refills_shared_slots(self):
+        rain, soil, wind = archive_jma.HAZARD_TITLES["weather"]
+        volcano, = archive_jma.HAZARD_TITLES["volcano"]
+        shared, later, replacement, saved = [f"{BASE}/data/{n}.xml" for n in range(4)]
+        with self.db:
+            self.db.execute("INSERT INTO reports VALUES (?,?)", (saved, REPORT))
+            self.db.executemany("INSERT INTO entries VALUES(?,?,?,?)", [
+                ("weather", rain, saved, 0), ("weather", TITLE, replacement, 0),
+                ("weather", rain, shared, 0), ("weather", soil, shared, 0),
+                ("weather", wind, R1, 123), ("weather", wind, later, 0),
+                ("volcano", volcano, shared, 0), ("volcano", volcano, replacement, 0),
+                ("volcano", volcano, R1, 1), ("volcano", volcano, R2, 456),
+            ])
+        before = self.path.read_bytes()
+        plain = ["archive_jma.py", "pending-hazards", str(self.path)]
+        out = io.StringIO()
+        with patch.object(sys, "argv", plain), redirect_stdout(out):
+            self.assertEqual(main(), 0)
+        self.assertEqual(json.loads(out.getvalue()), [
+            {"feed": "weather", "batch": [{"url": shared, "lastAttemptUnix": None}]},
+            {"feed": "volcano", "batch": [{"url": replacement, "lastAttemptUnix": None}]},
+        ])
+        args = ["archive_jma.py", "pending-hazards", str(self.path), "--limit", "2",
+                "--reserve-retry", "--show-products", "--retry-times"]
+        out = io.StringIO()
+        with patch.object(sys, "argv", args), redirect_stdout(out), patch("archive_jma.fetch", side_effect=self.fail):
+            self.assertEqual(main(), 0)
+        self.assertEqual(self.path.read_bytes(), before)
+        plans = json.loads(out.getvalue())
+        self.assertEqual([p["feed"] for p in plans], ["weather", "volcano"])
+        self.assertEqual([p["title"] for p in plans[0]["batch"][0]["products"]], [rain, soil])
+        self.assertEqual(plans[1]["batch"][1]["lastAttemptJst"], "1970-01-01T09:07:36.000+09:00")
+        self.assertEqual([[r["url"] for r in plan["batch"]] for plan in plans],
+                         [[shared, R1], [replacement, R2]])
+        # Compare with the actual successful download path, using only fixture bytes.
+        for plan in plans:
+            feed = plan["feed"]
+            result = download_pending(self.db, feed, archive_jma.HAZARD_TITLES[feed], 2,
+                                      self.request, reserve_retry=True)
+            self.assertEqual(result["saved"], [r["url"] for r in plan["batch"]])
+
+    def test_pending_hazards_shares_one_snapshot_across_feeds(self):
+        self.db.execute("PRAGMA journal_mode=WAL")
+        with self.db:
+            self.db.execute("INSERT INTO entries VALUES (?,?,?,0)", ("volcano", archive_jma.VOLCANO_TITLE, R2))
+
+        def concurrent_save(*args, **kwargs):
+            batch = next_downloads(*args, **kwargs)
+            if args[1] == "weather":
+                with self.db:
+                    self.db.execute("INSERT INTO reports VALUES (?,?)", (R2, REPORT))
+            return batch
+
+        args = ["archive_jma.py", "pending-hazards", str(self.path)]
+        out = io.StringIO()
+        with patch.object(sys, "argv", args), redirect_stdout(out), \
+                patch("archive_jma.next_downloads", side_effect=concurrent_save):
+            self.assertEqual(main(), 0)
+        self.assertEqual(json.loads(out.getvalue()), [
+            {"feed": "weather", "batch": []},
+            {"feed": "volcano", "batch": [{"url": R2, "lastAttemptUnix": None}]},
+        ])
+        self.assertEqual(next_downloads(self.db, "volcano", [archive_jma.VOLCANO_TITLE], 1), [])
+
     def test_combined_rejects_a_reserved_retry_with_only_one_slot(self):
         path = self.path.with_name("unused.db")
         with (

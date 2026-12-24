@@ -310,6 +310,15 @@ The weather feed shares two download slots across the first three products. The 
 
 The collector polls the feeds in turn, at most once per minute per feed. Each has its own hourly backfill schedule. A slow download can delay the other feed. Each JSON line includes the feed name, saved URLs, pending count and errors. A busy archive can leave the counts unknown. Without `--watch`, the command attempts one cycle and exits with an error if either feed reported a problem. Use `inventory` to inspect the saved products. Collection alone never sends alerts or infers a warning from an archived report.
 
+To inspect the four products together without polling JMA, use the same per-feed limit and retry reservation on an existing archive.
+
+```sh
+python3 scripts/archive_jma.py pending-hazards .jma-replay/bulletins.sqlite \
+  --limit 2 --reserve-retry --show-products --retry-times
+```
+
+The JSON array contains a `weather` batch followed by a `volcano` batch, including empty batches. Both use the same read-only snapshot. The preview assumes each weather download succeeds. When both feeds reference a selected weather report, the volcano batch uses the freed slot for its next eligible URL. Each feed applies its own retry reservation. A new feed entry, failed download or concurrent archive update can change the actual batch. This command makes no network requests and never sends alerts.
+
 ### Capture a report for replay
 
 Run the collector once with an exact Atom title and a private local archive path. The capture reports how many selected links remain pending. It defaults to one report per invocation. A later invocation can continue that queue even after the feed rotates. The collector uses the official weather or earthquake/volcano feed, sends the stored `Last-Modified` validator when available, and reuses reports by their full official XML URL. A changed title selection has its own feed validator. JMA describes the update cadence and download limits in its [feed guide](https://xml.kishou.go.jp/xmlpull.html).
