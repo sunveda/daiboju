@@ -20,6 +20,7 @@ async function mountConsole() {
     focus() { this.focused = true; },
   };
   controls.set('follow-bulletin', select);
+  get('follow-refresh').focus = function () { this.focused = true; };
   const issued = { id: 'a', issuedAt: '2026-11-27T10:00:00Z', status: '発表', level: 3 };
   const updated = { id: 'update', issuedAt: '2026-11-27T10:30:00Z', status: '継続', level: 4 };
   const cancelled = { id: 'b', issuedAt: '2026-11-27T11:00:00Z', status: '解除', level: null };
@@ -373,4 +374,61 @@ test('restoring a selection never revives an in-flight result and a different ar
   assert.equal(select.value, '');
   assert.match(get('follow-status').textContent, /Reload/);
   assert.equal(calls.filter(method => method === 'POST').length, 1);
+});
+
+test('rejects ambiguous timelines before restoring a bulletin and orders timestamps across time zones', async () => {
+  const { get, calls, select, issued, updated, refresh, setRows } = await mountConsole();
+  get('follow-latest').onclick();
+  for (const invalid of [
+    '',
+    [updated, issued],
+    [issued, { ...updated, issuedAt: '2026-11-28Z' }],
+    [issued, { ...updated, issuedAt: '2026-11-27T19:00:00+09:00' }],
+    [issued, { ...updated, issuedAt: '2026-11-27T10:30:00' }],
+    [issued, { ...updated, id: issued.id }],
+  ]) {
+    setRows(invalid);
+    await refresh();
+    assert.equal(get('follow-choices').hidden, true);
+    assert.equal(get('follow-forget').hidden, false);
+    assert.equal(get('follow-position').textContent, '');
+    get('follow-replay').onclick();
+  }
+  setRows([issued, { ...updated, issuedAt: '2026-11-27T05:30:00-05:00' }]);
+  await refresh();
+  assert.equal(select.value, issued.id);
+  assert.equal(get('follow-forget').hidden, true);
+  assert.match(get('follow-position').textContent, /1 newer saved bulletin/);
+  assert.ok(calls.every(method => method === 'GET'));
+});
+
+test('forgetting during a read prevents restoration without replay or another request', async () => {
+  const { get, calls, select, issued, refresh, setRows } = await mountConsole();
+  const forget = get('follow-forget');
+  setRows(null);
+  await refresh();
+  assert.equal(forget.hidden, true);
+  setRows([issued]);
+  await refresh();
+  get('follow-latest').onclick();
+  setRows(null);
+  await refresh();
+  assert.equal(forget.hidden, false);
+  setRows([issued]);
+  const pending = refresh();
+  const before = calls.slice();
+  forget.onclick();
+  assert.equal(get('follow-refresh').focused, true);
+  assert.match(get('follow-status').textContent, /selection forgotten/);
+  assert.equal(forget.hidden, true);
+  await pending;
+  assert.deepEqual(calls, before);
+  assert.equal(select.value, '');
+  assert.equal(get('follow-choices').hidden, false);
+  assert.doesNotMatch(get('follow-status').textContent, /restored/);
+  await refresh();
+  assert.equal(select.value, '');
+  get('follow-latest').onclick();
+  assert.equal(select.value, issued.id);
+  assert.ok(calls.every(method => method === 'GET'));
 });

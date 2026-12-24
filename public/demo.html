@@ -109,6 +109,7 @@
           </div>
           <button id="follow-replay" class="btn">Replay selected bulletin</button>
         </div>
+        <button id="follow-forget" type="button" class="btn ghost" hidden>Forget previous selection</button>
         <button id="follow-refresh" class="btn ghost">Refresh saved bulletins</button>
       </div>
     </div>
@@ -221,6 +222,7 @@ function expireFollow() {
   $('follow-position').textContent = '';
   $('follow-choices').hidden = true;
   $('follow-refresh').hidden = true;
+  $('follow-forget').hidden = true;
   $('follow-status').textContent = 'Municipal archive changed. Reload the drill console before selecting another bulletin.';
 }
 const volcanoScenario = 'jma-local-volcano-history';
@@ -538,6 +540,14 @@ if (municipalFollow) {
   let displayed = [];
   // Retain only the selected row across read failures. Never retain a replay result.
   let interrupted;
+  const forget = $('follow-forget');
+  forget.onclick = () => {
+    if (!interrupted || followExpired) return;
+    interrupted = undefined;
+    forget.hidden = true;
+    summary.textContent = 'Previous selection forgotten. Refresh to read the archive again.';
+    $('follow-refresh').focus();
+  };
   $('follow-archive').hidden = false;
   $('follow-heading').textContent = `Following saved ${municipalFollow.hazard} bulletins · ${municipalFollow.areaCode}`;
   summary.textContent = 'Reading the local archive…';
@@ -559,9 +569,18 @@ if (municipalFollow) {
       if (!municipalFollow.followId || data.followId !== municipalFollow.followId ||
           data.hazard !== municipalFollow.hazard || data.areaCode !== municipalFollow.areaCode) return expireFollow();
       const rows = data.bulletins;
-      if (rows.some(row => typeof row.id !== 'string' || !row.id.trim() ||
-          typeof row.issuedAt !== 'string' || !Number.isFinite(Date.parse(row.issuedAt))) ||
-          new Set(rows.map(row => row.id)).size !== rows.length) throw new Error('Ambiguous bulletin');
+      if (!Array.isArray(rows)) throw new Error('Missing bulletin list');
+      // Navigation and recovery both depend on a single, ordered timeline.
+      const ids = new Set();
+      let lastTime = -Infinity;
+      for (const row of rows) {
+        const time = Date.parse(row.issuedAt);
+        if (typeof row.id !== 'string' || !row.id.trim() || ids.has(row.id) ||
+            typeof row.issuedAt !== 'string' || !/T\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?(?:Z|[+-]\d{2}:?\d{2})$/.test(row.issuedAt) ||
+            !Number.isFinite(time) || time <= lastTime) throw new Error('Ambiguous bulletin');
+        ids.add(row.id);
+        lastTime = time;
+      }
       const previous = displayed[select.selectedIndex - 1] ?? interrupted;
       const selected = previous && rows.find(row => sameIssue(previous, row));
       if (rows.length !== displayed.length || rows.some((row, index) => !sameIssue(row, displayed[index]))) {
@@ -590,15 +609,18 @@ if (municipalFollow) {
       else if (interrupted && selected) summary.textContent += ' · Selection restored. Replay requires a separate action.';
       // A successful read ends recovery, even if the bulletin has left the date range.
       interrupted = undefined;
+      forget.hidden = true;
     } catch {
       if (followExpired) return;
       interrupted ??= displayed[select.selectedIndex - 1];
+      forget.hidden = !interrupted;
       invalidateReplay('The previous replay was cleared because the archive could not be read.');
       displayed = [];
       select.replaceChildren();
       updatePosition();
       $('follow-choices').hidden = true;
       summary.textContent = 'The archive could not be read. Check the collector and dev server log. Refresh to try again.';
+      if (interrupted) summary.textContent += ' The previous selection will return only if the same bulletin is available.';
     } finally {
       loading = false;
     }
