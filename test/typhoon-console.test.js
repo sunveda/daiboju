@@ -4,10 +4,10 @@ import { readFileSync } from 'node:fs';
 import { runInNewContext } from 'node:vm';
 import { setImmediate } from 'node:timers/promises';
 
-const report = { source: 'saved.xml', issuedAt: '2020-09-30T04:00:00Z', serial: '13', eventId: 'A',
+const report = { source: 'saved.xml', sourceSha256: 'a'.repeat(64), noticeOnly: true, issuedAt: '2020-09-30T04:00:00Z', serial: '13', eventId: 'A',
   status: '通常', infoType: '発表' };
 
-async function openConsole(reports) {
+async function openConsole(reports, queue = {}) {
   const html = readFileSync(new URL('../public/demo.html', import.meta.url), 'utf8');
   const script = html.match(/<script type="module">([\s\S]*?)<\/script>/)[1];
   const controls = new Map([...html.matchAll(/ id="([^"]+)"/g)].map(([, id]) =>
@@ -16,10 +16,10 @@ async function openConsole(reports) {
   const get = id => controls.get(id);
   const scenario = 'jma-local-typhoon-history';
   const windHistory = { archiveId: 'original', areaCode: '460031', reports,
-    pendingDownloads: 0, range: '2020-09-30' };
+    pendingDownloads: 0, range: '2020-09-30', ...queue };
   const buttons = [];
   let select, response, request;
-  get('scen').append = () => {};
+  get('scen').append = group => { get('scen').group = group; };
   await runInNewContext('(async () => {' + script + '\n})()', {
     window: {}, document: {
       getElementById: get, querySelectorAll: () => [],
@@ -51,6 +51,19 @@ async function openConsole(reports) {
   return { select, get, button, replay, compare, lastRequest: () => request };
 }
 
+test('empty typhoon periods still distinguish outstanding retries from first downloads', async () => {
+  const { get, lastRequest } = await openConsole([], {
+    pendingDownloads: 3, retryPending: 2, oldestRetryAttemptJst: null,
+  });
+  const group = get('scen').group;
+  assert.equal(group.children.length, 2);
+  assert.match(group.children[1].textContent, /0 saved reports.*3 pending downloads across this product.*Awaiting retry: 2.*Attempt time unavailable/);
+  assert.equal(lastRequest(), undefined);
+  const waiting = await openConsole([], { pendingDownloads: 1, retryPending: 0 });
+  assert.equal(waiting.get('scen').group.children[1].textContent,
+    '0 saved reports in this period · 1 pending download across this product.');
+});
+
 test('the typhoon console binds its request and hides stale or mismatched responses', async () => {
   const { select, get, replay, lastRequest } = await openConsole([report]);
   select.value = report.source;
@@ -60,6 +73,9 @@ test('the typhoon console binds its request and hides stale or mismatched respon
   assert.equal(get('bulletin-detail').hidden, false);
   for (const invalid of [
     { ...notice, archiveId: 'restarted' },
+    { ...notice, forecastNotice: { ...notice.forecastNotice, sourceSha256: 'c'.repeat(64) } },
+    { ...notice, forecastNotice: { ...notice.forecastNotice, sourceSha256: undefined } },
+    { ...notice, forecastNotice: { ...notice.forecastNotice, area: { code: '460031' } } },
     { ...notice, archiveId: undefined },
     { ...notice, forecastNotice: { ...report, source: 'other.xml' } },
     { ...notice, forecastNotice: { ...report, serial: '14' } },
@@ -112,8 +128,8 @@ test('wind navigation stays within the event and publication status and never in
   }
 });
 
-const previous = { ...report, storm: 'SAMPLE' };
-const current = { ...previous, source: 'new.xml', serial: '14', issuedAt: '2020-09-30T07:00:00Z' };
+const previous = { ...report, noticeOnly: false, storm: 'SAMPLE' };
+const current = { ...previous, sourceSha256: 'b'.repeat(64), source: 'new.xml', serial: '14', issuedAt: '2020-09-30T07:00:00Z' };
 function forecast(row, forecastStart, values) {
   const area = { name: 'Sample area', district: 'Sample district', districtCode: '460000', code: '460031',
     cumulative: [0, 0, 0, 0, 0], threeHourly: values };
@@ -148,7 +164,77 @@ test('points to both exact JMA documents and removes stale links on selection or
   select.onchange();
   checkLinks();
   await replay({ ok: true, archiveId: 'original', forecastNotice: { ...before, notice: 'Metadata only' } });
-  checkLinks(before.source);
+  checkLinks();
+  assert.match(get('status').textContent, /did not match/);
+
+  const savedNotice = { ...before, noticeOnly: true, notice: 'Area absent' };
+  const tab = await openConsole([savedNotice]);
+  tab.select.value = before.source;
+  await tab.replay({ ok: true, archiveId: 'original', forecastNotice: savedNotice });
+  assert.equal(tab.get('forecast-link').href, before.source);
+  assert.ok(tab.get('bulletin-detail').textContent.includes(before.sourceSha256));
+  await tab.replay(early);
+  assert.equal(tab.get('forecast').hidden, true);
+  assert.equal(tab.get('forecast-origin').hidden, true);
+  assert.equal(tab.get('bulletin-detail').textContent, '');
+});
+
+test('rejects incomplete historical tables before inspection or comparison, even with matching source metadata', async () => {
+  const { select, get, replay, compare } = await openConsole([previous, current]);
+  select.value = current.source;
+  select.onchange();
+  const early = forecast(previous, '2020-09-30T03:00:00Z', Array(40).fill(0));
+  const late = forecast(current, '2020-09-30T06:00:00Z', Array(40).fill(100));
+  for (const change of [
+    { intervalHours: 6 }, { forecastStart: '2020-09-30T06:00:00' }, { forecastStart: 'invalidZ' },
+    { cumulativeHours: [24, 48, 72, 96] }, { cumulativeHours: [24, 48, 72, 96, 144] },
+    ...[{ cumulative: [0] }, { cumulative: [0, 5, null, 10, 10] }, { cumulative: [0, 1, 2, 3, 101] },
+      { threeHourly: Array(39).fill(5) }, { threeHourly: Array(40).fill(-1) },
+      { threeHourly: Array(40).fill(1.5) }, { name: '' }, { districtCode: null }].map(fields =>
+      ({area: { ...late.forecast.area, ...fields }})),
+  ]) {
+    await replay(late);
+    assert.equal(get('forecast').hidden, false);
+    await replay({ ...late, forecast: { ...late.forecast, ...change } });
+    assert.equal(get('forecast').hidden, true);
+    assert.match(get('status').textContent, /did not match/);
+    assert.equal(get('forecast-summary').textContent, '');
+    assert.deepEqual(get('forecast-cumulative').children, []);
+    await compare(late, { ...early, forecast: { ...early.forecast, ...change } });
+    assert.equal(get('wind-comparison').hidden, true);
+    assert.equal(get('forecast').hidden, true);
+  }
+});
+
+test('requires an exact saved document for each side and never compares metadata-only rows', async () => {
+  const early = forecast(previous, '2020-09-30T03:00:00Z', Array(40).fill(0));
+  const late = forecast(current, '2020-09-30T06:00:00Z', Array(40).fill(0));
+  const { select, get, compare, replay } = await openConsole([previous, current]);
+  select.value = current.source;
+  select.onchange();
+  await compare(late, early);
+  assert.ok(get('wind-baseline').textContent.includes(previous.sourceSha256));
+  assert.ok(get('forecast-source').textContent.includes(current.sourceSha256));
+  await compare(late, { ...early, forecast: { ...early.forecast, sourceSha256: current.sourceSha256 } });
+  assert.equal(get('wind-baseline').textContent, '');
+  assert.equal(get('forecast-source').textContent, '');
+  assert.equal(get('wind-comparison').hidden, true);
+  await replay({ ...late, forecast: { ...late.forecast, sourceSha256: previous.sourceSha256 } });
+  assert.equal(get('forecast').hidden, true);
+  for (const sourceSha256 of [null, '', 'a'.repeat(63), 'z'.repeat(64)]) {
+    const broken = { ...report, sourceSha256 };
+    const tab = await openConsole([broken]);
+    tab.select.value = broken.source;
+    await tab.replay({ ok: true, archiveId: 'original', forecastNotice: { ...broken, notice: 'Metadata only' } });
+    assert.equal(tab.get('bulletin-detail').hidden, true);
+  }
+  for (const index of [0, 1]) {
+    const rows = [previous, current].map((r, i) => ({ ...r, noticeOnly: index === i }));
+    const tab = await openConsole(rows);
+    tab.select.value = current.source;
+    tab.select.onchange();
+    assert.equal(tab.button('Compare with previous saved forecast').hidden, true);
+  }
 });
 
 test('displays the archived notice without linking an unrecognized document location', async () => {

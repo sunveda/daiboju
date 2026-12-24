@@ -16,7 +16,7 @@
   .bulletin-choice { grid-column: 1 / -1; }
   .bulletin-choice select { margin-bottom: 8px; }
   #volcano-archive .bulletin-choice { min-width: 0; margin-bottom: 16px; }
-  #volcano-report { overflow-wrap: anywhere; }
+  #volcano-report, #forecast-source, #wind-baseline, #bulletin-detail { overflow-wrap: anywhere; }
   #volcano-report table { table-layout: fixed; }
   .lanes[hidden] { display: none; }
   #follow-choices { display: grid; gap: 8px; margin-bottom: 8px; min-width: 0; }
@@ -457,6 +457,11 @@ for (const [key, label] of Object.entries(scenarios)) {
     label.textContent = `Typhoon wind bulletins · forecast area ${windHistory.areaCode} · ${windHistory.range} JST`;
     const counts = Object.assign(document.createElement('p'), { className: 'small muted',
       textContent: `${windHistory.reports.length} saved report${windHistory.reports.length === 1 ? '' : 's'} in this period · ${windHistory.pendingDownloads} pending download${windHistory.pendingDownloads === 1 ? '' : 's'} across this product.` });
+    if (windHistory.retryPending > 0) {
+      counts.textContent += ' Awaiting retry: ' + windHistory.retryPending + '. ' +
+        (windHistory.oldestRetryAttemptJst ? 'Oldest outstanding attempt (JST): ' + windHistory.oldestRetryAttemptJst
+          : 'Attempt time unavailable.');
+    }
     group.append(label, counts);
     if (windHistory.reports.length) {
       select.add(new Option('Choose an archived bulletin', ''));
@@ -593,6 +598,11 @@ function clearResults() {
   $('forecast-day').replaceChildren();
   $('forecast-visible').textContent = '';
   $('forecast-intervals').replaceChildren();
+  $('forecast-summary').textContent = '';
+  $('forecast-cumulative').replaceChildren();
+  $('forecast-source').textContent = '';
+  $('wind-baseline').textContent = '';
+  $('bulletin-detail').textContent = '';
   $('wind-comparison').hidden = true;
   $('wind-differences').replaceChildren();
   $('alert-lanes').hidden = false;
@@ -666,6 +676,7 @@ function showForecast(forecast) {
   };
   $('forecast-summary').textContent = `[DRILL] ${storm} · ${area.district} / ${area.name} (${area.code}). The published chance of all or part of this area entering the storm zone within 24 hours was ${area.cumulative[0]}%.`;
   $('forecast-source').textContent = `Forecast start: ${at(0)} JST · Bulletin issued: ${formatJst(forecast.issuedAt)} JST · JMA ${forecast.eventId}, bulletin ${forecast.serial}`;
+  if (forecast.source) $('forecast-source').textContent += ' · SHA-256 ' + forecast.sourceSha256;
   showForecastSource(forecast.source);
   $('forecast-cumulative').replaceChildren(...area.cumulative.map((p, i) => row(forecast.cumulativeHours[i] + ' hours', p)));
   const periods = area.threeHourly.map((p, i) => ({
@@ -689,7 +700,7 @@ function showForecast(forecast) {
 }
 
 function canCompareWind(prior, current) {
-  if (!prior || !current || prior.source === current.source || !current.storm ||
+  if (!prior || !current || prior.noticeOnly || current.noticeOnly || prior.source === current.source || !current.storm ||
       current.status !== '通常' || current.infoType !== '発表' || prior.infoType !== '発表' ||
       prior.storm !== current.storm || !(Date.parse(prior.issuedAt) < Date.parse(current.issuedAt))) return false;
   // An unidentified intervening notice might belong to this event. Never step past it.
@@ -698,25 +709,35 @@ function canCompareWind(prior, current) {
     .some(r => !r.eventId?.trim() || (r.eventId === current.eventId && !r.status?.trim()));
 }
 
+function validWindTable(forecast) {
+  const { area, forecastStart, intervalHours, cumulativeHours } = forecast;
+  const probabilities = (values, length) => Array.isArray(values) && values.length === length &&
+    values.every(p => Number.isInteger(p) && p >= 0 && p <= 100);
+  return area?.code === windHistory.areaCode &&
+    [area.name, area.district, area.districtCode].every(v => typeof v === 'string' && v.trim()) &&
+    typeof forecastStart === 'string' && /(?:Z|[+-]\d\d:\d\d)$/.test(forecastStart) &&
+    Number.isFinite(Date.parse(forecastStart)) && intervalHours === 3 &&
+    Array.isArray(cumulativeHours) && cumulativeHours.length === 5 &&
+    cumulativeHours.every((hours, index) => hours === 24 * (index + 1)) &&
+    probabilities(area.cumulative, 5) && probabilities(area.threeHourly, 40);
+}
+
 function matchesWind(result, expected) {
   const actual = result?.forecast ?? result?.forecastNotice;
   return windHistory.archiveId && result?.archiveId === windHistory.archiveId && result.ok === true &&
     expected && actual && !!result.forecast !== !!result.forecastNotice &&
-    (!result.forecast || actual.area?.code === windHistory.areaCode) &&
+    expected.noticeOnly === !!result.forecastNotice &&
+    typeof expected.sourceSha256 === 'string' && /^[a-f0-9]{64}$/.test(expected.sourceSha256) &&
+    actual.sourceSha256 === expected.sourceSha256 &&
+    (result.forecast ? validWindTable(actual) :
+      typeof actual.notice === 'string' && !!actual.notice.trim() && !actual.area) &&
     ['source', 'issuedAt', 'eventId', 'serial', 'infoType', 'status', 'storm'].every(k => actual[k] === expected[k]);
 }
 
 function showWindChanges(earlier, selected) {
   const step = 3 * 3600000;
-  function start(f) {
-    const values = f.area.threeHourly;
-    if (f.intervalHours !== 3 || !Array.isArray(values) || values.length !== 40 ||
-        !values.every(p => Number.isInteger(p) && p >= 0 && p <= 100) ||
-        !/(?:Z|[+-]\d\d:\d\d)$/.test(f.forecastStart)) return NaN;
-    return Date.parse(f.forecastStart);
-  }
-  const from = start(selected);
-  const shift = (from - start(earlier)) / step;
+  const from = Date.parse(selected.forecastStart);
+  const shift = (from - Date.parse(earlier.forecastStart)) / step;
   if (!Number.isInteger(shift) || Math.abs(shift) >= 40 ||
       !['districtCode', 'district', 'name'].every(k => earlier.area[k] && earlier.area[k] === selected.area[k])) {
     throw new Error('No comparable three-hour periods for this area. Inspect the bulletins separately.');
@@ -737,6 +758,7 @@ function showWindChanges(earlier, selected) {
   $('wind-differences').replaceChildren(...rows);
   $('wind-changes').hidden = !rows.length;
   $('wind-comparison').hidden = false;
+  $('wind-baseline').textContent += ' SHA-256 ' + earlier.sourceSha256;
   showForecastSource(earlier.source, 'wind');
 }
 
@@ -780,7 +802,7 @@ async function run(scenario, button, selection = {}, issue = null, prior = null)
     if (r.forecastNotice) {
       const f = r.forecastNotice;
       $('alert-lanes').hidden = true;
-      $('bulletin-detail').textContent = [formatJst(f.issuedAt) + ' JST', f.status, f.infoType, f.notice].filter(Boolean).join(' · ');
+      $('bulletin-detail').textContent = [formatJst(f.issuedAt) + ' JST', f.status, f.infoType, f.notice, 'SHA-256 ' + f.sourceSha256].filter(Boolean).join(' · ');
       $('bulletin-detail').hidden = false;
       showForecastSource(f.source);
       $('status').textContent = 'Archived bulletin metadata · 0 alerts sent';
