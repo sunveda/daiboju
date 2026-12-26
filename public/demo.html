@@ -28,7 +28,7 @@
   #follow-absent summary { cursor: pointer; }
   #follow-absent-list { padding-left: 1.5rem; }
   #follow-archive button { max-width: 100%; white-space: normal; }
-  #follow-position, #wind-position { white-space: pre-line; overflow-wrap: anywhere; }
+  #follow-position, #follow-difference, #wind-position { white-space: pre-line; overflow-wrap: anywhere; }
   #follow-navigation, #volcano-navigation:not([hidden]), #volcano-jumps, .wind-navigation { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 12rem), 1fr)); gap: 8px; }
   .wind-navigation { margin-bottom: 8px; }
   .wind-navigation .wind-compare { grid-column: 1 / -1; }
@@ -602,6 +602,23 @@ if (municipalFollow) {
     return formatJst(row.issuedAt) + ' JST · ' + row.status + level;
   }
 
+  // Compare each saved field against the same instant in the baseline. The
+  // normal label omits equal previous levels and normalizes timestamp offsets.
+  function revisionLabel(before, row) {
+    const reason = row.id !== before.id ? 'saved document changed' : 'saved details changed';
+    const lines = ['Revised entry · ' + reason + ' · previously ' + issueLabel(before)];
+    const value = v => v === undefined ? 'not supplied' : v === null ? 'none' : String(v);
+    for (const [key, label] of [
+      ['issuedAt', 'Timestamp text'], ['status', 'Status'],
+      ['level', 'Reported level'], ['previousLevel', 'Previous level field'],
+    ]) {
+      if (before[key] !== row[key]) {
+        lines.push(label + ' · was ' + value(before[key]) + ' · now ' + value(row[key]));
+      }
+    }
+    return lines.join('\n');
+  }
+
   // Compare issue instants, never array positions. A new XML document can
   // replace an entry at the same instant. Replays still require exact identity.
   const changes = $('follow-differences');
@@ -658,8 +675,7 @@ if (municipalFollow) {
           : 'Added since comparison.');
       } else if (!sameIssue(before, row)) {
         revised++;
-        const reason = row.id !== before.id ? 'saved document changed' : 'saved details changed';
-        notes.set(index + 1, 'Revised entry · ' + reason + ' · previously ' + issueLabel(before));
+        notes.set(index + 1, revisionLabel(before, row));
       }
     }
     const absent = missing.size;
