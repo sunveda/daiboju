@@ -24,7 +24,12 @@ async function openConsole(reports, queue = {}) {
     window: {}, document: {
       getElementById: get, querySelectorAll: () => [],
       createElement(tag) {
-        if (tag === 'select') return select = { add() {}, focus() { this.focused = true; } };
+        if (tag === 'select') return select = {
+          options: [],
+          add(option) { this.options.push(option); },
+          setAttribute(key, value) { this[key] = value; },
+          focus() { this.focused = true; },
+        };
         const element = { append(...children) { this.children = children; } };
         if (tag === 'button') buttons.push(element);
         return element;
@@ -347,4 +352,37 @@ test('does not compare across corrections, unidentified notices, cancellations o
     select.onchange();
     assert.equal(button('Compare with previous saved forecast').hidden, true);
   }
+});
+
+test('identifies tied wind notices and the selected bulletin without a replay', async () => {
+  const correction = { ...report, source: 'correction.xml', infoType: '訂正' };
+  const second = { ...correction, source: 'second.xml', sourceSha256: 'b'.repeat(64) };
+  const cancellation = { ...report, source: 'cancel.xml', eventId: null, serial: null, infoType: '取消' };
+  const { select, button, get, lastRequest } = await openConsole([previous, correction, second, cancellation]);
+  const position = get('scen').group.children.find(child => child.role === 'status');
+  assert.equal(select['aria-describedby'], position.id);
+  assert.equal(position.hidden, true);
+  assert.equal(new Set(select.options.map(option => option.text)).size, 5);
+  select.value = previous.source;
+  select.onchange();
+  assert.ok(position.textContent.startsWith(select.options[1].text + '\n'));
+  assert.match(position.textContent, /JST.*SAMPLE.*#13.*通常.*発表/);
+  assert.doesNotMatch(position.textContent, /Metadata only/);
+  for (const n of [2, 3]) {
+    button('Next for this event').onclick();
+    assert.equal(select.value, select.options[n].value);
+    assert.ok(position.textContent.startsWith(select.options[n].text + '\n'));
+    assert.match(position.textContent, /JST.*#13.*訂正.*Metadata only/);
+    assert.ok(position.textContent.includes('Saved bulletin ' + n + ' of 3'));
+  }
+  select.value = cancellation.source;
+  select.onchange();
+  assert.match(position.textContent, /取消.*Metadata only/);
+  assert.match(position.textContent, /Event ID or publication status unavailable/);
+  assert.doesNotMatch(position.textContent, /#13|訂正/);
+  select.value = '';
+  select.onchange();
+  assert.ok(position.hidden);
+  assert.equal(position.textContent, '');
+  assert.equal(lastRequest(), undefined);
 });
