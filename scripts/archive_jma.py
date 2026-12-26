@@ -100,9 +100,21 @@ def remember_feed(db, feed, titles, url, request):
             raise ValueError("Expected a JMA Atom feed")
         incomplete = set()
         for entry in root.findall(ATOM + "entry"):
-            title = entry.findtext(ATOM + "title")
-            if title not in titles:
+            labels = entry.findall(ATOM + "title")
+            # A missing or mixed-content title cannot be assigned to any
+            # product safely. A repair could affect any selected title.
+            if not labels or any(len(label) or not (label.text or "").strip() for label in labels):
+                incomplete.update(titles)
+                errors.append({"url": url, "message": "Skipped entry without a plain Atom title"})
                 continue
+            selected = titles.intersection(label.text for label in labels)
+            if not selected:
+                continue
+            if len(labels) != 1:
+                incomplete.update(selected)
+                errors.append({"url": url, "message": "Skipped selected entry with multiple Atom titles"})
+                continue
+            title = labels[0].text
             links = [
                 node.get("href", "")
                 for node in entry.findall(ATOM + "link")
@@ -139,16 +151,18 @@ def pending_entries(titles):
                (SELECT 1 FROM reports r WHERE r.url=e.url)"""
 
 
-def grouped_pending(titles):
+def grouped_pending(titles, exclude=()):
+    skipped = " AND e.url NOT IN (" + ",".join("?" for _ in exclude) + ")" if exclude else ""
     return ("SELECT e.url, NULLIF(MAX(attempted), 0) AS last_attempt, MIN(e.rowid) AS discovered "
-            + pending_entries(titles) + " GROUP BY e.url")
+            + pending_entries(titles) + skipped + " GROUP BY e.url")
 
 
 def next_downloads(db, feed, titles, limit, *, retries_only=False, reserve_retry=False,
-                   min_retry_age=None, now=None):
+                   min_retry_age=None, now=None, exclude=()):
     if min_retry_age is not None and (not retries_only or min_retry_age <= 0):
         raise ValueError("A minimum retry age requires a positive interval and a retry-only batch")
-    grouped = grouped_pending(titles)
+    grouped = grouped_pending(titles, exclude)
+    params = [feed, *titles, *exclude]
     if reserve_retry:
         if retries_only or limit < 2:
             raise ValueError("A reserved retry needs a mixed batch of at least two reports")
@@ -165,9 +179,8 @@ def next_downloads(db, feed, titles, limit, *, retries_only=False, reserve_retry
                           WHEN last_attempt IS NOT NULL AND position = 1 THEN 1
                           ELSE 2 END, last_attempt, discovered
             LIMIT ?
-        """, (feed, *titles, limit, limit)).fetchall()
+        """, (*params, limit, limit)).fetchall()
     retry_filter = " WHERE last_attempt > 0" if retries_only else ""
-    params = [feed, *titles]
     if min_retry_age is not None:
         # Filter after grouping. A more recent attempt under another selected title counts.
         retry_filter += " AND last_attempt <= ?"
@@ -179,17 +192,80 @@ def next_downloads(db, feed, titles, limit, *, retries_only=False, reserve_retry
     ).fetchall()
 
 
-def preview_pending(db, args):
-    # Keep the optional totals and the selected batch on the same read-only snapshot and clock.
-    now = time.time() if args.min_retry_age is not None else None
-    if args.retry_summary:
-        db.execute("BEGIN")
-    queue = next_downloads(db, args.feed, args.title, args.limit, retries_only=args.retries_only,
-                           reserve_retry=args.reserve_retry, min_retry_age=args.min_retry_age, now=now)
+def preview_rows(db, args, feed, titles, queue):
     rows = [{"url": url, "lastAttemptUnix": attempt} for url, attempt in queue]
     if args.retry_times:
         for row in rows:
             row["lastAttemptJst"] = retry_time_jst(row["lastAttemptUnix"])
+    if not rows or not args.show_products:
+        return rows
+    # Only expand the selected URLs after ranking. A shared report still
+    # occupies one download slot even when several products need it.
+    products = {row["url"]: [] for row in rows}
+    placeholders = ",".join("?" for _ in products)
+    entries = db.execute(f"""
+        SELECT feed, title, url, attempted FROM entries
+        WHERE {selected_products(titles)} AND url IN ({placeholders})
+        ORDER BY rowid
+    """, (feed, *titles, *products))
+    for entry in entries:
+        validate_collector_row("entries", entry)
+        _, title, url, attempted = entry
+        item = {"title": title, "lastAttemptUnix": attempted or None}
+        if args.retry_times:
+            item["lastAttemptJst"] = retry_time_jst(attempted or None)
+        products[url].append(item)
+    for row in rows:
+        row["products"] = products[row["url"]]
+    return rows
+
+
+def hazard_backlog(db, feed, titles, selected):
+    # A URL may cover multiple products or be saved by the other feed. Count
+    # once per product and once per feed, including work beyond the batch limit.
+    placeholders = ",".join("?" for _ in selected)
+    remaining = f"e.url NOT IN ({placeholders})" if selected else "1"
+    rows = db.execute(f"""
+        WITH pending AS (
+            SELECT e.title, e.url, {remaining} AS remains {pending_entries(titles)}
+        )
+        SELECT title, COUNT(DISTINCT url), COUNT(DISTINCT CASE WHEN remains THEN url END)
+        FROM pending GROUP BY title
+        UNION ALL
+        SELECT NULL, COUNT(DISTINCT url), COUNT(DISTINCT CASE WHEN remains THEN url END)
+        FROM pending
+    """, (*selected, feed, *titles))
+    counts = {title: {"pending": current, "remainingIfSaved": after} for title, current, after in rows}
+    empty = {"pending": 0, "remainingIfSaved": 0}
+    return {**counts[None], "products": [{"title": title, **counts.get(title, empty)} for title in titles]}
+
+
+def preview_hazards(db, args):
+    # Model a successful batch from the existing queue, before any new
+    # discoveries. An earlier feed's downloads free slots in later feeds.
+    db.execute("BEGIN")
+    selected = []
+    plans = []
+    for feed, titles in HAZARD_TITLES.items():
+        queue = next_downloads(db, feed, titles, args.limit,
+                               reserve_retry=args.reserve_retry, exclude=selected)
+        plans.append({"feed": feed, "batch": preview_rows(db, args, feed, titles, queue)})
+        selected.extend(url for url, _ in queue)
+    if args.show_backlog:
+        for plan in plans:
+            feed = plan["feed"]
+            plan["backlog"] = hazard_backlog(db, feed, HAZARD_TITLES[feed], selected)
+    return plans
+
+
+def preview_pending(db, args):
+    # Keep the optional totals and the selected batch on the same read-only snapshot and clock.
+    now = time.time() if args.min_retry_age is not None else None
+    if args.retry_summary or args.show_products:
+        db.execute("BEGIN")
+    queue = next_downloads(db, args.feed, args.title, args.limit, retries_only=args.retries_only,
+                           reserve_retry=args.reserve_retry, min_retry_age=args.min_retry_age, now=now)
+    rows = preview_rows(db, args, args.feed, args.title, queue)
     if not args.retry_summary:
         return rows
     cutoff = now - args.min_retry_age
@@ -276,6 +352,31 @@ def backup_archive(db, destination, *, verify=False, expected=None, collector_st
         return {"published": True, **verification}
 
 
+def validate_collector_row(table, row):
+    # Historical feed URLs are validator keys only. Pending downloads from
+    # both feeds use the short feed name and an exact, plain Atom title.
+    feed, title = row[:2]
+    if not isinstance(title, str) or not title.strip() or "\x00" in title:
+        raise ValueError("Invalid product title")
+    if table == "feeds":
+        modified = row[2]
+        if feed not in FEEDS and feed not in LONG_FEEDS.values():
+            raise ValueError("Unknown feed")
+        if modified is not None:
+            if not isinstance(modified, str) or any(char in modified for char in "\r\n\x00"):
+                raise ValueError("Invalid feed validator")
+            # urllib has to send this value back as an HTTP header.
+            modified.encode("latin-1")
+        return
+    url, attempted = row[2:]
+    if feed not in FEEDS or not isinstance(url, str) or not REPORT_URL.fullmatch(url):
+        raise ValueError("Invalid report location")
+    if not isinstance(attempted, (int, float)) or attempted < 0:
+        raise ValueError("Invalid retry time")
+    if attempted:
+        retry_time_jst(attempted)
+
+
 def collector_checksums(db):
     # Equal retry times are resolved by first discovery (rowid). Preserve the
     # relative order, without tying a logical backup to physical row numbers.
@@ -289,6 +390,7 @@ def collector_checksums(db):
         count = 0
         for row in db.execute(query):
             try:
+                validate_collector_row(name, row)
                 encoded = json.dumps(row, separators=(",", ":"), allow_nan=False).encode("ascii")
             except (ValueError, TypeError) as exc:
                 raise ValueError(f"Invalid collector data in {name}") from exc
@@ -658,22 +760,29 @@ def main():
         command.add_argument("--backfill", action="store_true",
                              help="also discover retained reports from each long-term feed (hourly in watch mode)")
     pending = commands.add_parser("pending", help="preview the next queued downloads from the local archive")
+    pending_hazards = commands.add_parser("pending-hazards",
+                                          help="preview both hazard feeds offline assuming successful downloads")
+    pending_hazards.add_argument("--show-backlog", action="store_true",
+                                 help="count pending URLs by feed and product before and after both projected batches")
     download = commands.add_parser("download", help="fetch a batch of queued reports without polling the feed")
     retry = commands.add_parser("retry", help="retry earlier failed downloads from an existing archive")
     pending.add_argument("--retries-only", action="store_true", help="preview only earlier failed downloads")
     pending.add_argument("--retry-summary", action="store_true",
                          help="with --min-retry-age, count ready and waiting retries and show the next wait")
-    pending.add_argument("--retry-times", action="store_true",
-                         help="also show each URL's last attempt in Japan time")
+    for command in (pending, pending_hazards):
+        command.add_argument("--retry-times", action="store_true",
+                             help="also show each URL's last attempt in Japan time")
+        command.add_argument("--show-products", action="store_true",
+                             help="list selected Atom titles and their own retry times under each URL")
     for command in (pending, retry):
         command.add_argument("--min-retry-age", type=int, metavar="SECONDS",
                              help="retry-only batches: skip failures newer than this many seconds")
-    for command in (poll, hazards, pending, download):
+    for command in (poll, hazards, pending, pending_hazards, download):
         command.add_argument("--reserve-retry", action="store_true",
                              help="reserve one slot for the oldest failure when --limit is at least 2")
-    for command in (poll, hazards, pending, download, retry):
+    for command in (poll, hazards, pending, pending_hazards, download, retry):
         command.add_argument("database")
-        if command is not hazards:
+        if command not in (hazards, pending_hazards):
             command.add_argument("feed", choices=FEEDS)
             command.add_argument("title", nargs="+", help="one or more exact Atom entry titles from inspect_jma.py")
         command.add_argument("--limit", type=int, default=1, choices=range(1, 21), metavar="1..20",
@@ -770,7 +879,7 @@ def main():
                                       min_retry_age=min_retry_age)
         print(json.dumps(result, ensure_ascii=False))
         return int(bool(result["errors"]))
-    if args.command in ("backup", "verify", "pending", "inventory", "read", "list", "municipal-history",
+    if args.command in ("backup", "verify", "pending", "pending-hazards", "inventory", "read", "list", "municipal-history",
                         "drill-history", "drill-areas", "volcano-history", "weather-flashes", "typhoon-history", "typhoon-areas"):
         with closing(
             sqlite3.connect(
@@ -796,8 +905,10 @@ def main():
                     publish_manifest(args.write_manifest, contents)
                 print(contents)
                 return int(failed)
-            if args.command == "pending":
-                print(json.dumps(preview_pending(db, args), indent=2))
+            if args.command in ("pending", "pending-hazards"):
+                preview = preview_hazards if args.command == "pending-hazards" else preview_pending
+                labels = args.show_products or getattr(args, "show_backlog", False)
+                print(json.dumps(preview(db, args), indent=2, ensure_ascii=not labels))
                 return 0
             if args.command == "inventory":
                 report = archive_inventory(db, feed_versions=args.feed_versions, retry_times=args.retry_times)

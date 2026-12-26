@@ -310,6 +310,17 @@ The weather feed shares two download slots across the first three products. The 
 
 The collector polls the feeds in turn, at most once per minute per feed. Each has its own hourly backfill schedule. A slow download can delay the other feed. Each JSON line includes the feed name, saved URLs, pending count and errors. A busy archive can leave the counts unknown. Without `--watch`, the command attempts one cycle and exits with an error if either feed reported a problem. Use `inventory` to inspect the saved products. Collection alone never sends alerts or infers a warning from an archived report.
 
+To inspect the four products together without polling JMA, use the same per-feed limit and retry reservation on an existing archive.
+
+```sh
+python3 scripts/archive_jma.py pending-hazards .jma-replay/bulletins.sqlite \
+  --limit 2 --reserve-retry --show-products --retry-times --show-backlog
+```
+
+The JSON array contains a `weather` batch followed by a `volcano` batch, including empty batches. Both use the same read-only snapshot. The preview assumes each weather download succeeds. When both feeds reference a selected weather report, the volcano batch uses the freed slot for its next eligible URL. Each feed applies its own retry reservation. A new feed entry, failed download or concurrent archive update can change the actual batch. This command makes no network requests and never sends alerts.
+
+With `--show-backlog`, each feed includes a `backlog` summary and counts for every supported product, including those with no pending work. `pending` counts distinct unsaved URLs before either batch. `remainingIfSaved` projects how many would remain after **both** batches succeeded. For example, if a queued rain report and a volcanic report share a URL, either batch can clear it for both feeds. A URL shared by two products counts once in each product and once in the feed total. Do not add product or feed counts together to estimate distinct downloads. Omitting the flag preserves the original output.
+
 ### Capture a report for replay
 
 Run the collector once with an exact Atom title and a private local archive path. The capture reports how many selected links remain pending. It defaults to one report per invocation. A later invocation can continue that queue even after the feed rotates. The collector uses the official weather or earthquake/volcano feed, sends the stored `Last-Modified` validator when available, and reuses reports by their full official XML URL. A changed title selection has its own feed validator. JMA describes the update cadence and download limits in its [feed guide](https://xml.kishou.go.jp/xmlpull.html).
@@ -332,7 +343,9 @@ python3 scripts/archive_jma.py capture "$archive" weather \
 
 Each poll requests the fast feed once and checks the long-term feed when backfill is due. An unreadable XML encoding is reported against its feed URL. The collector keeps the last successful validator and continues with the other feed and queued reports. The download limit and pending count cover unique report URLs across the selection. A report listed under two selected titles is downloaded once and can be found with either title using `list`. Adding a new title or combining titles last seen at different feed revisions triggers an unconditional refresh of that feed. Single-title commands and existing archives continue to work.
 
-If a selected entry lacks exactly one official XML link, the collector reports the error and queues the other valid links. It clears the stored Last-Modified for that title on the affected feed. The next poll including that title fetches this feed unconditionally, so a repaired link can be discovered even at the same revision. Other titles and the other feed retain their own revisions. Saved reports still download only once.
+An entry needs one plain Atom title. If an entry lists more than one title, the collector skips it and clears the stored Last-Modified for every selected title it names, even when the names repeat. A missing, blank or nested title could belong to any product, so the collector clears the revision for all selected titles on that feed. Other feeds keep their own revisions.
+
+If a selected entry lacks exactly one official XML link, the collector clears the stored Last-Modified for that title on the affected feed. The next poll including an affected title fetches this feed unconditionally, so a repaired title or link can be discovered even at the same revision. The collector reports errors against the feed URL and continues processing valid entries and previously queued work. Saved reports still download only once.
 
 To inspect the archive between runs, list its local products and download counts:
 
@@ -365,6 +378,8 @@ python3 scripts/archive_jma.py verify "$snapshot" --collector-state --against sn
 ```
 
 The receipt adds row counts and SHA-256 digests for `feeds` and `entries`. It covers the current and historical feed validators, title and URL assignments, retry times and the discovery order used to break ties. The collector can append while previously saved XML is being checked. Verification uses the queue and saved URL list from the same snapshot.
+
+Full verification checks the queue before writing a receipt or publishing a backup. Each entry needs a known feed, a nonblank title, an official report URL and either zero or a nonnegative timestamp that can be shown in Japan time. Long-term feed URLs are valid only as validator keys. A missing validator is allowed for a feed that needs a fresh read. An invalid row stops the check and identifies its table without printing its contents. Report-only verification remains available to recover previously saved XML.
 
 Both `verify --against` and `backup --against` automatically check collector state when present. Specify `--collector-state` to require this evidence and reject a report-only baseline. A difference in either group appears under `comparison.collectorChanged` and prevents publication of a new backup or checksum manifest. A later poll may legitimately change the queue even when all saved XML still matches. Compare a restored copy before restarting collection. Older report-only checks remain available for archives that intentionally omit collector history.
 
@@ -409,6 +424,16 @@ python3 scripts/archive_jma.py download "$archive" weather "$title" --limit 5 --
 ```
 
 The optional `--retry-times` flag on `pending` adds `lastAttemptJst` alongside `lastAttemptUnix` for each selected URL. Both are null for an untried download. The Japan time includes milliseconds and the UTC offset. This read-only preview uses the same batch size and order with or without the flag.
+
+To see why a shared report is in the retry queue, select multiple titles and add `--show-products`.
+
+```sh
+python3 scripts/archive_jma.py pending "$archive" weather \
+  '気象警報・注意報（Ｒ０６）（大雨）' '気象警報・注意報（Ｒ０６）（土砂）' \
+  --show-products --retry-times --limit 5
+```
+
+Each URL gains a `products` list with one entry per matching selected title in discovery order. Each entry shows its own last attempt or null if untried. The latest attempt across those titles determines the URL’s retry age. Other titles and feeds are excluded. The preview reads one snapshot and keeps the same download order, URL limit and retry counts.
 
 For a batch limited to failed URLs, omit `--reserve-retry`. After a download failure, preview the retry queue and retry a batch from the existing archive. These commands use the same selection and order. The retry requests only previously failed report URLs, oldest attempt first, and leaves the feed validators and untried backlog in place.
 

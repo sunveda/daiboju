@@ -205,6 +205,126 @@ class ArchiveTests(unittest.TestCase):
         self.assertEqual([weather["pending"], volcanic["pending"]], [1, 1])
         self.assertEqual(downloaded, [fresh[0], R1, fresh[2], R2])
 
+    def test_pending_hazards_predicts_both_batches_and_refills_shared_slots(self):
+        rain, soil, wind = archive_jma.HAZARD_TITLES["weather"]
+        volcano, = archive_jma.HAZARD_TITLES["volcano"]
+        shared, later, replacement, saved = [f"{BASE}/data/{n}.xml" for n in range(4)]
+        with self.db:
+            self.db.execute("INSERT INTO reports VALUES (?,?)", (saved, REPORT))
+            self.db.executemany("INSERT INTO entries VALUES(?,?,?,?)", [
+                ("weather", rain, saved, 0), ("weather", TITLE, replacement, 0),
+                ("weather", rain, shared, 0), ("weather", soil, shared, 0),
+                ("weather", wind, R1, 123), ("weather", wind, later, 0),
+                ("volcano", volcano, shared, 0), ("volcano", volcano, replacement, 0),
+                ("volcano", volcano, R1, 1), ("volcano", volcano, R2, 456),
+            ])
+        before = self.path.read_bytes()
+        plain = ["archive_jma.py", "pending-hazards", str(self.path)]
+        out = io.StringIO()
+        with patch.object(sys, "argv", plain), redirect_stdout(out):
+            self.assertEqual(main(), 0)
+        self.assertEqual(json.loads(out.getvalue()), [
+            {"feed": "weather", "batch": [{"url": shared, "lastAttemptUnix": None}]},
+            {"feed": "volcano", "batch": [{"url": replacement, "lastAttemptUnix": None}]},
+        ])
+        args = ["archive_jma.py", "pending-hazards", str(self.path), "--limit", "2",
+                "--reserve-retry", "--show-products", "--retry-times", "--show-backlog"]
+        out = io.StringIO()
+        with patch.object(sys, "argv", args), redirect_stdout(out), patch("archive_jma.fetch", side_effect=self.fail):
+            self.assertEqual(main(), 0)
+        self.assertEqual(self.path.read_bytes(), before)
+        plans = json.loads(out.getvalue())
+        self.assertEqual([p["feed"] for p in plans], ["weather", "volcano"])
+        self.assertEqual([p["title"] for p in plans[0]["batch"][0]["products"]], [rain, soil])
+        self.assertEqual(plans[1]["batch"][1]["lastAttemptJst"], "1970-01-01T09:07:36.000+09:00")
+        self.assertEqual([[r["url"] for r in plan["batch"]] for plan in plans],
+                         [[shared, R1], [replacement, R2]])
+        self.assertEqual([(p["backlog"]["pending"], p["backlog"]["remainingIfSaved"]) for p in plans],
+                         [(3, 1), (4, 0)])
+        # Compare with the actual successful download path, using only fixture bytes.
+        for plan in plans:
+            feed = plan["feed"]
+            result = download_pending(self.db, feed, archive_jma.HAZARD_TITLES[feed], 2,
+                                      self.request, reserve_retry=True)
+            self.assertEqual(result["saved"], [r["url"] for r in plan["batch"]])
+
+    def test_hazard_backlog_accounts_for_both_batches_and_deduplicates_urls(self):
+        rain, soil, wind = archive_jma.HAZARD_TITLES["weather"]
+        volcano = archive_jma.VOLCANO_TITLE
+        saved, waiting, unrelated = [f"{BASE}/data/{s}.xml" for s in ("saved", "waiting", "other")]
+        with self.db:
+            self.db.execute("INSERT INTO reports VALUES (?,?)", (saved, REPORT))
+            self.db.executemany("INSERT INTO entries VALUES(?,?,?,?)", [
+                ("weather", rain, saved, 0), ("weather", TITLE, unrelated, 0),
+                ("weather", rain, R1, 0), ("weather", soil, R1, 0),
+                ("weather", soil, R2, 0), ("weather", wind, waiting, 32),
+                ("volcano", volcano, R1, 0), ("volcano", volcano, R2, 0),
+            ])
+        before = self.path.read_bytes()
+        args = ["archive_jma.py", "pending-hazards", str(self.path), "--show-backlog"]
+        out = io.StringIO()
+        with patch.object(sys, "argv", args), redirect_stdout(out), patch("archive_jma.fetch", side_effect=self.fail):
+            self.assertEqual(main(), 0)
+        self.assertEqual(self.path.read_bytes(), before)
+        weather, volcanic = json.loads(out.getvalue())
+        self.assertEqual([item["batch"][0]["url"] for item in (weather, volcanic)], [R1, R2])
+        self.assertEqual(weather["backlog"], {
+            "pending": 3, "remainingIfSaved": 1, "products": [
+                {"title": rain, "pending": 1, "remainingIfSaved": 0},
+                {"title": soil, "pending": 2, "remainingIfSaved": 0},
+                {"title": wind, "pending": 1, "remainingIfSaved": 1},
+            ],
+        })
+        self.assertEqual(volcanic["backlog"], {
+            "pending": 2, "remainingIfSaved": 0,
+            "products": [{"title": volcano, "pending": 2, "remainingIfSaved": 0}],
+        })
+        # Saving the later feed can also shrink the earlier feed's backlog.
+        for feed, titles in archive_jma.HAZARD_TITLES.items():
+            download_pending(self.db, feed, titles, 1, self.request)
+        for plan in (weather, volcanic):
+            feed = plan["feed"]
+            remaining = next_downloads(self.db, feed, archive_jma.HAZARD_TITLES[feed], 20)
+            self.assertEqual(len(remaining), plan["backlog"]["remainingIfSaved"])
+
+    def test_hazard_backlog_includes_all_products_when_no_work_is_queued(self):
+        args = ["archive_jma.py", "pending-hazards", str(self.path), "--show-backlog"]
+        out = io.StringIO()
+        with patch.object(sys, "argv", args), redirect_stdout(out):
+            self.assertEqual(main(), 0)
+        plans = json.loads(out.getvalue())
+        self.assertEqual(len(plans), len(archive_jma.HAZARD_TITLES))
+        for plan, (feed, titles) in zip(plans, archive_jma.HAZARD_TITLES.items()):
+            empty = {"pending": 0, "remainingIfSaved": 0}
+            self.assertEqual(plan, {"feed": feed, "batch": [], "backlog": {
+                **empty, "products": [{"title": title, **empty} for title in titles],
+            }})
+
+    def test_pending_hazards_shares_one_snapshot_across_feeds(self):
+        self.db.execute("PRAGMA journal_mode=WAL")
+        with self.db:
+            self.db.execute("INSERT INTO entries VALUES (?,?,?,0)", ("volcano", archive_jma.VOLCANO_TITLE, R2))
+
+        def concurrent_save(*args, **kwargs):
+            batch = next_downloads(*args, **kwargs)
+            if args[1] == "weather":
+                with self.db:
+                    self.db.execute("INSERT INTO reports VALUES (?,?)", (R2, REPORT))
+            return batch
+
+        args = ["archive_jma.py", "pending-hazards", str(self.path), "--show-backlog"]
+        out = io.StringIO()
+        with patch.object(sys, "argv", args), redirect_stdout(out), \
+                patch("archive_jma.next_downloads", side_effect=concurrent_save):
+            self.assertEqual(main(), 0)
+        weather, volcanic = json.loads(out.getvalue())
+        self.assertEqual(weather["batch"], [])
+        self.assertEqual(volcanic["batch"], [{"url": R2, "lastAttemptUnix": None}])
+        self.assertEqual(volcanic["backlog"]["pending"], 1)
+        self.assertEqual(volcanic["backlog"]["remainingIfSaved"], 0)
+        self.assertEqual(volcanic["backlog"]["products"][0]["pending"], 1)
+        self.assertEqual(next_downloads(self.db, "volcano", [archive_jma.VOLCANO_TITLE], 1), [])
+
     def test_combined_rejects_a_reserved_retry_with_only_one_slot(self):
         path = self.path.with_name("unused.db")
         with (
@@ -705,6 +825,48 @@ class ArchiveTests(unittest.TestCase):
         self.assertFalse(output.exists())
         self.assertEqual(json.loads(compare.stdout)["comparison"], failure["comparison"])
 
+    def test_collector_state_requires_reusable_entries_and_validators(self):
+        capture(self.db, "weather", TITLE, request=self.request)
+        baseline = archive_jma.verify_reports(self.db, collector_state=True)
+        reports = archive_jma.verify_reports(self.db, sha256=True)
+        for column, value in [
+            ("entries.feed", LONG_FEEDS["weather"]), ("entries.title", " \t"),
+            ("entries.title", b"title"), ("entries.url", R2 + "?not-a-report"),
+            ("entries.url", b"url"), ("entries.attempted", -1), ("entries.attempted", "yesterday"),
+            ("entries.attempted", 1e25), ("entries.attempted", float("inf")),
+            ("feeds.feed", "unknown"), ("feeds.title", ""), ("feeds.modified", "a\nb"),
+            ("feeds.modified", b"bad"), ("feeds.modified", "更新"),
+        ]:
+            table, field = column.split(".")
+            with self.subTest(column=column, value=value):
+                try:
+                    where = " WHERE url=?" if table == "entries" else ""
+                    self.db.execute(f"UPDATE {table} SET {field}=?" + where,
+                                    (value, R2) if where else (value,))
+                    with self.assertRaisesRegex(ValueError, "Invalid collector data in " + table):
+                        archive_jma.verify_reports(self.db, collector_state=True)
+                    with self.assertRaisesRegex(ValueError, "Invalid collector data in " + table):
+                        archive_jma.verify_reports(self.db, expected=baseline)
+                    self.assertEqual(archive_jma.verify_reports(self.db, sha256=True), reports)
+                finally:
+                    self.db.rollback()
+        self.assertEqual(archive_jma.verify_reports(self.db, collector_state=True), baseline)
+
+    def test_invalid_pending_url_cannot_become_a_trusted_baseline_or_backup(self):
+        capture(self.db, "weather", TITLE, request=self.request)
+        with self.db:
+            self.db.execute("UPDATE entries SET url='private fixture' WHERE url=?", (R2,))
+        for command in ("verify", "backup"):
+            destination = self.path.with_name(command + ".out")
+            args = [sys.executable, archive_jma.__file__, command, self.path, "--collector-state"]
+            if command == "verify":
+                args.append("--write-manifest")
+            result = subprocess.run([*args, destination], capture_output=True)
+            self.assertEqual(result.returncode, 1)
+            self.assertFalse(destination.exists())
+            self.assertFalse(result.stdout)
+            self.assertEqual(result.stderr.strip(), b"Invalid collector data in entries")
+
     def test_collector_state_covers_retries_discovery_order_and_feed_versions(self):
         capture(self.db, "weather", TITLE, request=self.request)
         with self.db:
@@ -807,6 +969,63 @@ class ArchiveTests(unittest.TestCase):
         result = capture(self.db, "weather", [TITLE, LANDSLIDE], limit=3, request=self.request)
         self.assertEqual(result["saved"], [entry["url"] for entry in expected])
         self.assertEqual(json.loads(subprocess.check_output(command)), [])
+
+    def test_pending_products_explain_shared_retries_without_changing_the_batch(self):
+        with self.db:
+            self.db.executemany("INSERT INTO entries VALUES (?, ?, ?, ?)", [
+                ("weather", TITLE, R1, 0), ("weather", LANDSLIDE, R1, 700.125),
+                ("weather", "other", R1, 999), ("volcano", TITLE, R1, 998),
+                ("weather", TITLE, R2, 0),
+            ])
+
+        def preview(*flags):
+            args = ["archive_jma.py", "pending", str(self.path), "weather", LANDSLIDE, TITLE, TITLE, *flags]
+            out = io.StringIO()
+            with patch.object(sys, "argv", args), patch("archive_jma.time.time", return_value=1001), \
+                    patch("archive_jma.fetch", side_effect=self.fail), redirect_stdout(out):
+                self.assertEqual(main(), 0)
+            return json.loads(out.getvalue())
+
+        before = self.path.read_bytes()
+        flags = ["--reserve-retry", "--limit", "2"]
+        original = preview(*flags)
+        batch = preview(*flags, "--show-products")
+        self.assertEqual(batch[0].pop("products"), [{"title": TITLE, "lastAttemptUnix": None}])
+        self.assertEqual(batch[1].pop("products"), [
+            {"title": TITLE, "lastAttemptUnix": None}, {"title": LANDSLIDE, "lastAttemptUnix": 700.125},
+        ])
+        self.assertEqual(batch, original)
+        retry = ["--retries-only", "--retry-summary", "--min-retry-age", "300", "--retry-times"]
+        result = preview(*retry, "--show-products")
+        self.assertEqual(result["batch"][0].pop("products"), [
+            {"title": TITLE, "lastAttemptUnix": None, "lastAttemptJst": None},
+            {"title": LANDSLIDE, "lastAttemptUnix": 700.125, "lastAttemptJst": "1970-01-01T09:11:40.125+09:00"},
+        ])
+        self.assertEqual(result, preview(*retry))
+        self.assertEqual(result["ready"], 1)
+        self.assertEqual(preview("--show-products", "--retries-only", "--min-retry-age", "301"), [])
+        self.assertEqual(self.path.read_bytes(), before)
+
+    def test_pending_products_share_the_snapshot_with_the_selected_urls(self):
+        self.db.execute("PRAGMA journal_mode=WAL")
+        with self.db:
+            self.db.execute("INSERT INTO entries VALUES (?,?,?,0)", ("weather", TITLE, R1))
+
+        def concurrent_attempt(*args, **kwargs):
+            batch = next_downloads(*args, **kwargs)
+            with self.db:
+                self.db.execute("UPDATE entries SET attempted=42 WHERE url=?", (R1,))
+            return batch
+
+        args = ["archive_jma.py", "pending", str(self.path), "weather", TITLE, "--show-products"]
+        out = io.StringIO()
+        with patch.object(sys, "argv", args), redirect_stdout(out), \
+                patch("archive_jma.next_downloads", side_effect=concurrent_attempt):
+            self.assertEqual(main(), 0)
+        self.assertEqual(json.loads(out.getvalue()), [{
+            "url": R1, "lastAttemptUnix": None, "products": [{"title": TITLE, "lastAttemptUnix": None}],
+        }])
+        self.assertEqual(next_downloads(self.db, "weather", [TITLE], 1), [(R1, 42)])
 
     def test_pending_retry_times_match_the_selected_batch_without_writes(self):
         fresh = BASE + "/data/fresh.xml"
@@ -1519,6 +1738,72 @@ class ArchiveTests(unittest.TestCase):
                 calls.clear()
                 self.assertEqual(poll([TITLE, LANDSLIDE]), {"saved": [], "pending": 0, "errors": []})
                 self.assertEqual(calls, [(url, revision) for url in feeds])
+
+    def test_ambiguous_titles_never_choose_a_product_by_position(self):
+        for names in ((TITLE, LANDSLIDE), (LANDSLIDE, TITLE), (TITLE, TITLE),
+                      ("other", TITLE), (TITLE, "other")):
+            with self.subTest(names=names), closing(open_archive(":memory:")) as db:
+                root = ET.fromstring(atom([(names[0], R1), (LANDSLIDE, R2)]))
+                ET.SubElement(root[0], ATOM + "title").text = names[1]
+                self.feed = ET.tostring(root)
+                result = capture(db, "weather", [TITLE, LANDSLIDE], limit=2, request=self.request)
+                self.assertEqual(result["saved"], [R2])
+                self.assertEqual(len(result["errors"]), 1)
+                self.assertEqual(result["errors"][0]["url"], FEEDS["weather"])
+                self.assertEqual(db.execute("SELECT title,url FROM entries").fetchall(), [(LANDSLIDE, R2)])
+                versions = dict(db.execute("SELECT title,modified FROM feeds"))
+                self.assertIsNone(versions[TITLE])
+                self.assertEqual(versions[LANDSLIDE], None if LANDSLIDE in names else "fixture-mtime")
+
+    def test_ambiguous_backfill_title_can_be_repaired_at_the_same_revision(self):
+        current, history = FEEDS["weather"], LONG_FEEDS["weather"]
+        calls = []
+        revision = "unchanged"
+        root = ET.fromstring(atom([("other", R1)]))
+        ET.SubElement(root[0], ATOM + "title").text = TITLE
+        historical = ET.tostring(root)
+
+        def request(url, modified=None):
+            calls.append((url, modified))
+            if url in (R1, R2):
+                return REPORT, None
+            if modified == revision:
+                return None, revision
+            return (historical if url == history else atom([(TITLE, R2)])), revision
+
+        def poll():
+            return capture(self.db, "weather", TITLE, request=request, backfill=True)
+
+        result = poll()
+        self.assertEqual(result["saved"], [R2])
+        self.assertEqual([error["url"] for error in result["errors"]], [history])
+        historical = atom([(TITLE, R1), (TITLE, R2)])
+        calls.clear()
+        self.assertEqual(poll(), {"saved": [R1], "pending": 0, "errors": []})
+        self.assertEqual(calls, [(current, revision), (history, None), (R1, None)])
+        calls.clear()
+        self.assertEqual(poll(), {"saved": [], "pending": 0, "errors": []})
+        self.assertEqual(calls, [(current, revision), (history, revision)])
+
+    def test_unreadable_titles_preserve_pending_work_and_refresh_all_selected_products(self):
+        for shape in ("missing", "blank", "nested"):
+            with self.subTest(shape=shape), closing(open_archive(":memory:")) as db:
+                self.feed = atom([(TITLE, R1), (TITLE, R2)])
+                capture(db, "weather", [TITLE, LANDSLIDE], request=self.request)
+                root = ET.fromstring(atom([(TITLE, BASE + "/data/ambiguous.xml")]))
+                title = root[0].find(ATOM + "title")
+                if shape == "missing":
+                    root[0].remove(title)
+                elif shape == "blank":
+                    title.text = " "
+                else:
+                    ET.SubElement(title, "span").text = "other"
+                self.feed = ET.tostring(root)
+                result = capture(db, "weather", [TITLE, LANDSLIDE], limit=2, request=self.request)
+                self.assertEqual(result["saved"], [R2])
+                self.assertEqual(len(result["errors"]), 1)
+                self.assertEqual(dict(db.execute("SELECT title,modified FROM feeds")),
+                                 {TITLE: None, LANDSLIDE: None})
 
     def test_ambiguous_entry_invalidates_even_a_previously_stored_revision(self):
         self.feed = atom([])
