@@ -26,6 +26,12 @@ tbody th {font-weight:500}
 td:last-child {font-weight:700; color:#0b554c}
 table:last-child {margin-bottom:1rem}
 footer {margin-top:1.4rem}
+h2,h3 {font-size:1.05rem; margin:1rem 0 .4rem}
+dl {display:grid; grid-template-columns:repeat(3,1fr); gap:.4rem; margin:.5rem 0 1rem}
+dl div {display:flex; flex-direction:column; background:#e0ede7; border-radius:10px; padding:.55rem .75rem}
+dt {flex:1; font-size:.875rem; color:#31544d}
+dd {margin:0; font-size:1.25rem; font-weight:650; font-variant-numeric:tabular-nums}
+@media (max-width:600px) {dl {grid-template-columns:repeat(2,1fr)} dl div {padding:.45rem}}
 @media (max-width:420px) {table {font-size:.875rem} thead th {font-size:.8rem} details {padding:0 .7rem}}
 @media print {body {background:white} details {break-inside:avoid} .hero {color:inherit; background:white}}
 """
@@ -100,7 +106,15 @@ def round_counts(plan):
     return selected, (len(selected) - retries, retries, plan["total"]["remainingIfSaved"]), remaining
 
 
-def render_comparison(new_first, reserved, limit, product_names):
+def timing_summary(counts):
+    labels = (("newEarlier", "Earlier with New first"), ("reserveEarlier", "Earlier with Reserve"),
+              ("same", "Same round"), ("newOnly", "New first only"),
+              ("reserveOnly", "Reserve only"), ("neither", "Neither plan"))
+    cells = ''.join(f'<div><dt>{label}</dt><dd>{counts[key]}</dd></div>' for key, label in labels)
+    return f'<dl>{cells}</dl>'
+
+
+def render_comparison(new_first, reserved, limit, product_names, timing):
     parts = page_header("Compare retry plans", limit,
                         "New first prioritizes new reports. "
                         "Reserve keeps one slot per feed for its oldest failed download when available.")
@@ -116,6 +130,16 @@ def render_comparison(new_first, reserved, limit, product_names):
                f'{"round" if len(rounds) == 1 else "rounds"}' if changed else 'Both plans select the same reports')
     parts.append(f'<div class="hero"><strong>{message}</strong>Starting backlog · {pending} distinct '
                  f'{"report" if pending == 1 else "reports"}</div>')
+    total, products = timing
+    parts.append('<h2>When each report is selected</h2>'
+                 '<p><strong>Earlier</strong> compares reports that both plans select. '
+                 'The counts cover the rounds shown. Each report counts once, even if it changes feeds.</p>')
+    parts.append(timing_summary(total))
+    parts.append('<details><summary>Selection rounds by product</summary>'
+                 '<p>Shared reports count once in each product they cover.</p>')
+    for title, name in product_names.items():
+        parts.append(f'<h3>{escape(name)}</h3>{timing_summary(products[title])}')
+    parts.append('</details><h2>Round by round</h2>')
     parts.append('<p>Selections differ when either feed picks different reports, regardless of order. '
                  'A finished plan shows zeros while the other continues.</p>')
     for number, ((urls_a, counts_a, products_a), (urls_b, counts_b, products_b)) in enumerate(rounds, 1):
