@@ -578,6 +578,36 @@ class ArchiveTests(unittest.TestCase):
         self.assertEqual(times(read()["totals"]), (None, None))
         self.assertEqual(read()["totals"]["pending"], 1)
 
+    def test_inventory_rejects_invalid_attempts_even_when_another_product_has_retried(self):
+        with self.db:
+            self.db.execute("INSERT INTO entries VALUES(?,?,?,?)", ("weather", TITLE, R1, 70.5))
+        for invalid in (-1, float("inf"), "private-clock", b"private-clock"):
+            with self.db:
+                self.db.execute("INSERT OR REPLACE INTO entries VALUES(?,?,?,?)",
+                                ("weather", LANDSLIDE, R1, invalid))
+            before = self.path.read_bytes()
+            for flags in ([], ["--feed-versions"], ["--retry-times"], ["--retry-times", "--feed-versions"]):
+                command = ["archive_jma.py", "inventory", str(self.path), *flags]
+                with self.subTest(invalid=invalid, flags=flags), patch.object(sys, "argv", command), \
+                        redirect_stdout(io.StringIO()) as output:
+                    with self.assertRaisesRegex(ValueError, "^Invalid retry timestamp in the local archive$"):
+                        main()
+                    self.assertEqual(output.getvalue(), "")
+            self.assertEqual(self.path.read_bytes(), before)
+
+    def test_inventory_skips_saved_attempts_and_observed_titles_without_entries(self):
+        with self.db:
+            self.db.execute("INSERT INTO feeds VALUES(?,?,?)", ("weather", LANDSLIDE, None))
+            self.db.execute("INSERT INTO entries VALUES(?,?,?,?)", ("weather", TITLE, R1, -1))
+            self.db.execute("INSERT INTO reports VALUES(?,?)", (R1, REPORT))
+            self.db.execute("INSERT INTO entries VALUES(?,?,?,?)", ("weather", TITLE, R2, 0))
+        before = self.path.read_bytes()
+        result = archive_jma.archive_inventory(self.db, feed_versions=True, retry_times=True)
+        self.assertEqual(len(result["products"]), 2)
+        self.assertEqual(result["totals"], {"saved": 1, "pending": 1, "retryPending": 0,
+                                            "oldestRetryAttemptJst": None, "latestRetryAttemptJst": None})
+        self.assertEqual(self.path.read_bytes(), before)
+
     def test_unrepresentable_retry_times_fail_only_the_optional_report(self):
         with self.db:
             self.db.execute("INSERT INTO entries VALUES (?, ?, ?, ?)", ("weather", TITLE, R1, 1e100))
