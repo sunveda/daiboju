@@ -340,6 +340,15 @@ The result wraps successive single-round previews in a `rounds` array. Each roun
 
 The projection uses one read-only snapshot and assumes no new discoveries, failed downloads or other changes between rounds. It does not poll feeds, save files, schedule work or send alerts.
 
+For a standalone offline view, redirect `--html` to a separate file. The shell overwrites the destination before the command runs, so keep it distinct from the archive.
+
+```sh
+python3 scripts/archive_jma.py pending-hazards .jma-replay/bulletins.sqlite \
+  --limit 2 --reserve-retry --rounds 10 --html > .jma-replay/download-plan.html
+```
+
+Open the file locally and expand a round to compare new downloads and retries by feed, then check the pending count for each product before and after that round. The total counts shared URLs once. The page includes totals and backlog counts automatically and defaults to one round. It contains no report URLs, archive paths, scripts or external assets. Use JSON for individual products or retry timestamps. The command rejects `--show-products` and `--retry-times` with `--html`.
+
 ### Capture a report for replay
 
 Run the collector once with an exact Atom title and a private local archive path. The capture reports how many selected links remain pending. It defaults to one report per invocation. A later invocation can continue that queue even after the feed rotates. The collector uses the official weather or earthquake/volcano feed, sends the stored `Last-Modified` validator when available, and reuses reports by their full official XML URL. A changed title selection has its own feed validator. JMA describes the update cadence and download limits in its [feed guide](https://xml.kishou.go.jp/xmlpull.html).

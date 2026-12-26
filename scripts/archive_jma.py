@@ -22,6 +22,7 @@ from urllib.request import HTTPRedirectHandler, Request, build_opener
 from build_jma_rain_drill import PRODUCTS, project_histories
 from build_jma_typhoon_drill import TITLE as WIND_TITLE, forecast_areas, forecast_history
 from build_jma_volcano_drill import PRODUCT as VOLCANO_TITLE, volcano_history
+from jma_download_plan import render_plan
 from jma_exercise_timelines import group_timelines
 from jma_weather_flashes import PRODUCTS as FLASH_PRODUCTS, weather_flash_history
 from inspect_jma import ATOM, inspect_document, municipal_history, parse_xml
@@ -807,6 +808,8 @@ def main():
                                  help="count pending URLs by feed and product before and after both projected batches")
     pending_hazards.add_argument("--rounds", type=int, choices=range(1, 11), metavar="1..10",
                                  help="preview up to this many successive pairs of successful batches")
+    pending_hazards.add_argument("--html", action="store_true",
+                                 help="print a standalone HTML summary with counts only instead of JSON")
     pending_hazards.add_argument("--show-total", action="store_true",
                                  help="wrap both feed previews with a distinct download total across all four products")
     download = commands.add_parser("download", help="fetch a batch of queued reports without polling the feed")
@@ -914,6 +917,11 @@ def main():
             parser.error("--min-retry-age requires --retries-only for pending")
         if min_retry_age < 1 or min_retry_age > sys.maxsize:
             parser.error("--min-retry-age requires a positive whole number of seconds within platform limits")
+    if args.command == "pending-hazards" and args.html:
+        if args.show_products or args.retry_times:
+            parser.error("--html shows counts only. Use JSON for --show-products or --retry-times")
+        args.rounds = args.rounds or 1
+        args.show_backlog = args.show_total = True
     reserve_retry = getattr(args, "reserve_retry", False)
     if reserve_retry and (args.limit < 2 or getattr(args, "retries_only", False)):
         parser.error("--reserve-retry requires --limit of at least 2 and cannot use --retries-only")
@@ -950,6 +958,12 @@ def main():
                     publish_manifest(args.write_manifest, contents)
                 print(contents)
                 return int(failed)
+            if args.command == "pending-hazards" and args.html:
+                names = {PRODUCTS["rain"][0]: "Heavy rain", PRODUCTS["landslide"][0]: "Landslide",
+                         WIND_TITLE: "Typhoon wind", VOLCANO_TITLE: "Volcano"}
+                plan = preview_hazards(db, args)
+                print(render_plan(plan["rounds"], args.limit, args.reserve_retry, names))
+                return 0
             if args.command in ("pending", "pending-hazards"):
                 preview = preview_hazards if args.command == "pending-hazards" else preview_pending
                 labels = args.show_products or args.show_backlog

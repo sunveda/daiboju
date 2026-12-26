@@ -1,0 +1,80 @@
+"""Standalone, read-only view of a JMA queue projection. No archive strings in the page."""
+
+from html import escape
+
+STYLE = """
+* {box-sizing:border-box}
+body {margin:0; background:#f1f5f3; color:#142f32; font:1rem/1.5 system-ui,sans-serif}
+main {max-width:760px; margin:auto; padding:clamp(14px,4vw,36px)}
+header {color:#0a6459; font-size:.8rem; font-weight:700; text-transform:uppercase; letter-spacing:.09em}
+h1 {font-size:clamp(1.85rem,5vw,2.55rem); line-height:1.13; letter-spacing:-.035em; margin:.6rem 0}
+p {margin:.7rem 0}
+.hero {background:#114a44; color:white; border-radius:16px; padding:1.15rem; margin:1.4rem 0}
+.hero strong {display:block; font-size:1.4rem}
+progress {width:100%; accent-color:#94e7b8; margin-top:.6rem}
+details {margin:.8rem 0; padding:0 1rem; border:1px solid #c3d5cf; border-radius:14px; background:white}
+summary {cursor:pointer; padding:1rem 0; font-weight:650; color:#0b554c}
+summary:focus-visible {outline:3px solid #9b5100; outline-offset:2px}
+details[open] summary {border-bottom:1px solid #dce6e3}
+table {width:100%; border-collapse:collapse; text-align:right; font-variant-numeric:tabular-nums}
+caption {text-align:left; font-size:.9rem; color:#355953; margin:.8rem 0 .25rem}
+th,td {padding:.5rem .15rem; border-bottom:1px solid #e1ebe7}
+th:first-child {text-align:left}
+thead th,footer {font-size:.875rem; color:#355953}
+tbody th {font-weight:500}
+td:last-child {font-weight:700; color:#0b554c}
+table:last-child {margin-bottom:1rem}
+footer {margin-top:1.4rem}
+@media (max-width:420px) {table {font-size:.875rem} thead th {font-size:.8rem} details {padding:0 .7rem}}
+@media print {body {background:white} details {break-inside:avoid} .hero {color:inherit; background:white}}
+"""
+
+
+def table(caption, headings, rows):
+    header = ''.join(f'<th scope="col">{text}</th>' for text in headings)
+    body = ''.join(f'<tr><th scope="row">{escape(label)}</th><td>{a}</td><td>{b}</td></tr>'
+                   for label, a, b in rows)
+    return (f'<table><caption>{caption}</caption><thead><tr>{header}</tr></thead>'
+            f'<tbody>{body}</tbody></table>')
+
+
+def render_plan(rounds, limit, reserve_retry, product_names):
+    """Only fixed labels and aggregate counts cross the boundary into HTML."""
+    first = rounds[0]["total"]["pending"]
+    last = rounds[-1]["total"]["remainingIfSaved"]
+    mode = "Reserve a retry per feed" if reserve_retry else "New reports first"
+    parts = ['<!doctype html><html lang="en"><head><meta charset="utf-8">',
+             '<meta name="viewport" content="width=device-width,initial-scale=1">',
+             """<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'">""",
+             f'<title>Daiboju · JMA download plan</title><style>{STYLE}</style></head><body><main>',
+             '<header>Daiboju · Offline archive</header><h1>JMA download plan</h1>',
+             f'<p>Limit per feed per round · {limit}<br>{mode}</p>']
+    if not first:
+        parts.append('<div class="hero"><strong>No pending downloads</strong>'
+                     'All four product queues are empty in this snapshot.</div>')
+    else:
+        noun = 'report' if first == 1 else 'reports'
+        parts.append(f'<div class="hero"><strong>{first - last} of {first} {noun} selected</strong>'
+                     f'{last} remaining after {len(rounds)} {"round" if len(rounds) == 1 else "rounds"}'
+                     f'<progress aria-label="Selected downloads" value="{first - last}" max="{first}"></progress></div>')
+        for number, plan in enumerate(rounds, 1):
+            total = plan["total"]
+            parts.append('<details open>' if number == 1 else '<details>')
+            parts.append(f'<summary>Round {number} · {total["selected"]} selected · '
+                         f'{total["remainingIfSaved"]} remaining</summary>')
+            parts.append(f'<p>Pending before this round · {total["pending"]}<br>'
+                         f'Shared across feeds · {total["sharedAcrossFeeds"]}</p>')
+            feeds, products = [], []
+            for feed in plan["feeds"]:
+                batch = feed["batch"]
+                retries = sum(row["lastAttemptUnix"] is not None for row in batch)
+                feeds.append((feed["feed"].capitalize(), len(batch) - retries, retries))
+                for item in feed["backlog"]["products"]:
+                    products.append((product_names[item["title"]], item["pending"], item["remainingIfSaved"]))
+            parts.append(table("Selected downloads", ("Feed", "New", "Retries"), feeds))
+            parts.append(table("Pending by product", ("Product", "Before", "After"), products))
+            parts.append('</details>')
+    parts.append('<footer>Weather runs first. A shared report uses one download slot and may clear several '
+                 'product queues. Each round assumes all selected downloads succeed and no new reports arrive. '
+                 'This snapshot does not fetch reports or send alerts.</footer></main></body></html>')
+    return '\n'.join(parts)
