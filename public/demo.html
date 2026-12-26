@@ -34,6 +34,16 @@
   .msg .meta b { color: var(--ink); }
   .pill { border-radius: 999px; padding: 1px 8px; background: var(--paper); border: 1px solid var(--line); }
   .pill.argon { background: var(--safe-soft); border-color: transparent; }
+  #wind-changes { table-layout: fixed; overflow-wrap: anywhere; }
+  #wind-changes thead th:first-child { width: 44%; }
+  #wind-comparison label { margin-top: .75rem; }
+  #wind-comparison label:has(input) { display: flex; align-items: baseline; gap: .4rem; }
+  #wind-counts { margin-top: .5rem; }
+  @media (max-width: 420px) {
+    #wind-changes th, #wind-changes td { padding-inline: .15rem; }
+    #wind-changes thead th { font-size: .8rem; }
+    #wind-changes th:first-child { font-weight: 600; }
+  }
   .forecast table { border-collapse: collapse; width: 100%; }
   .forecast th, .forecast td { padding: .35rem .5rem; border-bottom: 1px solid var(--line); text-align: left; }
   .forecast details { margin-top: 1rem; }
@@ -167,8 +177,11 @@
       <h3>Changes from the preceding saved bulletin</h3>
       <p id="wind-baseline" class="small muted"></p>
       <p id="wind-origin" hidden><a id="wind-link" target="_blank" rel="noopener noreferrer">Open earlier JMA bulletin (XML)</a></p>
-      <p id="wind-counts"></p>
-      <table id="wind-changes"><caption>Changed three-hour periods (JST)</caption>
+      <label for="wind-day">Comparison start date (JST)</label>
+      <select id="wind-day" aria-controls="wind-changes wind-counts"></select>
+      <label><input type="checkbox" id="wind-unchanged" aria-controls="wind-changes wind-counts"> Include unchanged periods</label>
+      <p id="wind-counts" role="status"></p>
+      <table id="wind-changes"><caption id="wind-caption">Changed three-hour periods (JST)</caption>
         <thead><tr><th scope="col">Period</th><th scope="col">Earlier</th><th scope="col">Selected</th></tr></thead>
         <tbody id="wind-differences"></tbody>
       </table>
@@ -899,6 +912,11 @@ function clearResults() {
   $('wind-baseline').textContent = '';
   $('bulletin-detail').textContent = '';
   $('wind-comparison').hidden = true;
+  $('wind-day').onchange = null;
+  $('wind-day').replaceChildren();
+  $('wind-unchanged').onchange = null;
+  $('wind-unchanged').checked = false;
+  $('wind-counts').textContent = '';
   $('wind-differences').replaceChildren();
   $('alert-lanes').hidden = false;
   $('bulletin-detail').hidden = true;
@@ -1133,21 +1151,35 @@ function showWindChanges(earlier, selected) {
       !['districtCode', 'district', 'name'].every(k => earlier.area[k] && earlier.area[k] === selected.area[k])) {
     throw new Error('No comparable three-hour periods for this area. Inspect the bulletins separately.');
   }
-  const rows = [];
+  const shared = [];
   selected.area.threeHourly.forEach((value, i) => {
     const previous = earlier.area.threeHourly[i + shift];
-    if (previous === undefined || previous === value) return;
+    if (previous === undefined) return;
+    const start = from + i * step;
     const tr = document.createElement('tr');
-    const period = formatJst(from + i * step) + ' – ' + formatJst(from + (i + 1) * step);
+    const period = formatJst(start) + ' – ' + formatJst(start + step);
     tr.append(Object.assign(document.createElement('th'), {scope:'row', textContent:period}),
       Object.assign(document.createElement('td'), {textContent:previous + '%'}),
       Object.assign(document.createElement('td'), {textContent:value + '%'}));
-    rows.push(tr);
+    shared.push({day: jstDay.format(start), changed: previous !== value, tr});
   });
   $('wind-baseline').textContent = `Earlier bulletin ${earlier.serial} · ${formatJst(earlier.issuedAt)} JST. Saved history may have gaps.`;
-  $('wind-counts').textContent = `${rows.length} of ${40 - Math.abs(shift)} shared periods changed. Only identical time windows are compared.`;
-  $('wind-differences').replaceChildren(...rows);
-  $('wind-changes').hidden = !rows.length;
+  const dates = new Set(shared.map(period => period.day));
+  const filter = $('wind-day');
+  const include = $('wind-unchanged');
+  filter.replaceChildren(new Option('All dates', ''), ...Array.from(dates, day => new Option(day, day)));
+  filter.value = '';
+  function showComparison() {
+    const periods = shared.filter(period => !filter.value || period.day === filter.value);
+    const changed = periods.filter(period => period.changed);
+    const shown = include.checked ? periods : changed;
+    $('wind-counts').textContent = `${changed.length} of ${periods.length} shared periods changed. Showing ${shown.length}. Only identical time windows are compared.`;
+    $('wind-caption').textContent = (include.checked ? 'Shared' : 'Changed') + ' three-hour periods (JST)';
+    $('wind-differences').replaceChildren(...shown.map(period => period.tr));
+    $('wind-changes').hidden = !shown.length;
+  }
+  filter.onchange = include.onchange = showComparison;
+  showComparison();
   $('wind-comparison').hidden = false;
   $('wind-baseline').textContent += ' SHA-256 ' + earlier.sourceSha256;
   showForecastSource(earlier.source, 'wind');
