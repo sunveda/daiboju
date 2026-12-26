@@ -321,6 +321,14 @@ The JSON array contains a `weather` batch followed by a `volcano` batch, includi
 
 With `--show-backlog`, each feed includes a `backlog` summary and counts for every supported product, including those with no pending work. `pending` counts distinct unsaved URLs before either batch. `remainingIfSaved` projects how many would remain after **both** batches succeeded. For example, if a queued rain report and a volcanic report share a URL, either batch can clear it for both feeds. A URL shared by two products counts once in each product and once in the feed total. Do not add product or feed counts together to estimate distinct downloads. Omitting the flag preserves the original output.
 
+Add `--show-total` to count distinct downloads across all four supported products. The command returns an object with the original two batches in `feeds` and a `total` summary. It works with or without `--show-backlog` on the same read-only snapshot.
+
+- `pending` counts each unsaved URL once across both feeds, including retries outside this batch.
+- `sharedAcrossFeeds` counts pending URLs found in both feeds. Repeated titles within one feed do not increase it.
+- `selected` counts the distinct URLs in both displayed batches. `remainingIfSaved` subtracts that number from `pending`.
+
+For example, if weather lists A and C, and volcano lists A, B and C, there are three pending downloads. With one slot per feed, weather selects A, volcano selects B and only C remains if both downloads succeed.
+
 ### Capture a report for replay
 
 Run the collector once with an exact Atom title and a private local archive path. The capture reports how many selected links remain pending. It defaults to one report per invocation. A later invocation can continue that queue even after the feed rotates. The collector uses the official weather or earthquake/volcano feed, sends the stored `Last-Modified` validator when available, and reuses reports by their full official XML URL. A changed title selection has its own feed validator. JMA describes the update cadence and download limits in its [feed guide](https://xml.kishou.go.jp/xmlpull.html).

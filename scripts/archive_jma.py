@@ -240,6 +240,23 @@ def pending_backlog(db, feed, titles, selected):
     return {**counts[None], "products": [{"title": title, **counts.get(title, empty)} for title in titles]}
 
 
+def hazard_total(db, selected):
+    # Group across feed boundaries too. An unselected URL can still occur in
+    # both queues, so counting the displayed batches alone is insufficient.
+    queries, params = [], []
+    for feed, titles in HAZARD_TITLES.items():
+        queries.append("SELECT e.url, e.feed " + pending_entries(titles))
+        params.extend((feed, *titles))
+    pending, shared = db.execute(f"""
+        WITH pending AS ({" UNION ALL ".join(queries)}),
+             urls AS (SELECT url, COUNT(DISTINCT feed) AS feeds FROM pending GROUP BY url)
+        SELECT COUNT(*), COUNT(CASE WHEN feeds > 1 THEN 1 END) FROM urls
+    """, params).fetchone()
+    planned = len(set(selected))
+    return {"pending": pending, "sharedAcrossFeeds": shared,
+            "selected": planned, "remainingIfSaved": pending - planned}
+
+
 def preview_hazards(db, args):
     # Model a successful batch from the existing queue, before any new
     # discoveries. An earlier feed's downloads free slots in later feeds.
@@ -255,6 +272,8 @@ def preview_hazards(db, args):
         for plan in plans:
             feed = plan["feed"]
             plan["backlog"] = pending_backlog(db, feed, HAZARD_TITLES[feed], selected)
+    if args.show_total:
+        return {"feeds": plans, "total": hazard_total(db, selected)}
     return plans
 
 
@@ -772,6 +791,8 @@ def main():
                          help="count all pending URLs for selected titles before and after the projected batch")
     pending_hazards.add_argument("--show-backlog", action="store_true",
                                  help="count pending URLs by feed and product before and after both projected batches")
+    pending_hazards.add_argument("--show-total", action="store_true",
+                                 help="wrap both feed previews with a distinct download total across all four products")
     download = commands.add_parser("download", help="fetch a batch of queued reports without polling the feed")
     retry = commands.add_parser("retry", help="retry earlier failed downloads from an existing archive")
     pending.add_argument("--retries-only", action="store_true", help="preview only earlier failed downloads")

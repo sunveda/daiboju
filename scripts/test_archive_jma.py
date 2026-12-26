@@ -300,6 +300,52 @@ class ArchiveTests(unittest.TestCase):
                 **empty, "products": [{"title": title, **empty} for title in titles],
             }})
 
+    def test_distinct_hazard_total_includes_shared_urls_beyond_both_batches(self):
+        rain, soil, wind = archive_jma.HAZARD_TITLES["weather"]
+        volcano = archive_jma.VOLCANO_TITLE
+        shared, saved, ignored = [f"{BASE}/data/{s}.xml" for s in ("later", "saved", "other")]
+        with self.db:
+            self.db.execute("INSERT INTO reports VALUES (?,?)", (saved, REPORT))
+            self.db.executemany("INSERT INTO entries VALUES(?,?,?,?)", [
+                ("weather", rain, R1, 0), ("weather", soil, R1, 0),
+                ("volcano", volcano, R1, 0), ("volcano", volcano, R2, 0),
+                ("weather", wind, shared, 32), ("volcano", volcano, shared, 42),
+                ("weather", rain, saved, 0), ("volcano", volcano, saved, 0),
+                ("weather", volcano, ignored, 0), ("volcano", rain, ignored, 0),
+            ])
+        before = self.path.read_bytes()
+        args = ["archive_jma.py", "pending-hazards", str(self.path), "--show-backlog", "--show-products"]
+
+        def preview(flags):
+            out = io.StringIO()
+            with patch.object(sys, "argv", args + flags), redirect_stdout(out):
+                self.assertEqual(main(), 0)
+            return json.loads(out.getvalue())
+
+        with patch("archive_jma.fetch", side_effect=self.fail):
+            full = preview(["--show-total"])
+            self.assertEqual(full["feeds"], preview([]))
+            self.assertEqual(full["total"], {"pending": 3, "selected": 2,
+                                             "sharedAcrossFeeds": 2, "remainingIfSaved": 1})
+            self.assertEqual(preview(["--limit", "2", "--reserve-retry", "--show-total"])["total"],
+                             {"pending": 3, "selected": 3, "sharedAcrossFeeds": 2, "remainingIfSaved": 0})
+        self.assertEqual(self.path.read_bytes(), before)
+        for feed, titles in archive_jma.HAZARD_TITLES.items():
+            download_pending(self.db, feed, titles, 1, self.request)
+        self.assertEqual(self.downloads, [R1, R2])
+        self.assertEqual(preview(["--show-total"])["total"],
+                         {"pending": 1, "selected": 1, "sharedAcrossFeeds": 1, "remainingIfSaved": 0})
+
+    def test_distinct_hazard_total_works_alone_with_an_empty_archive(self):
+        args = ["archive_jma.py", "pending-hazards", str(self.path), "--show-total"]
+        out = io.StringIO()
+        with patch.object(sys, "argv", args), redirect_stdout(out):
+            self.assertEqual(main(), 0)
+        self.assertEqual(json.loads(out.getvalue()), {
+            "total": {"pending": 0, "sharedAcrossFeeds": 0, "selected": 0, "remainingIfSaved": 0},
+            "feeds": [{"feed": "weather", "batch": []}, {"feed": "volcano", "batch": []}],
+        })
+
     def test_pending_hazards_shares_one_snapshot_across_feeds(self):
         self.db.execute("PRAGMA journal_mode=WAL")
         with self.db:
@@ -312,12 +358,15 @@ class ArchiveTests(unittest.TestCase):
                     self.db.execute("INSERT INTO reports VALUES (?,?)", (R2, REPORT))
             return batch
 
-        args = ["archive_jma.py", "pending-hazards", str(self.path), "--show-backlog"]
+        args = ["archive_jma.py", "pending-hazards", str(self.path), "--show-backlog", "--show-total"]
         out = io.StringIO()
         with patch.object(sys, "argv", args), redirect_stdout(out), \
                 patch("archive_jma.next_downloads", side_effect=concurrent_save):
             self.assertEqual(main(), 0)
-        weather, volcanic = json.loads(out.getvalue())
+        plan = json.loads(out.getvalue())
+        self.assertEqual(plan["total"], {"pending": 1, "sharedAcrossFeeds": 0,
+                                         "selected": 1, "remainingIfSaved": 0})
+        weather, volcanic = plan["feeds"]
         self.assertEqual(weather["batch"], [])
         self.assertEqual(volcanic["batch"], [{"url": R2, "lastAttemptUnix": None}])
         self.assertEqual(volcanic["backlog"]["pending"], 1)
