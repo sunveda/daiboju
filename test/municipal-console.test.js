@@ -625,3 +625,30 @@ test('accepts both stages from the local drill API but clears incomplete or mixe
     }
   }
 });
+
+test('the wrapping selection summary repeats the full saved label and clears stale details', async () => {
+  const { get, calls, select, issued, updated, cancelled, refresh, setRows } = await mountConsole();
+  const position = () => get('follow-position').textContent;
+  const reports = [issued, { ...updated, previousLevel: 3 }, cancelled];
+  setRows(reports);
+  await refresh();
+  select.value = issued.id;
+  select.onchange();
+  assert.ok(position().startsWith(select.options[1].text + '\nSelected 1 of 3'));
+  get('follow-change').onclick();
+  assert.match(position(), /19:30 JST · 継続 · Level 3 → 4\nSelected 2 of 3/);
+  setRows(null);
+  await refresh();
+  assert.equal(position(), '');
+  setRows(reports);
+  await refresh();
+  assert.ok(position().startsWith(select.options[2].text + '\nSelected 2 of 3'));
+  get('follow-next').onclick();
+  assert.match(position(), /20:00 JST · 解除\nSelected 3 of 3/);
+  assert.doesNotMatch(position(), /Level/);
+  select.value = '';
+  select.onchange();
+  assert.match(position(), /^Latest saved: /);
+  assert.doesNotMatch(position(), /Selected/);
+  assert.ok(calls.every(method => method === 'GET'));
+});

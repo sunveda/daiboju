@@ -21,7 +21,7 @@
   .lanes[hidden] { display: none; }
   #follow-choices { display: grid; gap: 8px; margin-bottom: 8px; min-width: 0; }
   #follow-choices select { margin-bottom: 0; min-width: 0; }
-  #follow-position { margin: 0; }
+  #follow-position { margin: 0; white-space: pre-line; overflow-wrap: anywhere; }
   #follow-navigation, #volcano-navigation:not([hidden]), #volcano-jumps, .wind-navigation { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 12rem), 1fr)); gap: 8px; }
   .wind-navigation { margin-bottom: 8px; }
   .wind-navigation .wind-compare { grid-column: 1 / -1; }
@@ -577,7 +577,8 @@ if (municipalFollow) {
     $('follow-navigation').hidden = previousButton.hidden && nextButton.hidden && latest.hidden;
     if (count < 1) position.textContent = '';
     else if (current < 1) position.textContent = 'Latest saved: ' + select.options[count].text;
-    else position.textContent = 'Selected ' + current + ' of ' + count + ' · ' +
+    // A closed native selector can clip the status and level on small screens.
+    else position.textContent = select.options[current].text + '\nSelected ' + current + ' of ' + count + ' · ' +
       (newer === 0 ? 'Latest saved bulletin' : newer + ' newer saved bulletin' + (newer === 1 ? '' : 's'));
   }
   let loading = false;
