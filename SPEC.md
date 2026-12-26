@@ -451,6 +451,14 @@ python3 scripts/archive_jma.py retry "$archive" weather "$title" --min-retry-age
 
 Each command checks the clock once when selecting the batch. The latest attempt for a shared URL across the selected titles determines its age. More URLs can become eligible between preview and retry. Recent failures and untried downloads still count toward the pending total. An empty batch returns immediately. Omitting the option keeps the original retry order without a minimum age. Automatic collection is unchanged.
 
+To see what would remain after the selected downloads succeed, add `--show-backlog` to a single-feed preview.
+
+```sh
+python3 scripts/archive_jma.py pending "$archive" weather "$title" --limit 5 --show-backlog
+```
+
+The result wraps the existing list in `batch` and adds `backlog`. The `pending` count includes all distinct unsaved URLs for these titles, even when a retry filter excludes them. The `remainingIfSaved` count subtracts only the displayed batch. A shared URL counts once for the feed and once for each matching product. Repeated titles appear once in first-requested order, including titles with zero pending URLs. The preview uses a single read-only snapshot and can also include `--retry-summary`, `--show-products` and `--retry-times`.
+
 The optional `--retry-summary` on a minimum-age preview wraps the usual list in `batch`. The counts cover all distinct pending URLs for the selected products before applying the limit. `ready` counts eligible failures, `waiting` counts failures still inside the minimum age, and `untried` counts new downloads. `nextReadyInSeconds` gives the wait for the first of the waiting URLs to become eligible, rounded up to whole seconds. It is null when none are waiting. An empty batch with a positive wait means a later check can find work. The preview never sleeps, writes to the archive or requests a feed.
 
 The receipt lists newly saved URLs and errors. Its pending count includes untried URLs. A repeated failure moves that URL behind older retries. A subsequent successful download makes the same URL available under all titles that reference it.

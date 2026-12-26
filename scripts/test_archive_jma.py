@@ -970,6 +970,67 @@ class ArchiveTests(unittest.TestCase):
         self.assertEqual(result["saved"], [entry["url"] for entry in expected])
         self.assertEqual(json.loads(subprocess.check_output(command)), [])
 
+    def test_selected_backlog_counts_all_pending_even_when_only_one_retry_is_eligible(self):
+        with self.db:
+            self.db.executemany("INSERT INTO entries VALUES (?, ?, ?, ?)", [
+                ("weather", TITLE, R1, 0), ("weather", LANDSLIDE, R1, 700),
+                ("weather", TITLE, R2, 0), ("weather", LANDSLIDE, BASE + "/data/20260101_C.xml", 701),
+                ("weather", "other", BASE + "/data/20260101_D.xml", 0), ("volcano", TITLE, BASE + "/data/20260101_E.xml", 0),
+            ])
+        before = self.path.read_bytes()
+
+        def preview(*flags):
+            args = ["archive_jma.py", "pending", str(self.path), "weather",
+                    LANDSLIDE, TITLE, TITLE, "absent", "--show-backlog", *flags]
+            out = io.StringIO()
+            with patch.object(sys, "argv", args), patch("archive_jma.time.time", return_value=1000), \
+                    patch("archive_jma.fetch", side_effect=self.fail), redirect_stdout(out):
+                self.assertEqual(main(), 0)
+            return json.loads(out.getvalue())
+
+        retry = preview("--retry-summary", "--retries-only", "--min-retry-age", "300",
+                        "--show-products", "--retry-times")
+        self.assertEqual([row["url"] for row in retry["batch"]], [R1])
+        self.assertEqual([retry[k] for k in ("untried", "ready", "waiting", "nextReadyInSeconds")],
+                         [1, 1, 1, 1])
+        self.assertEqual(retry["backlog"], {
+            "pending": 3, "remainingIfSaved": 2, "products": [
+                {"title": LANDSLIDE, "pending": 2, "remainingIfSaved": 1},
+                {"title": TITLE, "pending": 2, "remainingIfSaved": 1},
+                {"title": "absent", "pending": 0, "remainingIfSaved": 0},
+            ]})
+        plan = preview("--reserve-retry", "--limit", "2")
+        self.assertEqual(set(plan), {"batch", "backlog"})
+        self.assertEqual([row["url"] for row in plan["batch"]], [R2, R1])
+        self.assertEqual(plan["backlog"]["remainingIfSaved"], 1)
+        self.assertEqual(plan["backlog"]["products"][1]["remainingIfSaved"], 0)
+        empty = preview("--retries-only", "--min-retry-age", "301")
+        self.assertEqual(empty["batch"], [])
+        self.assertEqual(empty["backlog"]["remainingIfSaved"], 3)
+        self.assertEqual(self.path.read_bytes(), before)
+
+    def test_selected_backlog_uses_the_batch_snapshot_during_concurrent_discovery(self):
+        self.db.execute("PRAGMA journal_mode=WAL")
+        with self.db:
+            self.db.execute("INSERT INTO entries VALUES (?,?,?,0)", ("weather", TITLE, R1))
+
+        def discover(*args, **kwargs):
+            queue = next_downloads(*args, **kwargs)
+            with self.db:
+                self.db.execute("INSERT INTO entries VALUES (?,?,?,0)", ("weather", TITLE, R2))
+            return queue
+
+        args = ["archive_jma.py", "pending", str(self.path), "weather", TITLE, "--show-backlog"]
+        out = io.StringIO()
+        with patch.object(sys, "argv", args), redirect_stdout(out), \
+                patch("archive_jma.next_downloads", side_effect=discover):
+            self.assertEqual(main(), 0)
+        result = json.loads(out.getvalue())
+        self.assertEqual(result["batch"], [{"url": R1, "lastAttemptUnix": None}])
+        self.assertEqual(result["backlog"]["pending"], 1)
+        self.assertEqual(result["backlog"]["remainingIfSaved"], 0)
+        self.assertEqual(len(next_downloads(self.db, "weather", [TITLE], 2)), 2)
+
     def test_pending_products_explain_shared_retries_without_changing_the_batch(self):
         with self.db:
             self.db.executemany("INSERT INTO entries VALUES (?, ?, ?, ?)", [

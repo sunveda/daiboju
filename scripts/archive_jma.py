@@ -220,7 +220,7 @@ def preview_rows(db, args, feed, titles, queue):
     return rows
 
 
-def hazard_backlog(db, feed, titles, selected):
+def pending_backlog(db, feed, titles, selected):
     # A URL may cover multiple products or be saved by the other feed. Count
     # once per product and once per feed, including work beyond the batch limit.
     placeholders = ",".join("?" for _ in selected)
@@ -254,20 +254,26 @@ def preview_hazards(db, args):
     if args.show_backlog:
         for plan in plans:
             feed = plan["feed"]
-            plan["backlog"] = hazard_backlog(db, feed, HAZARD_TITLES[feed], selected)
+            plan["backlog"] = pending_backlog(db, feed, HAZARD_TITLES[feed], selected)
     return plans
 
 
 def preview_pending(db, args):
     # Keep the optional totals and the selected batch on the same read-only snapshot and clock.
     now = time.time() if args.min_retry_age is not None else None
-    if args.retry_summary or args.show_products:
+    if args.retry_summary or args.show_products or args.show_backlog:
         db.execute("BEGIN")
     queue = next_downloads(db, args.feed, args.title, args.limit, retries_only=args.retries_only,
                            reserve_retry=args.reserve_retry, min_retry_age=args.min_retry_age, now=now)
     rows = preview_rows(db, args, args.feed, args.title, queue)
-    if not args.retry_summary:
+    if not args.retry_summary and not args.show_backlog:
         return rows
+    plan = {"batch": rows}
+    if args.show_backlog:
+        titles = list(dict.fromkeys(args.title))
+        plan["backlog"] = pending_backlog(db, args.feed, titles, [url for url, _ in queue])
+    if not args.retry_summary:
+        return plan
     cutoff = now - args.min_retry_age
     untried, ready, waiting, earliest, latest, invalid = db.execute(f"""
         WITH queue AS ({grouped_pending(args.title)})
@@ -282,7 +288,7 @@ def preview_pending(db, args):
     """, (args.feed, *args.title, cutoff, cutoff, cutoff)).fetchone()
     if invalid or (latest is not None and not math.isfinite(latest)):
         raise ValueError("Invalid retry timestamp in the local archive")
-    return {"batch": rows, "ready": ready, "waiting": waiting, "untried": untried,
+    return {**plan, "ready": ready, "waiting": waiting, "untried": untried,
             "nextReadyInSeconds": math.ceil(earliest - cutoff) if waiting else None}
 
 
@@ -762,6 +768,8 @@ def main():
     pending = commands.add_parser("pending", help="preview the next queued downloads from the local archive")
     pending_hazards = commands.add_parser("pending-hazards",
                                           help="preview both hazard feeds offline assuming successful downloads")
+    pending.add_argument("--show-backlog", action="store_true",
+                         help="count all pending URLs for selected titles before and after the projected batch")
     pending_hazards.add_argument("--show-backlog", action="store_true",
                                  help="count pending URLs by feed and product before and after both projected batches")
     download = commands.add_parser("download", help="fetch a batch of queued reports without polling the feed")
@@ -907,7 +915,7 @@ def main():
                 return int(failed)
             if args.command in ("pending", "pending-hazards"):
                 preview = preview_hazards if args.command == "pending-hazards" else preview_pending
-                labels = args.show_products or getattr(args, "show_backlog", False)
+                labels = args.show_products or args.show_backlog
                 print(json.dumps(preview(db, args), indent=2, ensure_ascii=not labels))
                 return 0
             if args.command == "inventory":
