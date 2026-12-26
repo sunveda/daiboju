@@ -11,8 +11,8 @@ async function mountConsole() {
   const controls = new Map([...html.matchAll(/ id="([^"]+)"/g)].map(([, id]) =>
     [id, { replaceChildren() { this.textContent = ''; }, removeAttribute(name) { delete this[name]; } }]));
   const get = id => controls.get(id);
-  if (get('follow-absent-list')) {
-    get('follow-absent-list').replaceChildren = function (...items) { this.items = items; };
+  for (const id of ['follow-absent-list', 'follow-current-list']) {
+    if (get(id)) get(id).replaceChildren = function (...items) { this.items = items; };
   }
   const select = {
     options: [], selectedIndex: -1,
@@ -882,4 +882,70 @@ test('identifies revisions hidden by an identical issue label without inventing 
   get('follow-baseline').onclick();
   assert.equal(detail.textContent, '');
   assert.ok(calls.every(method => method === 'GET'));
+});
+
+test('compares every current change in order without selecting a bulletin or clearing an unchanged preview', async () => {
+  const { get, calls, select, issued, updated, cancelled, refresh, setRows } = await mountConsole();
+  const panel = get('follow-current');
+  const list = get('follow-current-list');
+  assert.equal(panel.hidden, true);
+  const early = { ...issued, id: 'private-early', issuedAt: '2026-11-27T09:00:00Z' };
+  setRows([issued, updated]);
+  await refresh();
+  get('follow-baseline').onclick();
+  select.value = updated.id;
+  select.onchange();
+  get('s1').textContent = 'existing drill';
+  const replaced = { ...issued, id: 'private-revision', level: 4, previousLevel: 3 };
+  setRows([early, replaced, updated, cancelled]);
+  await refresh();
+  assert.equal(panel.hidden, false);
+  assert.equal(panel.open, false);
+  panel.open = true;
+  const rows = list.items;
+  assert.equal(rows.length, 3);
+  assert.match(rows[0].textContent, /18:00 JST.*発表[\s\S]*Added.*before/);
+  assert.match(rows[1].textContent, /19:00 JST.*Level 3 → 4[\s\S]*Revised.*document changed/);
+  assert.match(rows[1].textContent, /Reported level · was 3 · now 4/);
+  assert.match(rows[2].textContent, /20:00 JST.*解除[\s\S]*Added/);
+  for (const row of rows) {
+    assert.equal(row.tag, 'li');
+    assert.doesNotMatch(row.textContent, /private-|19:30 JST/);
+  }
+  await refresh();
+  assert.equal(panel.open, true);
+  assert.equal(list.items, rows);
+  assert.equal(select.value, updated.id);
+  assert.equal(get('s1').textContent, 'existing drill');
+  setRows([replaced, updated]);
+  await refresh();
+  assert.equal(list.items.length, 1);
+  assert.equal(panel.open, true);
+  get('follow-baseline').onclick();
+  assert.equal(panel.open, false);
+  assert.equal(panel.hidden, true);
+  assert.equal(list.items.length, 0);
+  assert.equal(select.value, updated.id);
+  assert.ok(calls.every(method => method === 'GET'));
+});
+
+test('clears current changes on missing-only lists, read errors, date changes and expiry', async () => {
+  for (const reset of ['missing', 'error', 'range', 'reader']) {
+    const { get, issued, updated, refresh, setRows, setRange, setFollowId } = await mountConsole();
+    setRows([issued, updated]);
+    await refresh();
+    const panel = get('follow-current');
+    const list = get('follow-current-list');
+    assert.equal(list.items.length, 1);
+    panel.open = true;
+    if (reset === 'missing') setRows([]);
+    if (reset === 'error') setRows(null);
+    if (reset === 'range') setRange('2026-11-28', '2026-11-29');
+    if (reset === 'reader') setFollowId('replacement');
+    await refresh();
+    assert.equal(panel.hidden, true, reset);
+    assert.equal(panel.open, false, reset);
+    assert.equal(list.items.length, 0, reset);
+    if (reset === 'missing') assert.equal(get('follow-absent-list').items.length, 1);
+  }
 });

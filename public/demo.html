@@ -24,9 +24,11 @@
   #follow-choices select { margin-bottom: 0; min-width: 0; }
   #follow-position, #follow-difference, #follow-counts { margin: 0; }
   #follow-differences { border-left: 3px solid var(--ink); padding-left: 12px; }
-  #follow-absent { overflow-wrap: anywhere; }
-  #follow-absent summary { cursor: pointer; }
-  #follow-absent-list { padding-left: 1.5rem; }
+  #follow-differences details { overflow-wrap: anywhere; }
+  #follow-differences summary { cursor: pointer; }
+  #follow-differences ol { padding-left: 1.5rem; }
+  #follow-current-list li { white-space: pre-line; word-break: keep-all; margin-top: 10px; }
+  #follow-current-list li + li { border-top: 1px solid var(--line); padding-top: 10px; }
   #follow-archive button { max-width: 100%; white-space: normal; }
   #follow-position, #follow-difference, #wind-position { white-space: pre-line; overflow-wrap: anywhere; }
   #follow-navigation, #volcano-navigation:not([hidden]), #volcano-jumps, .wind-navigation { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 12rem), 1fr)); gap: 8px; }
@@ -115,6 +117,11 @@
         <p id="follow-status" class="small muted" role="status"></p>
         <div id="follow-differences" hidden>
           <p id="follow-counts" class="small" role="status"></p>
+          <details id="follow-current" class="small" hidden>
+            <summary>Show added and revised entries</summary>
+            <p>Read the changes in issue order. Opening this list keeps your selection and replay.</p>
+            <ol id="follow-current-list"></ol>
+          </details>
           <details id="follow-absent" class="small" hidden>
             <summary>Show earlier entries no longer listed</summary>
             <p>These labels come from the comparison list. They cannot be replayed here.</p>
@@ -638,6 +645,23 @@ if (municipalFollow) {
   const difference = $('follow-difference');
   let baseline;
   const notes = new Map();
+  const currentPanel = $('follow-current');
+  const currentList = $('follow-current-list');
+  let labels = [];
+  function showCurrentChanges() {
+    const next = Array.from(notes, ([index, note]) =>
+      issueLabel(displayed[index - 1]) + '\n' + note);
+    currentPanel.hidden = !next.length;
+    if (!next.length) currentPanel.open = false;
+    // Leave the reader's place intact on polls that only update collector counts.
+    if (next.length === labels.length && next.every((text, i) => text === labels[i])) return;
+    labels = next;
+    currentList.replaceChildren(...labels.map(text => {
+      const item = document.createElement('li');
+      item.textContent = text;
+      return item;
+    }));
+  }
   function showDifference() {
     const note = notes.get(select.selectedIndex);
     difference.textContent = note ?? '';
@@ -650,6 +674,7 @@ if (municipalFollow) {
     changes.hidden = true;
     counts.textContent = '';
     showAbsent([]);
+    showCurrentChanges();
     showDifference();
   };
   function compareList(start, end) {
@@ -680,6 +705,7 @@ if (municipalFollow) {
     }
     const absent = missing.size;
     showAbsent([...missing.values()]);
+    showCurrentChanges();
     changes.hidden = !notes.size && !absent;
     counts.textContent = changes.hidden ? '' :
       'Compared with the saved list checked ' + baseline.checked + ' JST · Added ' + added +
