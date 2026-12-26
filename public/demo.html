@@ -21,7 +21,8 @@
   .lanes[hidden] { display: none; }
   #follow-choices { display: grid; gap: 8px; margin-bottom: 8px; min-width: 0; }
   #follow-choices select { margin-bottom: 0; min-width: 0; }
-  #follow-position { margin: 0; white-space: pre-line; overflow-wrap: anywhere; }
+  #follow-position { margin: 0; }
+  #follow-position, #wind-position { white-space: pre-line; overflow-wrap: anywhere; }
   #follow-navigation, #volcano-navigation:not([hidden]), #volcano-jumps, .wind-navigation { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 12rem), 1fr)); gap: 8px; }
   .wind-navigation { margin-bottom: 8px; }
   .wind-navigation .wind-compare { grid-column: 1 / -1; }
@@ -734,11 +735,16 @@ for (const [key, label] of Object.entries(scenarios)) {
     group.append(label, counts);
     if (windHistory.reports.length) {
       select.add(new Option('Choose an archived bulletin', ''));
-      for (const r of windHistory.reports) {
-        select.add(new Option([formatJst(r.issuedAt) + ' JST', r.storm, r.eventId, r.serial && ('#' + r.serial),
-          r.status, r.infoType].filter(Boolean).join(' · '), r.source));
+      // Notices can share an issue time, event, serial and publication type.
+      for (const [i, r] of windHistory.reports.entries()) {
+        const description = [formatJst(r.issuedAt) + ' JST', r.storm, r.eventId, r.serial && ('#' + r.serial),
+          r.status, r.infoType, r.noticeOnly && 'Metadata only'].filter(Boolean).join(' · ');
+        select.add(new Option(`Archive entry ${i + 1} · ${description}`, r.source));
       }
-      const position = Object.assign(document.createElement('p'), { className: 'small', role: 'status', hidden: true });
+      const position = Object.assign(document.createElement('p'), {
+        id: 'wind-position', className: 'small', role: 'status', hidden: true,
+      });
+      select.setAttribute('aria-describedby', position.id);
       const navigation = Object.assign(document.createElement('div'), { className: 'wind-navigation', hidden: true });
       const step = textContent => Object.assign(document.createElement('button'),
         { className: 'btn ghost', type: 'button', textContent, hidden: true });
@@ -756,7 +762,8 @@ for (const [key, label] of Object.entries(scenarios)) {
       select.onchange = () => {
         clearResults();
         $('status').textContent = '';
-        const current = windHistory.reports.find(r => r.source === select.value);
+        const archiveIndex = windHistory.reports.findIndex(r => r.source === select.value);
+        const current = windHistory.reports[archiveIndex];
         // Preserve archive order, including corrections with the same serial. Keep exercises separate.
         const related = current?.eventId?.trim() && current.status?.trim()
           ? windHistory.reports.filter(r => r.eventId === current.eventId && r.status === current.status)
@@ -773,9 +780,10 @@ for (const [key, label] of Object.entries(scenarios)) {
         };
         navigation.hidden = previous.hidden && next.hidden;
         position.hidden = !current;
-        position.textContent = !current ? '' : index < 0
+        const progress = index < 0
           ? 'Event ID or publication status unavailable. Choose another bulletin from the list.'
           : `Saved bulletin ${index + 1} of ${related.length} for ${current.eventId} (${current.status}) in this period. The archive may have gaps.`;
+        position.textContent = current ? select.options[archiveIndex + 1].text + '\n' + progress : '';
       };
       b.onclick = () => {
         if (!select.value) { select.focus(); $('status').textContent = 'Choose a bulletin first.'; return; }
