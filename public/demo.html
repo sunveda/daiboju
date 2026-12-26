@@ -19,9 +19,12 @@
   #volcano-report, #forecast-source, #wind-baseline, #bulletin-detail { overflow-wrap: anywhere; }
   #volcano-report table { table-layout: fixed; }
   .lanes[hidden] { display: none; }
-  #follow-choices { display: grid; gap: 8px; margin-bottom: 8px; min-width: 0; }
+  #follow-archive .bulletin-choice { min-width: 0; overflow-wrap: anywhere; }
+  #follow-choices, #follow-differences { display: grid; gap: 8px; margin-bottom: 8px; min-width: 0; }
   #follow-choices select { margin-bottom: 0; min-width: 0; }
-  #follow-position { margin: 0; }
+  #follow-position, #follow-difference, #follow-counts { margin: 0; }
+  #follow-differences { border-left: 3px solid var(--ink); padding-left: 12px; }
+  #follow-archive button { max-width: 100%; white-space: normal; }
   #follow-position, #wind-position { white-space: pre-line; overflow-wrap: anywhere; }
   #follow-navigation, #volcano-navigation:not([hidden]), #volcano-jumps, .wind-navigation { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 12rem), 1fr)); gap: 8px; }
   .wind-navigation { margin-bottom: 8px; }
@@ -107,10 +110,16 @@
       <div class="bulletin-choice">
         <h2 id="follow-heading">Municipal archive</h2>
         <p id="follow-status" class="small muted" role="status"></p>
+        <div id="follow-differences" hidden>
+          <p id="follow-counts" class="small" role="status"></p>
+          <button id="follow-review" type="button" class="btn ghost" hidden>Select next added or revised entry</button>
+          <button id="follow-baseline" type="button" class="btn ghost">Compare from current list</button>
+        </div>
         <div id="follow-choices" hidden>
           <label for="follow-bulletin">Saved municipal bulletin</label>
-          <select id="follow-bulletin" aria-describedby="follow-position"></select>
+          <select id="follow-bulletin" aria-describedby="follow-position follow-difference"></select>
           <p id="follow-position" class="small muted" role="status"></p>
+          <p id="follow-difference" class="small" hidden></p>
           <div id="follow-navigation" hidden>
             <button id="follow-previous" type="button" class="btn ghost" hidden>Previous bulletin</button>
             <button id="follow-next" type="button" class="btn ghost" hidden>Next bulletin</button>
@@ -270,8 +279,10 @@ let activeFollowedReplay = null;
 // The filtered menu can skip reports, so its option positions are not archive positions.
 let intervalIndices = [];
 let followExpired = false;
+let clearFollowComparison;
 function expireFollow() {
   followExpired = true;
+  clearFollowComparison?.();
   if (activeFollowedReplay) {
     clearResults();
     $('status').textContent = '';
@@ -577,9 +588,82 @@ if (municipalFollow) {
     }
     return -1;
   }
+  function issueLabel(row) {
+    const level = changedLevel(row) ? ' · Level ' + row.previousLevel + ' → ' + row.level :
+      row.level === null ? '' : ' · Level ' + row.level;
+    return formatJst(row.issuedAt) + ' JST · ' + row.status + level;
+  }
+
+  // Compare issue instants, never array positions. A new XML document can
+  // replace an entry at the same instant. Replays still require exact identity.
+  const changes = $('follow-differences');
+  const counts = $('follow-counts');
+  const review = $('follow-review');
+  const difference = $('follow-difference');
+  let baseline;
+  const notes = new Map();
+  function showDifference() {
+    const note = notes.get(select.selectedIndex);
+    difference.textContent = note ?? '';
+    difference.hidden = !note;
+    review.hidden = notes.size === 0 || (notes.size === 1 && !!note);
+  }
+  clearFollowComparison = () => {
+    baseline = undefined;
+    notes.clear();
+    changes.hidden = true;
+    counts.textContent = '';
+    showDifference();
+  };
+  function compareList(start, end) {
+    notes.clear();
+    if (!baseline || baseline.start !== start || baseline.end !== end) {
+      baseline = {
+        start, end, checked: formatJst(Date.now()),
+        issues: new Map(displayed.map(row => [Date.parse(row.issuedAt), row])),
+        latest: displayed.length ? Date.parse(displayed.at(-1).issuedAt) : -Infinity,
+      };
+    }
+    let added = 0, revised = 0;
+    for (const [index, row] of displayed.entries()) {
+      const time = Date.parse(row.issuedAt);
+      const before = baseline.issues.get(time);
+      if (!before) {
+        added++;
+        notes.set(index + 1, time < baseline.latest
+          ? 'Added since comparison · issued before the last entry in the original list.'
+          : 'Added since comparison.');
+      } else if (!sameIssue(before, row)) {
+        revised++;
+        const reason = row.id !== before.id ? 'saved document changed' : 'saved details changed';
+        notes.set(index + 1, 'Revised entry · ' + reason + ' · previously ' + issueLabel(before));
+      }
+    }
+    const absent = baseline.issues.size - (displayed.length - added);
+    changes.hidden = !notes.size && !absent;
+    counts.textContent = changes.hidden ? '' :
+      'Compared with the saved list checked ' + baseline.checked + ' JST · Added ' + added +
+      ' · Revised ' + revised + ' · No longer listed ' + absent +
+      (absent ? '. A missing entry does not mean cancellation.' : '');
+    showDifference();
+  }
+  review.onclick = () => {
+    if (review.hidden || followExpired) return;
+    const indices = [...notes.keys()];
+    selectSaved(indices.find(index => index > select.selectedIndex) ?? indices[0]);
+  };
+  $('follow-baseline').onclick = () => {
+    if (!baseline || changes.hidden || followExpired) return;
+    const { start, end } = baseline;
+    clearFollowComparison();
+    compareList(start, end);
+    (displayed.length ? select : $('follow-refresh')).focus();
+  };
+
   const position = $('follow-position');
   // The local archive returns unique issue times in chronological order.
   function updatePosition() {
+    showDifference();
     const count = select.options.length - 1;
     const current = select.selectedIndex;
     const newer = count - current;
@@ -635,10 +719,12 @@ if (municipalFollow) {
       const ids = new Set();
       let lastTime = -Infinity;
       for (const row of rows) {
-        const time = Date.parse(row.issuedAt);
+        const date = typeof row.issuedAt === 'string' &&
+          /^(\d{4}-\d{2}-\d{2})T(?:[01]\d|2[0-3]):\d{2}(?::\d{2}(?:\.\d+)?)?(?:Z|[+-]\d{2}:?\d{2})$/.exec(row.issuedAt);
+        const time = date && Date.parse(row.issuedAt);
         if (typeof row.id !== 'string' || !row.id.trim() || ids.has(row.id) ||
-            typeof row.issuedAt !== 'string' || !/T\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?(?:Z|[+-]\d{2}:?\d{2})$/.test(row.issuedAt) ||
-            !Number.isFinite(time) || time <= lastTime) throw new Error('Ambiguous bulletin');
+            !Number.isFinite(time) || new Date(date[1]).toISOString().slice(0, 10) !== date[1] ||
+            time <= lastTime) throw new Error('Ambiguous bulletin');
         ids.add(row.id);
         lastTime = time;
       }
@@ -646,17 +732,14 @@ if (municipalFollow) {
       const selected = previous && rows.find(row => sameIssue(previous, row));
       if (rows.length !== displayed.length || rows.some((row, index) => !sameIssue(row, displayed[index]))) {
         select.replaceChildren(new Option('Choose a saved bulletin', ''));
-        for (const row of rows) {
-          const level = changedLevel(row) ? ' · Level ' + row.previousLevel + ' → ' + row.level :
-            row.level === null ? '' : ' · Level ' + row.level;
-          select.add(new Option(formatJst(row.issuedAt) + ' JST · ' + row.status + level, row.id));
-        }
+        for (const row of rows) select.add(new Option(issueLabel(row), row.id));
         select.value = selected?.id ?? '';
       }
       if (activeFollowedReplay && !rows.some(row => sameIssue(activeFollowedReplay.issue, row))) {
         invalidateReplay('The previously selected bulletin is no longer available to replay.');
       }
       displayed = rows;
+      compareList(data.start, data.end);
       updatePosition();
       $('follow-choices').hidden = !rows.length;
       const omitted = data.unlistedReports > 0
@@ -677,6 +760,7 @@ if (municipalFollow) {
       forget.hidden = !interrupted;
       invalidateReplay('The previous replay was cleared because the archive could not be read.');
       displayed = [];
+      clearFollowComparison();
       select.replaceChildren();
       updatePosition();
       $('follow-choices').hidden = true;
@@ -711,6 +795,7 @@ if (municipalFollow) {
     interrupted = undefined;
     forget.hidden = true;
     displayed = [];
+    clearFollowComparison();
     select.replaceChildren();
     updatePosition();
     $('follow-choices').hidden = true;
