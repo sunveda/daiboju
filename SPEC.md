@@ -321,6 +321,25 @@ The JSON array contains a `weather` batch followed by a `volcano` batch, includi
 
 With `--show-backlog`, each feed includes a `backlog` summary and counts for every supported product, including those with no pending work. `pending` counts distinct unsaved URLs before either batch. `remainingIfSaved` projects how many would remain after **both** batches succeeded. For example, if a queued rain report and a volcanic report share a URL, either batch can clear it for both feeds. A URL shared by two products counts once in each product and once in the feed total. Do not add product or feed counts together to estimate distinct downloads. Omitting the flag preserves the original output.
 
+Add `--show-total` to count distinct downloads across all four supported products. The command returns an object with the original two batches in `feeds` and a `total` summary. It works with or without `--show-backlog` on the same read-only snapshot.
+
+- `pending` counts each unsaved URL once across both feeds, including retries outside this batch.
+- `sharedAcrossFeeds` counts pending URLs found in both feeds. Repeated titles within one feed do not increase it.
+- `selected` counts the distinct URLs in both displayed batches. `remainingIfSaved` subtracts that number from `pending`.
+
+For example, if weather lists A and C, and volcano lists A, B and C, there are three pending downloads. With one slot per feed, weather selects A, volcano selects B and only C remains if both downloads succeed.
+
+To plan several passes through a backlog, add `--rounds` with a number from 1 to 10.
+
+```sh
+python3 scripts/archive_jma.py pending-hazards .jma-replay/bulletins.sqlite \
+  --limit 2 --reserve-retry --rounds 3 --show-backlog --show-total
+```
+
+The result wraps successive single-round previews in a `rounds` array. Each round gives weather and volcano a fresh per-feed limit and applies the retry reservation again. Its counts start after all previous projected downloads have succeeded. A shared URL occupies only one slot across the entire plan. Planning stops when no URLs remain. An initially empty archive returns one empty round. Omitting `--rounds` keeps the single-round output unchanged.
+
+The projection uses one read-only snapshot and assumes no new discoveries, failed downloads or other changes between rounds. It does not poll feeds, save files, schedule work or send alerts.
+
 ### Capture a report for replay
 
 Run the collector once with an exact Atom title and a private local archive path. The capture reports how many selected links remain pending. It defaults to one report per invocation. A later invocation can continue that queue even after the feed rotates. The collector uses the official weather or earthquake/volcano feed, sends the stored `Last-Modified` validator when available, and reuses reports by their full official XML URL. A changed title selection has its own feed validator. JMA describes the update cadence and download limits in its [feed guide](https://xml.kishou.go.jp/xmlpull.html).
@@ -450,6 +469,14 @@ python3 scripts/archive_jma.py retry "$archive" weather "$title" --min-retry-age
 ```
 
 Each command checks the clock once when selecting the batch. The latest attempt for a shared URL across the selected titles determines its age. More URLs can become eligible between preview and retry. Recent failures and untried downloads still count toward the pending total. An empty batch returns immediately. Omitting the option keeps the original retry order without a minimum age. Automatic collection is unchanged.
+
+To see what would remain after the selected downloads succeed, add `--show-backlog` to a single-feed preview.
+
+```sh
+python3 scripts/archive_jma.py pending "$archive" weather "$title" --limit 5 --show-backlog
+```
+
+The result wraps the existing list in `batch` and adds `backlog`. The `pending` count includes all distinct unsaved URLs for these titles, even when a retry filter excludes them. The `remainingIfSaved` count subtracts only the displayed batch. A shared URL counts once for the feed and once for each matching product. Repeated titles appear once in first-requested order, including titles with zero pending URLs. The preview uses a single read-only snapshot and can also include `--retry-summary`, `--show-products` and `--retry-times`.
 
 The optional `--retry-summary` on a minimum-age preview wraps the usual list in `batch`. The counts cover all distinct pending URLs for the selected products before applying the limit. `ready` counts eligible failures, `waiting` counts failures still inside the minimum age, and `untried` counts new downloads. `nextReadyInSeconds` gives the wait for the first of the waiting URLs to become eligible, rounded up to whole seconds. It is null when none are waiting. An empty batch with a positive wait means a later check can find work. The preview never sleeps, writes to the archive or requests a feed.
 

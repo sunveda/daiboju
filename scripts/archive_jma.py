@@ -146,15 +146,15 @@ def selected_products(titles):
     return f"feed=? AND title IN ({placeholders})"
 
 
-def pending_entries(titles):
+def pending_entries(titles, exclude=()):
+    skipped = " AND e.url NOT IN (" + ",".join("?" for _ in exclude) + ")" if exclude else ""
     return f"""FROM entries e WHERE {selected_products(titles)} AND NOT EXISTS
-               (SELECT 1 FROM reports r WHERE r.url=e.url)"""
+               (SELECT 1 FROM reports r WHERE r.url=e.url){skipped}"""
 
 
 def grouped_pending(titles, exclude=()):
-    skipped = " AND e.url NOT IN (" + ",".join("?" for _ in exclude) + ")" if exclude else ""
     return ("SELECT e.url, NULLIF(MAX(attempted), 0) AS last_attempt, MIN(e.rowid) AS discovered "
-            + pending_entries(titles) + skipped + " GROUP BY e.url")
+            + pending_entries(titles, exclude) + " GROUP BY e.url")
 
 
 def next_downloads(db, feed, titles, limit, *, retries_only=False, reserve_retry=False,
@@ -220,54 +220,93 @@ def preview_rows(db, args, feed, titles, queue):
     return rows
 
 
-def hazard_backlog(db, feed, titles, selected):
+def pending_backlog(db, feed, titles, selected, previous=()):
     # A URL may cover multiple products or be saved by the other feed. Count
     # once per product and once per feed, including work beyond the batch limit.
     placeholders = ",".join("?" for _ in selected)
     remaining = f"e.url NOT IN ({placeholders})" if selected else "1"
     rows = db.execute(f"""
         WITH pending AS (
-            SELECT e.title, e.url, {remaining} AS remains {pending_entries(titles)}
+            SELECT e.title, e.url, {remaining} AS remains {pending_entries(titles, previous)}
         )
         SELECT title, COUNT(DISTINCT url), COUNT(DISTINCT CASE WHEN remains THEN url END)
         FROM pending GROUP BY title
         UNION ALL
         SELECT NULL, COUNT(DISTINCT url), COUNT(DISTINCT CASE WHEN remains THEN url END)
         FROM pending
-    """, (*selected, feed, *titles))
+    """, (*selected, feed, *titles, *previous))
     counts = {title: {"pending": current, "remainingIfSaved": after} for title, current, after in rows}
     empty = {"pending": 0, "remainingIfSaved": 0}
     return {**counts[None], "products": [{"title": title, **counts.get(title, empty)} for title in titles]}
 
 
+def hazard_total(db, selected, previous):
+    # Group across feed boundaries too. An unselected URL can still occur in
+    # both queues, so counting the displayed batches alone is insufficient.
+    queries, params = [], []
+    for feed, titles in HAZARD_TITLES.items():
+        queries.append("SELECT e.url, e.feed " + pending_entries(titles, previous))
+        params.extend((feed, *titles, *previous))
+    pending, shared = db.execute(f"""
+        WITH pending AS ({" UNION ALL ".join(queries)}),
+             urls AS (SELECT url, COUNT(DISTINCT feed) AS feeds FROM pending GROUP BY url)
+        SELECT COUNT(*), COUNT(CASE WHEN feeds > 1 THEN 1 END) FROM urls
+    """, params).fetchone()
+    planned = len(set(selected))
+    return {"pending": pending, "sharedAcrossFeeds": shared,
+            "selected": planned, "remainingIfSaved": pending - planned}
+
+
 def preview_hazards(db, args):
-    # Model a successful batch from the existing queue, before any new
-    # discoveries. An earlier feed's downloads free slots in later feeds.
+    # One read-only snapshot, with no discoveries or failures between rounds.
     db.execute("BEGIN")
+    previous = []
+    rounds = []
+    for _ in range(args.rounds or 1):
+        plan, selected = preview_round(db, args, previous)
+        if not selected and rounds:
+            break
+        rounds.append(plan)
+        if not selected:
+            break
+        previous.extend(selected)
+    return {"rounds": rounds} if args.rounds else rounds[0]
+
+
+def preview_round(db, args, previous):
+    # A successful weather download also frees a slot in the volcano batch.
     selected = []
     plans = []
     for feed, titles in HAZARD_TITLES.items():
         queue = next_downloads(db, feed, titles, args.limit,
-                               reserve_retry=args.reserve_retry, exclude=selected)
+                               reserve_retry=args.reserve_retry, exclude=previous + selected)
         plans.append({"feed": feed, "batch": preview_rows(db, args, feed, titles, queue)})
         selected.extend(url for url, _ in queue)
     if args.show_backlog:
         for plan in plans:
             feed = plan["feed"]
-            plan["backlog"] = hazard_backlog(db, feed, HAZARD_TITLES[feed], selected)
-    return plans
+            plan["backlog"] = pending_backlog(db, feed, HAZARD_TITLES[feed], selected, previous)
+    if args.show_total:
+        return {"feeds": plans, "total": hazard_total(db, selected, previous)}, selected
+    return plans, selected
 
 
 def preview_pending(db, args):
     # Keep the optional totals and the selected batch on the same read-only snapshot and clock.
     now = time.time() if args.min_retry_age is not None else None
-    if args.retry_summary or args.show_products:
+    if args.retry_summary or args.show_products or args.show_backlog:
         db.execute("BEGIN")
     queue = next_downloads(db, args.feed, args.title, args.limit, retries_only=args.retries_only,
                            reserve_retry=args.reserve_retry, min_retry_age=args.min_retry_age, now=now)
     rows = preview_rows(db, args, args.feed, args.title, queue)
-    if not args.retry_summary:
+    if not args.retry_summary and not args.show_backlog:
         return rows
+    plan = {"batch": rows}
+    if args.show_backlog:
+        titles = list(dict.fromkeys(args.title))
+        plan["backlog"] = pending_backlog(db, args.feed, titles, [url for url, _ in queue])
+    if not args.retry_summary:
+        return plan
     cutoff = now - args.min_retry_age
     untried, ready, waiting, earliest, latest, invalid = db.execute(f"""
         WITH queue AS ({grouped_pending(args.title)})
@@ -282,7 +321,7 @@ def preview_pending(db, args):
     """, (args.feed, *args.title, cutoff, cutoff, cutoff)).fetchone()
     if invalid or (latest is not None and not math.isfinite(latest)):
         raise ValueError("Invalid retry timestamp in the local archive")
-    return {"batch": rows, "ready": ready, "waiting": waiting, "untried": untried,
+    return {**plan, "ready": ready, "waiting": waiting, "untried": untried,
             "nextReadyInSeconds": math.ceil(earliest - cutoff) if waiting else None}
 
 
@@ -762,8 +801,14 @@ def main():
     pending = commands.add_parser("pending", help="preview the next queued downloads from the local archive")
     pending_hazards = commands.add_parser("pending-hazards",
                                           help="preview both hazard feeds offline assuming successful downloads")
+    pending.add_argument("--show-backlog", action="store_true",
+                         help="count all pending URLs for selected titles before and after the projected batch")
     pending_hazards.add_argument("--show-backlog", action="store_true",
                                  help="count pending URLs by feed and product before and after both projected batches")
+    pending_hazards.add_argument("--rounds", type=int, choices=range(1, 11), metavar="1..10",
+                                 help="preview up to this many successive pairs of successful batches")
+    pending_hazards.add_argument("--show-total", action="store_true",
+                                 help="wrap both feed previews with a distinct download total across all four products")
     download = commands.add_parser("download", help="fetch a batch of queued reports without polling the feed")
     retry = commands.add_parser("retry", help="retry earlier failed downloads from an existing archive")
     pending.add_argument("--retries-only", action="store_true", help="preview only earlier failed downloads")
@@ -907,7 +952,7 @@ def main():
                 return int(failed)
             if args.command in ("pending", "pending-hazards"):
                 preview = preview_hazards if args.command == "pending-hazards" else preview_pending
-                labels = args.show_products or getattr(args, "show_backlog", False)
+                labels = args.show_products or args.show_backlog
                 print(json.dumps(preview(db, args), indent=2, ensure_ascii=not labels))
                 return 0
             if args.command == "inventory":
