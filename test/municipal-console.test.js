@@ -30,6 +30,7 @@ async function mountConsole() {
   let rows = [issued];
   let unlistedReports = 0;
   let queue = { pendingDownloads: 0, retryPending: 0 };
+  let start = '2026-11-27', end = '2026-11-28';
   let followId = 'original';
   let refresh, replay;
   const calls = [];
@@ -47,11 +48,12 @@ async function mountConsole() {
         municipalFollow: { followId, hazard: 'rain', areaCode: '4720900' } });
       if (rows instanceof Response) return rows;
       if (!rows) return new Response(null, { status: 503 });
-      return Response.json({ followId, hazard: 'rain', bulletins: await rows, unlistedReports, ...queue, areaCode: '4720900' });
+      return Response.json({ followId, hazard: 'rain', bulletins: await rows, start, end, unlistedReports, ...queue, areaCode: '4720900' });
     },
   });
   await setImmediate();
   return { get, calls, select, issued, updated, cancelled, refresh,
+    setRange(from, through) { start = from; end = through; },
     setQueue(value) { queue = value; },
     setUnlisted(value) { unlistedReports = value; },
     setRows(value) { rows = value; },
@@ -413,6 +415,8 @@ test('rejects ambiguous timelines before restoring a bulletin and orders timesta
   for (const invalid of [
     '',
     [updated, issued],
+    [issued, { ...updated, issuedAt: '2026-11-31T10:30:00Z' }],
+    [issued, { ...updated, issuedAt: '2026-11-27T24:00:00Z' }],
     [issued, { ...updated, issuedAt: '2026-11-28Z' }],
     [issued, { ...updated, issuedAt: '2026-11-27T19:00:00+09:00' }],
     [issued, { ...updated, issuedAt: '2026-11-27T10:30:00' }],
@@ -651,4 +655,131 @@ test('the wrapping selection summary repeats the full saved label and clears sta
   assert.match(position(), /^Latest saved: /);
   assert.doesNotMatch(position(), /Selected/);
   assert.ok(calls.every(method => method === 'GET'));
+});
+
+test('tracks additions at either end and revisions by issue instant until the operator resets', async () => {
+  const { get, calls, select, issued, updated, cancelled, refresh, setRows, setQueue } = await mountConsole();
+  const changes = get('follow-differences');
+  const summary = get('follow-counts');
+  const jump = get('follow-review');
+  const detail = get('follow-difference');
+  const baseline = get('follow-baseline');
+  assert.equal(changes.hidden, true);
+  const earlier = { ...issued, id: 'earlier', issuedAt: '2026-11-27T18:00:00+09:00' };
+  const replacement = { ...issued, id: 'new-source', issuedAt: '2026-11-27T19:00:00+09:00', level: 2 };
+  setRows([earlier, replacement, updated, cancelled]);
+  await refresh();
+  assert.equal(changes.hidden, false);
+  assert.match(summary.textContent, /Added 3 · Revised 1 · No longer listed 0/);
+  assert.equal(select.value, '');
+  get('s1').textContent = 'old drill';
+  jump.onclick();
+  assert.equal(select.value, earlier.id);
+  assert.match(detail.textContent, /Added.*before/i);
+  assert.equal(get('s1').textContent, '');
+  jump.onclick();
+  assert.equal(select.value, replacement.id);
+  assert.match(detail.textContent, /Revised.*document changed.*19:00 JST.*発表.*Level 3/);
+  assert.doesNotMatch(detail.textContent, /new-source/);
+  setQueue({ pendingDownloads: 4 });
+  await refresh();
+  assert.equal(select.value, replacement.id);
+  assert.match(summary.textContent, /Added 3 · Revised 1/);
+  jump.onclick();
+  assert.equal(select.value, updated.id);
+  assert.match(detail.textContent, /Added/);
+  jump.onclick();
+  assert.equal(select.value, cancelled.id);
+  assert.match(get('follow-position').textContent, /解除/);
+  jump.onclick();
+  assert.equal(select.value, earlier.id);
+  baseline.onclick();
+  assert.equal(changes.hidden, true);
+  assert.equal(detail.textContent, '');
+  assert.equal(select.value, earlier.id);
+  assert.equal(select.focused, true);
+  await refresh();
+  assert.equal(changes.hidden, true);
+  assert.deepEqual(calls, ['GET', 'GET', 'GET', 'GET', 'GET']);
+});
+
+test('distinguishes absent issue times from cancellations and resets even with an empty list', async () => {
+  const { get, calls, select, issued, cancelled, refresh, setRows } = await mountConsole();
+  const jump = get('follow-review');
+  const summary = get('follow-counts');
+  setRows([]);
+  await refresh();
+  assert.equal(get('follow-choices').hidden, true);
+  assert.equal(get('follow-differences').hidden, false);
+  assert.match(summary.textContent, /Added 0 · Revised 0 · No longer listed 1/);
+  assert.match(summary.textContent, /does not mean cancellation/);
+  assert.equal(jump.hidden, true);
+  get('follow-baseline').onclick();
+  assert.equal(get('follow-refresh').focused, true);
+  setRows([issued, cancelled]);
+  await refresh();
+  assert.match(summary.textContent, /Added 2 · Revised 0 · No longer listed 0/);
+  get('follow-latest').onclick();
+  assert.equal(select.value, cancelled.id);
+  jump.onclick();
+  assert.equal(select.value, issued.id);
+  setRows([]);
+  await refresh();
+  assert.equal(get('follow-differences').hidden, true);
+  assert.ok(calls.every(method => method === 'GET'));
+});
+
+test('forgets the comparison on failed reads, date rollover and reader expiry', async () => {
+  const { get, issued, updated, refresh, setRows, setRange, setFollowId } = await mountConsole();
+  const changes = get('follow-differences');
+  const revise = async () => {
+    setRows([{ ...issued, previousLevel: 2 }]);
+    await refresh();
+    assert.equal(changes.hidden, false);
+    assert.match(get('follow-counts').textContent, /Added 0 · Revised 1/);
+    get('follow-review').onclick();
+    assert.equal(get('follow-review').hidden, true);
+    assert.match(get('follow-difference').textContent, /Revised/);
+  };
+  await revise();
+  setRows(null);
+  await refresh();
+  assert.equal(changes.hidden, true);
+  assert.equal(get('follow-difference').textContent, '');
+  setRows([issued]);
+  await refresh();
+  assert.equal(changes.hidden, true);
+  await revise();
+  setRange('2026-11-26', '2026-11-27');
+  setRows([issued]);
+  await refresh();
+  assert.equal(changes.hidden, true);
+  setRows([issued, updated]);
+  await refresh();
+  assert.equal(changes.hidden, false);
+  setFollowId('replacement');
+  await refresh();
+  assert.equal(changes.hidden, true);
+  assert.equal(get('follow-counts').textContent, '');
+});
+
+test('a source-only replacement clears selection and a rejected replay drops all differences', async () => {
+  const { get, select, issued, setRows, refresh, setReplay } = await mountConsole();
+  get('follow-latest').onclick();
+  setRows([{ ...issued, id: 'replacement' }]);
+  await refresh();
+  assert.equal(select.value, '');
+  assert.match(get('follow-counts').textContent, /Added 0 · Revised 1 · No longer listed 0/);
+  get('follow-review').onclick();
+  assert.equal(select.value, 'replacement');
+  assert.match(get('follow-difference').textContent, /saved document changed/);
+  setReplay(() => new Response(null, { status: 412 }));
+  get('follow-replay').onclick();
+  await setImmediate();
+  assert.equal(get('follow-differences').hidden, true);
+  assert.equal(get('follow-difference').textContent, '');
+  assert.equal(get('follow-counts').textContent, '');
+  setRows([issued]);
+  await refresh();
+  assert.equal(get('follow-differences').hidden, true);
 });
