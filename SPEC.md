@@ -329,6 +329,17 @@ Add `--show-total` to count distinct downloads across all four supported product
 
 For example, if weather lists A and C, and volcano lists A, B and C, there are three pending downloads. With one slot per feed, weather selects A, volcano selects B and only C remains if both downloads succeed.
 
+To plan several passes through a backlog, add `--rounds` with a number from 1 to 10.
+
+```sh
+python3 scripts/archive_jma.py pending-hazards .jma-replay/bulletins.sqlite \
+  --limit 2 --reserve-retry --rounds 3 --show-backlog --show-total
+```
+
+The result wraps successive single-round previews in a `rounds` array. Each round gives weather and volcano a fresh per-feed limit and applies the retry reservation again. Its counts start after all previous projected downloads have succeeded. A shared URL occupies only one slot across the entire plan. Planning stops when no URLs remain. An initially empty archive returns one empty round. Omitting `--rounds` keeps the single-round output unchanged.
+
+The projection uses one read-only snapshot and assumes no new discoveries, failed downloads or other changes between rounds. It does not poll feeds, save files, schedule work or send alerts.
+
 ### Capture a report for replay
 
 Run the collector once with an exact Atom title and a private local archive path. The capture reports how many selected links remain pending. It defaults to one report per invocation. A later invocation can continue that queue even after the feed rotates. The collector uses the official weather or earthquake/volcano feed, sends the stored `Last-Modified` validator when available, and reuses reports by their full official XML URL. A changed title selection has its own feed validator. JMA describes the update cadence and download limits in its [feed guide](https://xml.kishou.go.jp/xmlpull.html).

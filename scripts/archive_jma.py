@@ -146,15 +146,15 @@ def selected_products(titles):
     return f"feed=? AND title IN ({placeholders})"
 
 
-def pending_entries(titles):
+def pending_entries(titles, exclude=()):
+    skipped = " AND e.url NOT IN (" + ",".join("?" for _ in exclude) + ")" if exclude else ""
     return f"""FROM entries e WHERE {selected_products(titles)} AND NOT EXISTS
-               (SELECT 1 FROM reports r WHERE r.url=e.url)"""
+               (SELECT 1 FROM reports r WHERE r.url=e.url){skipped}"""
 
 
 def grouped_pending(titles, exclude=()):
-    skipped = " AND e.url NOT IN (" + ",".join("?" for _ in exclude) + ")" if exclude else ""
     return ("SELECT e.url, NULLIF(MAX(attempted), 0) AS last_attempt, MIN(e.rowid) AS discovered "
-            + pending_entries(titles) + skipped + " GROUP BY e.url")
+            + pending_entries(titles, exclude) + " GROUP BY e.url")
 
 
 def next_downloads(db, feed, titles, limit, *, retries_only=False, reserve_retry=False,
@@ -220,33 +220,33 @@ def preview_rows(db, args, feed, titles, queue):
     return rows
 
 
-def pending_backlog(db, feed, titles, selected):
+def pending_backlog(db, feed, titles, selected, previous=()):
     # A URL may cover multiple products or be saved by the other feed. Count
     # once per product and once per feed, including work beyond the batch limit.
     placeholders = ",".join("?" for _ in selected)
     remaining = f"e.url NOT IN ({placeholders})" if selected else "1"
     rows = db.execute(f"""
         WITH pending AS (
-            SELECT e.title, e.url, {remaining} AS remains {pending_entries(titles)}
+            SELECT e.title, e.url, {remaining} AS remains {pending_entries(titles, previous)}
         )
         SELECT title, COUNT(DISTINCT url), COUNT(DISTINCT CASE WHEN remains THEN url END)
         FROM pending GROUP BY title
         UNION ALL
         SELECT NULL, COUNT(DISTINCT url), COUNT(DISTINCT CASE WHEN remains THEN url END)
         FROM pending
-    """, (*selected, feed, *titles))
+    """, (*selected, feed, *titles, *previous))
     counts = {title: {"pending": current, "remainingIfSaved": after} for title, current, after in rows}
     empty = {"pending": 0, "remainingIfSaved": 0}
     return {**counts[None], "products": [{"title": title, **counts.get(title, empty)} for title in titles]}
 
 
-def hazard_total(db, selected):
+def hazard_total(db, selected, previous):
     # Group across feed boundaries too. An unselected URL can still occur in
     # both queues, so counting the displayed batches alone is insufficient.
     queries, params = [], []
     for feed, titles in HAZARD_TITLES.items():
-        queries.append("SELECT e.url, e.feed " + pending_entries(titles))
-        params.extend((feed, *titles))
+        queries.append("SELECT e.url, e.feed " + pending_entries(titles, previous))
+        params.extend((feed, *titles, *previous))
     pending, shared = db.execute(f"""
         WITH pending AS ({" UNION ALL ".join(queries)}),
              urls AS (SELECT url, COUNT(DISTINCT feed) AS feeds FROM pending GROUP BY url)
@@ -258,23 +258,37 @@ def hazard_total(db, selected):
 
 
 def preview_hazards(db, args):
-    # Model a successful batch from the existing queue, before any new
-    # discoveries. An earlier feed's downloads free slots in later feeds.
+    # One read-only snapshot, with no discoveries or failures between rounds.
     db.execute("BEGIN")
+    previous = []
+    rounds = []
+    for _ in range(args.rounds or 1):
+        plan, selected = preview_round(db, args, previous)
+        if not selected and rounds:
+            break
+        rounds.append(plan)
+        if not selected:
+            break
+        previous.extend(selected)
+    return {"rounds": rounds} if args.rounds else rounds[0]
+
+
+def preview_round(db, args, previous):
+    # A successful weather download also frees a slot in the volcano batch.
     selected = []
     plans = []
     for feed, titles in HAZARD_TITLES.items():
         queue = next_downloads(db, feed, titles, args.limit,
-                               reserve_retry=args.reserve_retry, exclude=selected)
+                               reserve_retry=args.reserve_retry, exclude=previous + selected)
         plans.append({"feed": feed, "batch": preview_rows(db, args, feed, titles, queue)})
         selected.extend(url for url, _ in queue)
     if args.show_backlog:
         for plan in plans:
             feed = plan["feed"]
-            plan["backlog"] = pending_backlog(db, feed, HAZARD_TITLES[feed], selected)
+            plan["backlog"] = pending_backlog(db, feed, HAZARD_TITLES[feed], selected, previous)
     if args.show_total:
-        return {"feeds": plans, "total": hazard_total(db, selected)}
-    return plans
+        return {"feeds": plans, "total": hazard_total(db, selected, previous)}, selected
+    return plans, selected
 
 
 def preview_pending(db, args):
@@ -791,6 +805,8 @@ def main():
                          help="count all pending URLs for selected titles before and after the projected batch")
     pending_hazards.add_argument("--show-backlog", action="store_true",
                                  help="count pending URLs by feed and product before and after both projected batches")
+    pending_hazards.add_argument("--rounds", type=int, choices=range(1, 11), metavar="1..10",
+                                 help="preview up to this many successive pairs of successful batches")
     pending_hazards.add_argument("--show-total", action="store_true",
                                  help="wrap both feed previews with a distinct download total across all four products")
     download = commands.add_parser("download", help="fetch a batch of queued reports without polling the feed")
