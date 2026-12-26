@@ -314,10 +314,12 @@ To inspect the four products together without polling JMA, use the same per-feed
 
 ```sh
 python3 scripts/archive_jma.py pending-hazards .jma-replay/bulletins.sqlite \
-  --limit 2 --reserve-retry --show-products --retry-times
+  --limit 2 --reserve-retry --show-products --retry-times --show-backlog
 ```
 
 The JSON array contains a `weather` batch followed by a `volcano` batch, including empty batches. Both use the same read-only snapshot. The preview assumes each weather download succeeds. When both feeds reference a selected weather report, the volcano batch uses the freed slot for its next eligible URL. Each feed applies its own retry reservation. A new feed entry, failed download or concurrent archive update can change the actual batch. This command makes no network requests and never sends alerts.
+
+With `--show-backlog`, each feed includes a `backlog` summary and counts for every supported product, including those with no pending work. `pending` counts distinct unsaved URLs before either batch. `remainingIfSaved` projects how many would remain after **both** batches succeeded. For example, if a queued rain report and a volcanic report share a URL, either batch can clear it for both feeds. A URL shared by two products counts once in each product and once in the feed total. Do not add product or feed counts together to estimate distinct downloads. Omitting the flag preserves the original output.
 
 ### Capture a report for replay
 

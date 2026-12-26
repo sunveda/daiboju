@@ -220,6 +220,26 @@ def preview_rows(db, args, feed, titles, queue):
     return rows
 
 
+def hazard_backlog(db, feed, titles, selected):
+    # A URL may cover multiple products or be saved by the other feed. Count
+    # once per product and once per feed, including work beyond the batch limit.
+    placeholders = ",".join("?" for _ in selected)
+    remaining = f"e.url NOT IN ({placeholders})" if selected else "1"
+    rows = db.execute(f"""
+        WITH pending AS (
+            SELECT e.title, e.url, {remaining} AS remains {pending_entries(titles)}
+        )
+        SELECT title, COUNT(DISTINCT url), COUNT(DISTINCT CASE WHEN remains THEN url END)
+        FROM pending GROUP BY title
+        UNION ALL
+        SELECT NULL, COUNT(DISTINCT url), COUNT(DISTINCT CASE WHEN remains THEN url END)
+        FROM pending
+    """, (*selected, feed, *titles))
+    counts = {title: {"pending": current, "remainingIfSaved": after} for title, current, after in rows}
+    empty = {"pending": 0, "remainingIfSaved": 0}
+    return {**counts[None], "products": [{"title": title, **counts.get(title, empty)} for title in titles]}
+
+
 def preview_hazards(db, args):
     # Model a successful batch from the existing queue, before any new
     # discoveries. An earlier feed's downloads free slots in later feeds.
@@ -231,6 +251,10 @@ def preview_hazards(db, args):
                                reserve_retry=args.reserve_retry, exclude=selected)
         plans.append({"feed": feed, "batch": preview_rows(db, args, feed, titles, queue)})
         selected.extend(url for url, _ in queue)
+    if args.show_backlog:
+        for plan in plans:
+            feed = plan["feed"]
+            plan["backlog"] = hazard_backlog(db, feed, HAZARD_TITLES[feed], selected)
     return plans
 
 
@@ -738,6 +762,8 @@ def main():
     pending = commands.add_parser("pending", help="preview the next queued downloads from the local archive")
     pending_hazards = commands.add_parser("pending-hazards",
                                           help="preview both hazard feeds offline assuming successful downloads")
+    pending_hazards.add_argument("--show-backlog", action="store_true",
+                                 help="count pending URLs by feed and product before and after both projected batches")
     download = commands.add_parser("download", help="fetch a batch of queued reports without polling the feed")
     retry = commands.add_parser("retry", help="retry earlier failed downloads from an existing archive")
     pending.add_argument("--retries-only", action="store_true", help="preview only earlier failed downloads")
@@ -881,7 +907,8 @@ def main():
                 return int(failed)
             if args.command in ("pending", "pending-hazards"):
                 preview = preview_hazards if args.command == "pending-hazards" else preview_pending
-                print(json.dumps(preview(db, args), indent=2, ensure_ascii=not args.show_products))
+                labels = args.show_products or getattr(args, "show_backlog", False)
+                print(json.dumps(preview(db, args), indent=2, ensure_ascii=not labels))
                 return 0
             if args.command == "inventory":
                 report = archive_inventory(db, feed_versions=args.feed_versions, retry_times=args.retry_times)

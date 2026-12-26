@@ -228,7 +228,7 @@ class ArchiveTests(unittest.TestCase):
             {"feed": "volcano", "batch": [{"url": replacement, "lastAttemptUnix": None}]},
         ])
         args = ["archive_jma.py", "pending-hazards", str(self.path), "--limit", "2",
-                "--reserve-retry", "--show-products", "--retry-times"]
+                "--reserve-retry", "--show-products", "--retry-times", "--show-backlog"]
         out = io.StringIO()
         with patch.object(sys, "argv", args), redirect_stdout(out), patch("archive_jma.fetch", side_effect=self.fail):
             self.assertEqual(main(), 0)
@@ -239,12 +239,66 @@ class ArchiveTests(unittest.TestCase):
         self.assertEqual(plans[1]["batch"][1]["lastAttemptJst"], "1970-01-01T09:07:36.000+09:00")
         self.assertEqual([[r["url"] for r in plan["batch"]] for plan in plans],
                          [[shared, R1], [replacement, R2]])
+        self.assertEqual([(p["backlog"]["pending"], p["backlog"]["remainingIfSaved"]) for p in plans],
+                         [(3, 1), (4, 0)])
         # Compare with the actual successful download path, using only fixture bytes.
         for plan in plans:
             feed = plan["feed"]
             result = download_pending(self.db, feed, archive_jma.HAZARD_TITLES[feed], 2,
                                       self.request, reserve_retry=True)
             self.assertEqual(result["saved"], [r["url"] for r in plan["batch"]])
+
+    def test_hazard_backlog_accounts_for_both_batches_and_deduplicates_urls(self):
+        rain, soil, wind = archive_jma.HAZARD_TITLES["weather"]
+        volcano = archive_jma.VOLCANO_TITLE
+        saved, waiting, unrelated = [f"{BASE}/data/{s}.xml" for s in ("saved", "waiting", "other")]
+        with self.db:
+            self.db.execute("INSERT INTO reports VALUES (?,?)", (saved, REPORT))
+            self.db.executemany("INSERT INTO entries VALUES(?,?,?,?)", [
+                ("weather", rain, saved, 0), ("weather", TITLE, unrelated, 0),
+                ("weather", rain, R1, 0), ("weather", soil, R1, 0),
+                ("weather", soil, R2, 0), ("weather", wind, waiting, 32),
+                ("volcano", volcano, R1, 0), ("volcano", volcano, R2, 0),
+            ])
+        before = self.path.read_bytes()
+        args = ["archive_jma.py", "pending-hazards", str(self.path), "--show-backlog"]
+        out = io.StringIO()
+        with patch.object(sys, "argv", args), redirect_stdout(out), patch("archive_jma.fetch", side_effect=self.fail):
+            self.assertEqual(main(), 0)
+        self.assertEqual(self.path.read_bytes(), before)
+        weather, volcanic = json.loads(out.getvalue())
+        self.assertEqual([item["batch"][0]["url"] for item in (weather, volcanic)], [R1, R2])
+        self.assertEqual(weather["backlog"], {
+            "pending": 3, "remainingIfSaved": 1, "products": [
+                {"title": rain, "pending": 1, "remainingIfSaved": 0},
+                {"title": soil, "pending": 2, "remainingIfSaved": 0},
+                {"title": wind, "pending": 1, "remainingIfSaved": 1},
+            ],
+        })
+        self.assertEqual(volcanic["backlog"], {
+            "pending": 2, "remainingIfSaved": 0,
+            "products": [{"title": volcano, "pending": 2, "remainingIfSaved": 0}],
+        })
+        # Saving the later feed can also shrink the earlier feed's backlog.
+        for feed, titles in archive_jma.HAZARD_TITLES.items():
+            download_pending(self.db, feed, titles, 1, self.request)
+        for plan in (weather, volcanic):
+            feed = plan["feed"]
+            remaining = next_downloads(self.db, feed, archive_jma.HAZARD_TITLES[feed], 20)
+            self.assertEqual(len(remaining), plan["backlog"]["remainingIfSaved"])
+
+    def test_hazard_backlog_includes_all_products_when_no_work_is_queued(self):
+        args = ["archive_jma.py", "pending-hazards", str(self.path), "--show-backlog"]
+        out = io.StringIO()
+        with patch.object(sys, "argv", args), redirect_stdout(out):
+            self.assertEqual(main(), 0)
+        plans = json.loads(out.getvalue())
+        self.assertEqual(len(plans), len(archive_jma.HAZARD_TITLES))
+        for plan, (feed, titles) in zip(plans, archive_jma.HAZARD_TITLES.items()):
+            empty = {"pending": 0, "remainingIfSaved": 0}
+            self.assertEqual(plan, {"feed": feed, "batch": [], "backlog": {
+                **empty, "products": [{"title": title, **empty} for title in titles],
+            }})
 
     def test_pending_hazards_shares_one_snapshot_across_feeds(self):
         self.db.execute("PRAGMA journal_mode=WAL")
@@ -258,15 +312,17 @@ class ArchiveTests(unittest.TestCase):
                     self.db.execute("INSERT INTO reports VALUES (?,?)", (R2, REPORT))
             return batch
 
-        args = ["archive_jma.py", "pending-hazards", str(self.path)]
+        args = ["archive_jma.py", "pending-hazards", str(self.path), "--show-backlog"]
         out = io.StringIO()
         with patch.object(sys, "argv", args), redirect_stdout(out), \
                 patch("archive_jma.next_downloads", side_effect=concurrent_save):
             self.assertEqual(main(), 0)
-        self.assertEqual(json.loads(out.getvalue()), [
-            {"feed": "weather", "batch": []},
-            {"feed": "volcano", "batch": [{"url": R2, "lastAttemptUnix": None}]},
-        ])
+        weather, volcanic = json.loads(out.getvalue())
+        self.assertEqual(weather["batch"], [])
+        self.assertEqual(volcanic["batch"], [{"url": R2, "lastAttemptUnix": None}])
+        self.assertEqual(volcanic["backlog"]["pending"], 1)
+        self.assertEqual(volcanic["backlog"]["remainingIfSaved"], 0)
+        self.assertEqual(volcanic["backlog"]["products"][0]["pending"], 1)
         self.assertEqual(next_downloads(self.db, "volcano", [archive_jma.VOLCANO_TITLE], 1), [])
 
     def test_combined_rejects_a_reserved_retry_with_only_one_slot(self):
