@@ -837,3 +837,49 @@ test('clears historical labels on reset, read failure, range change or reader re
     assert.deepEqual(get('follow-absent-list').items, [], reason);
   }
 });
+
+test('explains every saved revision against the original issue even when the document also changed', async () => {
+  const { get, issued, setRows, refresh, calls } = await mountConsole();
+  const changed = {
+    id: 'private-source', issuedAt: '2026-11-27T19:00:00+09:00',
+    status: '解除', level: null, previousLevel: 3,
+  };
+  setRows([changed]);
+  await refresh();
+  get('follow-review').onclick();
+  const detail = get('follow-difference');
+  assert.match(detail.textContent, /saved document changed/);
+  assert.match(detail.textContent, /Timestamp text · was 2026-11-27T10:00:00Z · now 2026-11-27T19:00:00\+09:00/);
+  assert.match(detail.textContent, /Status · was 発表 · now 解除/);
+  assert.match(detail.textContent, /Reported level · was 3 · now none/);
+  assert.match(detail.textContent, /Previous level field · was not supplied · now 3/);
+  assert.doesNotMatch(detail.textContent, /private-source/);
+  setRows([{ ...issued, previousLevel: 3 }]);
+  await refresh();
+  assert.equal(detail.textContent, '');
+  get('follow-review').onclick();
+  assert.match(detail.textContent, /Previous level field · was not supplied · now 3/);
+  assert.doesNotMatch(detail.textContent, /Timestamp text|Status ·|Reported level|document changed|解除/);
+  setRows([issued]);
+  await refresh();
+  assert.equal(detail.textContent, '');
+  assert.ok(calls.every(method => method === 'GET'));
+});
+
+test('identifies revisions hidden by an identical issue label without inventing a level change', async () => {
+  const { get, issued, setRows, refresh, calls } = await mountConsole();
+  setRows([{ ...issued, previousLevel: null }]);
+  await refresh();
+  get('follow-baseline').onclick();
+  setRows([{ ...issued, previousLevel: 3, issuedAt: '2026-11-27T10:00:00.000Z' }]);
+  await refresh();
+  get('follow-review').onclick();
+  const detail = get('follow-difference');
+  assert.match(detail.textContent, /Timestamp text · was 2026-11-27T10:00:00Z · now 2026-11-27T10:00:00.000Z/);
+  assert.match(detail.textContent, /Previous level field · was none · now 3/);
+  assert.doesNotMatch(detail.textContent, /→|Reported level|Status ·/);
+  assert.equal(get('follow-change').hidden, true);
+  get('follow-baseline').onclick();
+  assert.equal(detail.textContent, '');
+  assert.ok(calls.every(method => method === 'GET'));
+});
