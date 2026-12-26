@@ -17,17 +17,24 @@ class Page(HTMLParser):
     def __init__(self, markup):
         super().__init__()
         self.summaries, self.tables, self.tags = [], [], []
+        self.timings = []
         self.feed(markup)
         self.close()
 
     def handle_starttag(self, tag, attrs):
         self.tags.append(tag)
+        if tag == 'dl':
+            self.timings.append({})
         if tag == 'table':
             self.tables.append([])
         if tag == 'tr':
             self.tables[-1].append([])
 
     def handle_data(self, data):
+        if self.lasttag == 'dt':
+            self.label = data
+        if self.lasttag == 'dd' and data.strip():
+            self.timings[-1][self.label] = int(data)
         if self.lasttag == 'summary' and data.strip():
             self.summaries.append(data.strip())
         if self.lasttag in ('td', 'th') and data.strip():
@@ -132,14 +139,24 @@ class PlanTests(unittest.TestCase):
         self.assertIn("default-src 'none'", markup)
         page = Page(markup)
         self.assertTrue(set(page.tags).isdisjoint({'a', 'script', 'link', 'form', 'img', 'iframe'}))
-        self.assertEqual(page.summaries, ['Round 1 · Different selections', 'Round 2 · Different selections'])
+        self.assertEqual(page.summaries, ['Selection rounds by product', 'Round 1 · Different selections',
+                                          'Round 2 · Different selections'])
+        # The shared report switches feeds in round one. Only the landslide report moves.
+        self.assertEqual(page.timings[0], {'Earlier with New first': 1, 'Earlier with Reserve': 0, 'Same round': 3,
+                                           'New first only': 0, 'Reserve only': 0, 'Neither plan': 0})
+        self.assertEqual(page.timings[2]['Earlier with New first'], 1)
+        self.assertEqual(page.timings[3]['Same round'], 1)
+        self.assertEqual(page.timings[4]['Same round'], 2)
         self.assertEqual(page.tables[0][1:], [['New downloads', '4', '2'], ['Retries', '0', '1'],
                                               ['Remaining', '0', '1']])
         self.assertEqual(page.tables[1][1:], [['Heavy rain', '0', '0'], ['Landslide', '0', '1'],
                                               ['Typhoon wind', '0', '0'], ['Volcano', '0', '0']])
         self.assertEqual(page.tables[2][1:], [['New downloads', '0', '1'], ['Retries', '0', '0'],
                                               ['Remaining', '0', '0']])
-        self.assertEqual(len(Page(self.run_command(*flags)).summaries), 1)
+        short = Page(self.run_command(*flags))
+        self.assertEqual(len(short.summaries), 2)
+        self.assertEqual(short.timings[0]['New first only'], 1)
+        self.assertEqual(short.timings[0]['Earlier with New first'], 0)
         self.assertEqual(self.run_command('--limit', '2'), baseline)
         self.assertEqual(self.path.read_bytes(), before)
 
@@ -151,7 +168,35 @@ class PlanTests(unittest.TestCase):
         with self.db:
             self.db.execute('INSERT INTO entries VALUES(?,?,?,?)',
                             ('volcano', archive.VOLCANO_TITLE, 'private-only', 0))
-        self.assertEqual(Page(self.run_command(*flags)).summaries, ['Round 1 · Same selections'])
+        identical = Page(self.run_command(*flags))
+        self.assertEqual(identical.summaries, ['Selection rounds by product', 'Round 1 · Same selections'])
+        self.assertEqual(identical.timings[0]['Same round'], 1)
+        self.assertEqual(sum(identical.timings[0].values()), 1)
+
+    def test_compare_partitions_the_starting_queue_even_when_each_plan_selects_the_same_number(self):
+        rain, soil, wind = archive.HAZARD_TITLES['weather']
+        with self.db:
+            self.db.executemany('INSERT INTO entries VALUES(?,?,?,?)', [
+                ('weather', rain, 'private-first', 0), ('weather', rain, 'private-later', 0),
+                ('weather', soil, 'private-later', 0), ('weather', wind, 'private-third', 0),
+                ('weather', rain, 'private-retry', 8), ('weather', rain, 'private-saved', 0),
+                ('volcano', rain, 'private-third', 0), ('weather', 'other', 'private-ignored', 0),
+            ])
+            self.db.execute("INSERT INTO reports VALUES('private-saved', X'00')")
+        flags = ['--html', '--compare-retries', '--limit', '2']
+        short = Page(self.run_command(*flags))
+        self.assertEqual(short.timings[0], {'Earlier with New first': 0, 'Earlier with Reserve': 0, 'Same round': 1,
+                                            'New first only': 1, 'Reserve only': 1, 'Neither plan': 1})
+        self.assertEqual(short.timings[1]['New first only'], 1)
+        self.assertEqual(short.timings[2]['New first only'], 1)
+        self.assertEqual(short.timings[3]['Neither plan'], 1)
+        self.assertEqual([sum(counts.values()) for counts in short.timings], [4, 3, 1, 1, 0])
+        full = Page(self.run_command(*flags, '--rounds', '2'))
+        self.assertEqual(full.timings[0], {'Earlier with New first': 1, 'Earlier with Reserve': 1, 'Same round': 2,
+                                           'New first only': 0, 'Reserve only': 0, 'Neither plan': 0})
+        self.assertEqual(full.timings[1]['Earlier with Reserve'], 1)
+        self.assertEqual(full.timings[2]['Earlier with New first'], 1)
+        self.assertEqual(full.timings[3]['Same round'], 1)
 
     def test_compare_requires_html_and_a_mixed_batch_before_opening(self):
         for flags in [('--limit', '2'), ('--html', '--limit', '1'),

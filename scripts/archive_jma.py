@@ -286,6 +286,47 @@ def preview_hazards(db, args):
     return {"rounds": rounds} if args.rounds else rounds[0]
 
 
+def selection_timing(db, new_first, reserved):
+    """Partition the starting queues by selection round, regardless of which feed gets a URL."""
+    def by_round(plan):
+        return {row["url"]: number for number, step in enumerate(plan, 1)
+                for feed in step["feeds"] for row in feed["batch"]}
+
+    new, retry = by_round(new_first), by_round(reserved)
+    selected = new.keys() | retry.keys()
+
+    def counts(urls, pending):
+        both = urls & new.keys() & retry.keys()
+        return {
+            "newEarlier": sum(new[url] < retry[url] for url in both),
+            "reserveEarlier": sum(retry[url] < new[url] for url in both),
+            "same": sum(new[url] == retry[url] for url in both),
+            "newOnly": len(urls - retry.keys()),
+            "reserveOnly": len(urls - new.keys()),
+            "neither": pending - len(urls),
+        }
+
+    first = new_first[0]
+    total = counts(selected, first["total"]["pending"])
+    products = {}
+    if selected:
+        # A batch lists only its own feed. Recover all product memberships for
+        # the selected URLs from the same snapshot, including the other feed.
+        slots = ",".join("?" for _ in selected)
+        for feed in first["feeds"]:
+            titles = HAZARD_TITLES[feed["feed"]]
+            members = {title: set() for title in titles}
+            rows = db.execute(f"""
+                SELECT title, url FROM entries WHERE {selected_products(titles)} AND url IN ({slots})
+            """, (feed["feed"], *titles, *selected))
+            for title, url in rows:
+                members[title].add(url)
+            for item in feed["backlog"]["products"]:
+                title = item["title"]
+                products[title] = counts(members[title], item["pending"])
+    return total, products
+
+
 def project_hazards(db, args, *, reserve_retry):
     previous = []
     rounds = []
@@ -997,7 +1038,8 @@ def main():
                          WIND_TITLE: "Typhoon wind", VOLCANO_TITLE: "Volcano"}
                 plan = preview_hazards(db, args)
                 if args.compare_retries:
-                    print(render_comparison(*plan, args.limit, names))
+                    timing = selection_timing(db, *plan)
+                    print(render_comparison(*plan, args.limit, names, timing))
                 else:
                     print(render_plan(plan["rounds"], args.limit, args.reserve_retry, names))
                 return 0
