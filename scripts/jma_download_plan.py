@@ -1,6 +1,7 @@
 """Standalone, read-only view of a JMA queue projection. No archive strings in the page."""
 
 from html import escape
+from itertools import zip_longest
 
 STYLE = """
 * {box-sizing:border-box}
@@ -18,7 +19,7 @@ summary:focus-visible {outline:3px solid #9b5100; outline-offset:2px}
 details[open] summary {border-bottom:1px solid #dce6e3}
 table {width:100%; border-collapse:collapse; text-align:right; font-variant-numeric:tabular-nums}
 caption {text-align:left; font-size:.9rem; color:#355953; margin:.8rem 0 .25rem}
-th,td {padding:.5rem .15rem; border-bottom:1px solid #e1ebe7}
+th,td {overflow-wrap:anywhere; padding:.5rem .15rem; border-bottom:1px solid #e1ebe7}
 th:first-child {text-align:left}
 thead th,footer {font-size:.875rem; color:#355953}
 tbody th {font-weight:500}
@@ -43,12 +44,7 @@ def render_plan(rounds, limit, reserve_retry, product_names):
     first = rounds[0]["total"]["pending"]
     last = rounds[-1]["total"]["remainingIfSaved"]
     mode = "Reserve a retry per feed" if reserve_retry else "New reports first"
-    parts = ['<!doctype html><html lang="en"><head><meta charset="utf-8">',
-             '<meta name="viewport" content="width=device-width,initial-scale=1">',
-             """<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'">""",
-             f'<title>Daiboju · JMA download plan</title><style>{STYLE}</style></head><body><main>',
-             '<header>Daiboju · Offline archive</header><h1>JMA download plan</h1>',
-             f'<p>Limit per feed per round · {limit}<br>{mode}</p>']
+    parts = page_header("JMA download plan", limit, mode)
     if not first:
         parts.append('<div class="hero"><strong>No pending downloads</strong>'
                      'All four product queues are empty in this snapshot.</div>')
@@ -74,7 +70,62 @@ def render_plan(rounds, limit, reserve_retry, product_names):
             parts.append(table("Selected downloads", ("Feed", "New", "Retries"), feeds))
             parts.append(table("Pending by product", ("Product", "Before", "After"), products))
             parts.append('</details>')
+    return finish_page(parts)
+
+
+def page_header(title, limit, mode):
+    return ['<!doctype html><html lang="en"><head><meta charset="utf-8">',
+             '<meta name="viewport" content="width=device-width,initial-scale=1">',
+             """<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'">""",
+             f'<title>Daiboju · {title}</title><style>{STYLE}</style></head><body><main>',
+             f'<header>Daiboju · Offline archive</header><h1>{title}</h1>',
+             f'<p>Limit per feed per round · {limit}<br>{mode}</p>']
+
+
+def finish_page(parts):
     parts.append('<footer>Weather runs first. A shared report uses one download slot and may clear several '
                  'product queues. Each round assumes all selected downloads succeed and no new reports arrive. '
                  'This snapshot does not fetch reports or send alerts.</footer></main></body></html>')
     return '\n'.join(parts)
+
+
+def round_counts(plan):
+    # One strategy may have cleared its backlog before the other.
+    if plan is None:
+        return set(), (0, 0, 0), {}
+    selected = {(feed["feed"], row["url"]) for feed in plan["feeds"] for row in feed["batch"]}
+    retries = sum(row["lastAttemptUnix"] is not None for feed in plan["feeds"] for row in feed["batch"])
+    remaining = {item["title"]: item["remainingIfSaved"]
+                 for feed in plan["feeds"] for item in feed["backlog"]["products"]}
+    return selected, (len(selected) - retries, retries, plan["total"]["remainingIfSaved"]), remaining
+
+
+def render_comparison(new_first, reserved, limit, product_names):
+    parts = page_header("Compare retry plans", limit,
+                        "New first prioritizes new reports. "
+                        "Reserve keeps one slot per feed for its oldest failed download when available.")
+    pending = new_first[0]["total"]["pending"]
+    if not pending:
+        parts.append('<div class="hero"><strong>No pending downloads</strong>'
+                     'All four product queues are empty in this snapshot.</div>')
+        return finish_page(parts)
+
+    rounds = [(round_counts(a), round_counts(b)) for a, b in zip_longest(new_first, reserved)]
+    changed = sum(a[0] != b[0] for a, b in rounds)
+    message = (f'Selections differ in {changed} of {len(rounds)} projected '
+               f'{"round" if len(rounds) == 1 else "rounds"}' if changed else 'Both plans select the same reports')
+    parts.append(f'<div class="hero"><strong>{message}</strong>Starting backlog · {pending} distinct '
+                 f'{"report" if pending == 1 else "reports"}</div>')
+    parts.append('<p>Selections differ when either feed picks different reports, regardless of order. '
+                 'A finished plan shows zeros while the other continues.</p>')
+    for number, ((urls_a, counts_a, products_a), (urls_b, counts_b, products_b)) in enumerate(rounds, 1):
+        label = 'Same selections' if urls_a == urls_b else 'Different selections'
+        parts.append('<details open>' if number == 1 else '<details>')
+        parts.append(f'<summary>Round {number} · {label}</summary>')
+        parts.append(table("Distinct reports this round", ("Reports", "New first", "Reserve"),
+                           zip(("New downloads", "Retries", "Remaining"), counts_a, counts_b)))
+        parts.append(table("Pending after this round", ("Product", "New first", "Reserve"),
+                           [(name, products_a.get(title, 0), products_b.get(title, 0))
+                            for title, name in product_names.items()]))
+        parts.append('</details>')
+    return finish_page(parts)
