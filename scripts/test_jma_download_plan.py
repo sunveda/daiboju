@@ -66,6 +66,7 @@ class PlanTests(unittest.TestCase):
         markup = self.run_command('--html', *options)
         self.assertEqual(self.path.read_bytes(), before)
         page = Page(markup)
+        self.assertIn('<h1>JMA download plan</h1>', markup)
         self.assertIn('5 of 5 reports selected', markup)
         self.assertEqual(page.summaries, ['Round 1 · 4 selected · 1 remaining', 'Round 2 · 1 selected · 0 remaining'])
         self.assertEqual(page.tables[0][1:], [['Weather', '1', '1'], ['Volcano', '1', '1']])
@@ -99,4 +100,63 @@ class PlanTests(unittest.TestCase):
             with self.subTest(flag=flag), patch.object(archive.sqlite3, 'connect', side_effect=self.fail), \
                     redirect_stderr(io.StringIO()), self.assertRaises(SystemExit) as error:
                 self.run_command('--html', flag)
+            self.assertEqual(error.exception.code, 2)
+
+    def test_compare_policies_in_one_snapshot_even_when_one_finishes_first(self):
+        rain, soil, wind = archive.HAZARD_TITLES['weather']
+        volcano = archive.VOLCANO_TITLE
+        with self.db:
+            self.db.executemany('INSERT INTO entries VALUES(?,?,?,?)', [
+                ('weather', rain, 'private-first', 0), ('weather', soil, 'private-second', 0),
+                ('weather', wind, 'private-shared', 7), ('volcano', volcano, 'private-shared', 0),
+                ('volcano', volcano, 'private-volcano', 0),
+            ])
+        flags = ['--html', '--compare-retries', '--limit', '2']
+        before = self.path.read_bytes()
+        baseline = self.run_command('--limit', '2')
+        queries = []
+        connect = archive.sqlite3.connect
+
+        def traced(path, **options):
+            self.assertIn('mode=ro', path)
+            db = connect(path, **options)
+            db.set_trace_callback(queries.append)
+            return db
+
+        with patch.object(archive.sqlite3, 'connect', side_effect=traced) as opened:
+            markup = self.run_command(*flags, '--rounds', '10')
+            self.assertEqual(opened.call_count, 1)
+        self.assertEqual(queries.count('BEGIN'), 1)
+        self.assertIn('<h1>Compare retry plans</h1>', markup)
+        self.assertNotIn('private-', markup)
+        self.assertIn("default-src 'none'", markup)
+        page = Page(markup)
+        self.assertTrue(set(page.tags).isdisjoint({'a', 'script', 'link', 'form', 'img', 'iframe'}))
+        self.assertEqual(page.summaries, ['Round 1 · Different selections', 'Round 2 · Different selections'])
+        self.assertEqual(page.tables[0][1:], [['New downloads', '4', '2'], ['Retries', '0', '1'],
+                                              ['Remaining', '0', '1']])
+        self.assertEqual(page.tables[1][1:], [['Heavy rain', '0', '0'], ['Landslide', '0', '1'],
+                                              ['Typhoon wind', '0', '0'], ['Volcano', '0', '0']])
+        self.assertEqual(page.tables[2][1:], [['New downloads', '0', '1'], ['Retries', '0', '0'],
+                                              ['Remaining', '0', '0']])
+        self.assertEqual(len(Page(self.run_command(*flags)).summaries), 1)
+        self.assertEqual(self.run_command('--limit', '2'), baseline)
+        self.assertEqual(self.path.read_bytes(), before)
+
+    def test_compare_empty_and_identical_plans(self):
+        flags = ['--html', '--compare-retries', '--limit', '2']
+        empty = self.run_command(*flags)
+        self.assertIn('No pending downloads', empty)
+        self.assertFalse(Page(empty).tables)
+        with self.db:
+            self.db.execute('INSERT INTO entries VALUES(?,?,?,?)',
+                            ('volcano', archive.VOLCANO_TITLE, 'private-only', 0))
+        self.assertEqual(Page(self.run_command(*flags)).summaries, ['Round 1 · Same selections'])
+
+    def test_compare_requires_html_and_a_mixed_batch_before_opening(self):
+        for flags in [('--limit', '2'), ('--html', '--limit', '1'),
+                      ('--html', '--limit', '2', '--reserve-retry')]:
+            with self.subTest(flags=flags), patch.object(archive.sqlite3, 'connect', side_effect=self.fail), \
+                    redirect_stderr(io.StringIO()), self.assertRaises(SystemExit) as error:
+                self.run_command('--compare-retries', *flags)
             self.assertEqual(error.exception.code, 2)

@@ -349,6 +349,15 @@ python3 scripts/archive_jma.py pending-hazards .jma-replay/bulletins.sqlite \
 
 Open the file locally and expand a round to compare new downloads and retries by feed, then check the pending count for each product before and after that round. The total counts shared URLs once. The page includes totals and backlog counts automatically and defaults to one round. It contains no report URLs, archive paths, scripts or external assets. Use JSON for individual products or retry timestamps. The command rejects `--show-products` and `--retry-times` with `--html`.
 
+To see what changes when each feed reserves one retry slot, compare both policies against the same read-only snapshot.
+
+```sh
+python3 scripts/archive_jma.py pending-hazards .jma-replay/bulletins.sqlite \
+  --limit 2 --rounds 10 --html --compare-retries > .jma-replay/retry-comparison.html
+```
+
+Each round compares new downloads, retries and remaining distinct reports. The product counts can overlap. A round is marked different when either feed selects a different set of URLs, even if the counts match. A plan that finishes early shows zeros for subsequent rounds. The comparison requires `--html` and a limit of at least two. Omit `--reserve-retry` because both policies are already included. This preview does not change collector settings.
+
 ### Capture a report for replay
 
 Run the collector once with an exact Atom title and a private local archive path. The capture reports how many selected links remain pending. It defaults to one report per invocation. A later invocation can continue that queue even after the feed rotates. The collector uses the official weather or earthquake/volcano feed, sends the stored `Last-Modified` validator when available, and reuses reports by their full official XML URL. A changed title selection has its own feed validator. JMA describes the update cadence and download limits in its [feed guide](https://xml.kishou.go.jp/xmlpull.html).
