@@ -24,6 +24,9 @@
   #follow-choices select { margin-bottom: 0; min-width: 0; }
   #follow-position, #follow-difference, #follow-counts { margin: 0; }
   #follow-differences { border-left: 3px solid var(--ink); padding-left: 12px; }
+  #follow-absent { overflow-wrap: anywhere; }
+  #follow-absent summary { cursor: pointer; }
+  #follow-absent-list { padding-left: 1.5rem; }
   #follow-archive button { max-width: 100%; white-space: normal; }
   #follow-position, #wind-position { white-space: pre-line; overflow-wrap: anywhere; }
   #follow-navigation, #volcano-navigation:not([hidden]), #volcano-jumps, .wind-navigation { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 12rem), 1fr)); gap: 8px; }
@@ -112,6 +115,11 @@
         <p id="follow-status" class="small muted" role="status"></p>
         <div id="follow-differences" hidden>
           <p id="follow-counts" class="small" role="status"></p>
+          <details id="follow-absent" class="small" hidden>
+            <summary>Show earlier entries no longer listed</summary>
+            <p>These labels come from the comparison list. They cannot be replayed here.</p>
+            <ol id="follow-absent-list"></ol>
+          </details>
           <button id="follow-review" type="button" class="btn ghost" hidden>Select next added or revised entry</button>
           <button id="follow-baseline" type="button" class="btn ghost">Compare from current list</button>
         </div>
@@ -598,6 +606,17 @@ if (municipalFollow) {
   // replace an entry at the same instant. Replays still require exact identity.
   const changes = $('follow-differences');
   const counts = $('follow-counts');
+  const absentPanel = $('follow-absent');
+  const absentList = $('follow-absent-list');
+  function showAbsent(rows) {
+    absentPanel.hidden = !rows.length;
+    if (!rows.length) absentPanel.open = false;
+    absentList.replaceChildren(...rows.map(row => {
+      const item = document.createElement('li');
+      item.textContent = issueLabel(row);
+      return item;
+    }));
+  }
   const review = $('follow-review');
   const difference = $('follow-difference');
   let baseline;
@@ -613,6 +632,7 @@ if (municipalFollow) {
     notes.clear();
     changes.hidden = true;
     counts.textContent = '';
+    showAbsent([]);
     showDifference();
   };
   function compareList(start, end) {
@@ -624,10 +644,13 @@ if (municipalFollow) {
         latest: displayed.length ? Date.parse(displayed.at(-1).issuedAt) : -Infinity,
       };
     }
+    // Leave missing rows in baseline order, separate from the replay selector.
+    const missing = new Map(baseline.issues);
     let added = 0, revised = 0;
     for (const [index, row] of displayed.entries()) {
       const time = Date.parse(row.issuedAt);
       const before = baseline.issues.get(time);
+      missing.delete(time);
       if (!before) {
         added++;
         notes.set(index + 1, time < baseline.latest
@@ -639,7 +662,8 @@ if (municipalFollow) {
         notes.set(index + 1, 'Revised entry · ' + reason + ' · previously ' + issueLabel(before));
       }
     }
-    const absent = baseline.issues.size - (displayed.length - added);
+    const absent = missing.size;
+    showAbsent([...missing.values()]);
     changes.hidden = !notes.size && !absent;
     counts.textContent = changes.hidden ? '' :
       'Compared with the saved list checked ' + baseline.checked + ' JST · Added ' + added +
