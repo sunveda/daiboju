@@ -258,9 +258,27 @@ def hazard_total(db, selected, previous):
             "selected": planned, "remainingIfSaved": pending - planned}
 
 
+def validate_preview_times(db, feed, titles):
+    # Check each outstanding entry before MAX combines titles for a shared URL.
+    # Only return numeric values to Python, even if a damaged row contains text.
+    invalid, latest = db.execute(f"""
+        SELECT COUNT(CASE WHEN typeof(e.attempted) NOT IN ('integer', 'real') OR e.attempted < 0
+                          THEN 1 END),
+               MAX(CASE WHEN typeof(e.attempted) IN ('integer', 'real') THEN e.attempted END)
+        {pending_entries(titles)}
+    """, (feed, *titles)).fetchone()
+    if invalid:
+        raise ValueError("Invalid retry timestamp in the local archive")
+    # Nonnegative Unix seconds are representable if the largest is valid in JST.
+    if latest is not None:
+        retry_time_jst(latest)
+
+
 def preview_hazards(db, args):
     # One read-only snapshot, with no discoveries or failures between rounds.
     db.execute("BEGIN")
+    for feed, titles in HAZARD_TITLES.items():
+        validate_preview_times(db, feed, titles)
     if args.compare_retries:
         return (project_hazards(db, args, reserve_retry=False),
                 project_hazards(db, args, reserve_retry=True))
@@ -303,8 +321,8 @@ def preview_round(db, args, previous, *, reserve_retry):
 def preview_pending(db, args):
     # Keep the optional totals and the selected batch on the same read-only snapshot and clock.
     now = time.time() if args.min_retry_age is not None else None
-    if args.retry_summary or args.show_products or args.show_backlog:
-        db.execute("BEGIN")
+    db.execute("BEGIN")
+    validate_preview_times(db, args.feed, args.title)
     queue = next_downloads(db, args.feed, args.title, args.limit, retries_only=args.retries_only,
                            reserve_retry=args.reserve_retry, min_retry_age=args.min_retry_age, now=now)
     rows = preview_rows(db, args, args.feed, args.title, queue)
@@ -317,19 +335,14 @@ def preview_pending(db, args):
     if not args.retry_summary:
         return plan
     cutoff = now - args.min_retry_age
-    untried, ready, waiting, earliest, latest, invalid = db.execute(f"""
+    untried, ready, waiting, earliest = db.execute(f"""
         WITH queue AS ({grouped_pending(args.title)})
         SELECT COUNT(*) - COUNT(last_attempt),
                COUNT(CASE WHEN last_attempt > 0 AND last_attempt <= ? THEN 1 END),
                COUNT(CASE WHEN last_attempt > ? THEN 1 END),
-               MIN(CASE WHEN last_attempt > ? THEN last_attempt END),
-               MAX(last_attempt),
-               COUNT(CASE WHEN last_attempt < 0 OR typeof(last_attempt) NOT IN ('integer','real','null')
-                          THEN 1 END)
+               MIN(CASE WHEN last_attempt > ? THEN last_attempt END)
         FROM queue
     """, (args.feed, *args.title, cutoff, cutoff, cutoff)).fetchone()
-    if invalid or (latest is not None and not math.isfinite(latest)):
-        raise ValueError("Invalid retry timestamp in the local archive")
     return {**plan, "ready": ready, "waiting": waiting, "untried": untried,
             "nextReadyInSeconds": math.ceil(earliest - cutoff) if waiting else None}
 

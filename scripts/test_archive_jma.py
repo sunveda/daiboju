@@ -205,6 +205,52 @@ class ArchiveTests(unittest.TestCase):
         self.assertEqual([weather["pending"], volcanic["pending"]], [1, 1])
         self.assertEqual(downloaded, [fresh[0], R1, fresh[2], R2])
 
+    def test_previews_reject_invalid_pending_times_before_ranking_or_rendering(self):
+        rain = archive_jma.HAZARD_TITLES["weather"][0]
+        with self.db:
+            self.db.execute("INSERT INTO entries VALUES(?,?,?,?)", ("weather", rain, R1, 0))
+        for invalid in (-1, float("inf"), "private-clock", b"private-clock", 1e100):
+            with self.db:
+                self.db.execute("INSERT OR REPLACE INTO entries VALUES(?,?,?,?)", ("weather", rain, R2, invalid))
+            before = self.path.read_bytes()
+            for mode, flags in [
+                ("pending", ["weather", rain, "--limit", "1"]),
+                ("pending", ["weather", rain, "--retries-only", "--min-retry-age", "30"]),
+                ("pending-hazards", ["--show-total", "--rounds", "2"]),
+                ("pending-hazards", ["--html", "--limit", "2", "--compare-retries"]),
+            ]:
+                argv = ["archive_jma.py", mode, str(self.path), *flags]
+                with self.subTest(invalid=invalid, mode=mode, flags=flags), patch.object(sys, "argv", argv), \
+                        redirect_stdout(io.StringIO()) as out:
+                    with self.assertRaisesRegex(ValueError, "^Invalid retry timestamp in the local archive$"):
+                        main()
+                    self.assertEqual(out.getvalue(), "")
+            self.assertEqual(self.path.read_bytes(), before)
+
+    def test_validate_each_selected_product_before_grouping_and_ignore_saved_or_unrelated_rows(self):
+        rain = archive_jma.HAZARD_TITLES["weather"][0]
+        with self.db:
+            self.db.executemany("INSERT INTO entries VALUES(?,?,?,?)", [
+                ("weather", rain, R1, 20.25), ("weather", LANDSLIDE, R1, -1),
+                ("weather", TITLE, R2, "private-clock"), ("volcano", archive_jma.VOLCANO_TITLE, R2, 0),
+            ])
+
+        def run(command, *flags):
+            args = ["archive_jma.py", command, str(self.path), *flags]
+            with patch.object(sys, "argv", args), redirect_stdout(io.StringIO()) as out:
+                self.assertEqual(main(), 0)
+            return json.loads(out.getvalue())
+
+        self.assertEqual(run("pending", "weather", rain), [{"url": R1, "lastAttemptUnix": 20.25}])
+        # MAX would mask the negative attempt under the second product.
+        with self.assertRaisesRegex(ValueError, "Invalid retry timestamp"):
+            run("pending", "weather", rain, LANDSLIDE)
+        with self.assertRaisesRegex(ValueError, "Invalid retry timestamp"):
+            run("pending-hazards")
+        with self.db:
+            self.db.execute("INSERT INTO reports VALUES(?,?)", (R1, REPORT))
+        self.assertEqual(run("pending-hazards")[1]["batch"], [{"url": R2, "lastAttemptUnix": None}])
+
     def test_pending_hazards_predicts_both_batches_and_refills_shared_slots(self):
         rain, soil, wind = archive_jma.HAZARD_TITLES["weather"]
         volcano, = archive_jma.HAZARD_TITLES["volcano"]
