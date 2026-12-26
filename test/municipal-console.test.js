@@ -11,6 +11,9 @@ async function mountConsole() {
   const controls = new Map([...html.matchAll(/ id="([^"]+)"/g)].map(([, id]) =>
     [id, { replaceChildren() { this.textContent = ''; }, removeAttribute(name) { delete this[name]; } }]));
   const get = id => controls.get(id);
+  if (get('follow-absent-list')) {
+    get('follow-absent-list').replaceChildren = function (...items) { this.items = items; };
+  }
   const select = {
     options: [], selectedIndex: -1,
     replaceChildren(...items) { this.options = items; this.selectedIndex = items.length ? 0 : -1; },
@@ -35,7 +38,7 @@ async function mountConsole() {
   let refresh, replay;
   const calls = [];
   await runInNewContext('(async () => {' + script + '\n})()', {
-    window: {}, URL, location: { href: 'https://daiboju.test/demo' }, document: { getElementById: get, querySelectorAll: () => [] }, AbortSignal,
+    window: {}, URL, location: { href: 'https://daiboju.test/demo' }, document: { getElementById: get, querySelectorAll: () => [], createElement: tag => ({ tag }) }, AbortSignal,
     Option: class { constructor(text, value) { this.text = text; this.value = value; } },
     setInterval(fn) { refresh = fn; },
     async fetch(url, options) {
@@ -782,4 +785,55 @@ test('a source-only replacement clears selection and a rejected replay drops all
   setRows([issued]);
   await refresh();
   assert.equal(get('follow-differences').hidden, true);
+});
+
+test('lists missing baseline issues in time order without exposing a replay choice or treating revisions as missing', async () => {
+  const { get, issued, updated, cancelled, refresh, setRows, calls, select } = await mountConsole();
+  const absent = get('follow-absent');
+  const list = get('follow-absent-list');
+  const labels = () => list.items.map(item => item.textContent);
+  assert.equal(absent.hidden, true);
+  setRows([issued, { ...updated, previousLevel: 3 }, cancelled]);
+  await refresh();
+  get('follow-baseline').onclick();
+  setRows([{ ...issued, id: 'revision', issuedAt: '2026-11-27T19:00:00+09:00' }]);
+  await refresh();
+  assert.equal(absent.hidden, false);
+  assert.equal(list.items.length, 2);
+  assert.ok(list.items.every(item => item.tag === 'li'));
+  assert.match(labels()[0], /19:30 JST · 継続 · Level 3 → 4/);
+  assert.match(labels()[1], /20:00 JST · 解除$/);
+  assert.deepEqual(select.options.map(row => row.value), ['', 'revision']);
+  assert.match(get('follow-counts').textContent, /Revised 1 · No longer listed 2/);
+  absent.open = true;
+  setRows([issued, updated]);
+  await refresh();
+  assert.equal(absent.open, true);
+  assert.equal(list.items.length, 1);
+  assert.match(labels()[0], /20:00 JST · 解除$/);
+  setRows([issued, updated, cancelled]);
+  await refresh();
+  assert.equal(absent.hidden, true);
+  assert.equal(absent.open, false);
+  assert.deepEqual(labels(), []);
+  assert.ok(calls.every(method => method === 'GET'));
+});
+
+test('clears historical labels on reset, read failure, range change or reader replacement', async () => {
+  for (const reason of ['reset', 'read', 'range', 'expired']) {
+    const { get, setRows, refresh, setRange, setFollowId } = await mountConsole();
+    setRows([]);
+    await refresh();
+    const absent = get('follow-absent');
+    absent.open = true;
+    assert.equal(get('follow-absent-list').items.length, 1);
+    if (reason === 'read') setRows(null);
+    if (reason === 'range') setRange('2026-11-28', '2026-11-29');
+    if (reason === 'expired') setFollowId('different');
+    if (reason === 'reset') get('follow-baseline').onclick();
+    else await refresh();
+    assert.equal(absent.hidden, true, reason);
+    assert.equal(absent.open, false, reason);
+    assert.deepEqual(get('follow-absent-list').items, [], reason);
+  }
 });
