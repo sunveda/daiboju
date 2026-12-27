@@ -932,6 +932,45 @@ test('compares every current change in order without selecting a bulletin or cle
   assert.ok(calls.every(method => method === 'GET'));
 });
 
+test('a change shortcut resolves the current entry after an index shift and rejects a lookalike replacement', async () => {
+  const { get, calls, select, issued, updated, cancelled, refresh, setRows } = await mountConsole();
+  const list = get('follow-current-list');
+  setRows([issued, updated, cancelled]);
+  await refresh();
+  const jump = list.items[1].child;
+  assert.equal(jump.type, 'button');
+  assert.match(jump['aria-label'], /Select saved bulletin.*20:00 JST.*解除/);
+  select.value = updated.id;
+  select.onchange();
+  get('s1').textContent = 'old preview';
+  setRows([updated, cancelled]);
+  await refresh();
+  assert.equal(list.items[1].child, jump);
+  jump.onclick();
+  assert.equal(select.value, cancelled.id);
+  assert.equal(select.focused, true);
+  assert.equal(get('s1').textContent, '');
+  get('s1').textContent = 'current preview';
+  select.focused = false;
+  jump.onclick();
+  assert.equal(select.focused, true);
+  assert.equal(get('s1').textContent, 'current preview');
+
+  setRows([updated, { ...cancelled, id: 'replacement' }]);
+  await refresh();
+  jump.onclick();
+  assert.equal(select.value, '');
+  const replacement = list.items[1].child;
+  assert.notEqual(replacement, jump);
+  replacement.onclick();
+  assert.equal(select.value, 'replacement');
+  get('follow-baseline').onclick();
+  select.value = updated.id;
+  replacement.onclick();
+  assert.equal(select.value, updated.id);
+  assert.ok(calls.every(method => method === 'GET'));
+});
+
 test('clears current changes on missing-only lists, read errors, date changes and expiry', async () => {
   for (const reset of ['missing', 'error', 'range', 'reader']) {
     const { get, issued, updated, refresh, setRows, setRange, setFollowId } = await mountConsole();
