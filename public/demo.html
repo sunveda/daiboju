@@ -728,7 +728,11 @@ if (municipalFollow) {
   function issueLabel(row) {
     const level = changedLevel(row) ? ' · Level ' + row.previousLevel + ' → ' + row.level :
       row.level === null ? '' : ' · Level ' + row.level;
-    return formatJst(row.issuedAt) + ' JST · ' + row.status + level;
+    // Keep the compact label for whole minutes. Show smaller differences
+    // wherever they could distinguish entries in a refresh comparison.
+    const stamp = issueInstant(row.issuedAt).endsWith(':00.')
+      ? formatJst(row.issuedAt) + ' JST' : exactJst(row.issuedAt);
+    return stamp + ' · ' + row.status + level;
   }
 
   // Compare each saved field against the same instant in the baseline. The
@@ -804,15 +808,15 @@ if (municipalFollow) {
     if (!baseline || baseline.start !== start || baseline.end !== end) {
       baseline = {
         start, end, checked: formatJst(Date.now()),
-        issues: new Map(displayed.map(row => [Date.parse(row.issuedAt), row])),
-        latest: displayed.length ? Date.parse(displayed.at(-1).issuedAt) : -Infinity,
+        issues: new Map(displayed.map(row => [issueInstant(row.issuedAt), row])),
+        latest: displayed.length ? issueInstant(displayed.at(-1).issuedAt) : '',
       };
     }
     // Leave missing rows in baseline order, separate from the replay selector.
     const missing = new Map(baseline.issues);
     let added = 0, revised = 0;
     for (const [index, row] of displayed.entries()) {
-      const time = Date.parse(row.issuedAt);
+      const time = issueInstant(row.issuedAt);
       const before = baseline.issues.get(time);
       missing.delete(time);
       if (!before) {

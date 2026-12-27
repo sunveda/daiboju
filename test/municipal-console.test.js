@@ -1185,3 +1185,31 @@ test('unmatched times inspect nearest listed neighbors in either direction witho
   assert.equal(select.value, '');
   assert.ok(calls.every(method => method === 'GET'));
 });
+
+test('refresh distinguishes separate issue instants within one millisecond from offset-only revisions', async () => {
+  const { get, calls, select, issued, setRows, refresh } = await mountConsole();
+  const change = async issuedAt => {
+    setRows([{ ...issued, issuedAt }]);
+    await refresh();
+  };
+  const summary = get('follow-counts');
+  const current = () => get('follow-current-list').items[0].textContent;
+  const absent = () => get('follow-absent-list').items;
+  await change('2026-11-27T10:00:00.123450Z');
+  get('follow-baseline').onclick();
+  await change('2026-11-27T19:00:00.123449+09:00');
+  assert.match(summary.textContent, /Added 1 · Revised 0 · No longer listed 1/);
+  assert.match(current(), /19:00:00\.123449 JST/);
+  assert.match(current(), /issued before the last entry/);
+  assert.match(absent()[0].textContent, /19:00:00\.123450 JST/);
+  await change('2026-11-27T05:00:00.123451-05:00');
+  assert.match(summary.textContent, /Added 1 · Revised 0 · No longer listed 1/);
+  assert.match(current(), /19:00:00\.123451 JST/);
+  assert.doesNotMatch(current(), /issued before the last entry/);
+  await change('2026-11-27T19:00:00.12345+09:00');
+  assert.match(summary.textContent, /Added 0 · Revised 1 · No longer listed 0/);
+  assert.match(current(), /Timestamp text · was .*123450Z · now .*12345\+09:00/);
+  assert.equal(absent().length, 0);
+  assert.equal(select.value, '');
+  assert.ok(calls.every(method => method === 'GET'));
+});
