@@ -20,6 +20,11 @@ async function mountConsole() {
     focus() { this.focused = true; },
   };
   controls.set('follow-bulletin', select);
+  controls.set('follow-day', {
+    options: [], value: '',
+    replaceChildren() { this.options = []; this.value = ''; },
+    add(item) { this.options.push(item); },
+  });
   get('follow-refresh').focus = function () { this.focused = true; };
   for (const lane of ['s1', 's2']) {
     get(lane).insertAdjacentHTML = function (_, html) { this.textContent += html; };
@@ -1354,4 +1359,64 @@ test('manual refresh while paused still invalidates an expired archive', async (
   await pause.onclick();
   await refresh();
   assert.deepEqual(calls, Array(3).fill('GET'));
+});
+
+test('jump to the first saved issue on a JST date, including late additions across midnight', async () => {
+  const { get, calls, select, issued, updated, cancelled, refresh, setRows } = await mountConsole();
+  const day = get('follow-day');
+  const jump = get('follow-first');
+  assert.equal(get('follow-days').hidden, true);
+  const late = { ...updated, issuedAt: '2026-11-27T14:59:59.999999Z' };
+  const midnight = { ...updated, id: 'midnight', issuedAt: '2026-11-28T00:00:00+09:00' };
+  const last = { ...cancelled, issuedAt: '2026-11-27T15:00:00.000001Z' };
+  setRows([issued, late, last]);
+  await refresh();
+  assert.equal(get('follow-days').hidden, false);
+  assert.deepEqual(day.options.map(item => item.text), ['Choose a date', '2026-11-27 · 2 saved', '2026-11-28 · 1 saved']);
+  assert.equal(jump.disabled, true);
+  get('follow-latest').onclick();
+  get('s1').textContent = 'prior preview';
+  day.value = '2026-11-28';
+  day.onchange();
+  assert.equal(jump.disabled, false);
+  jump.onclick();
+  assert.equal(select.value, 'b');
+  assert.equal(get('s1').textContent, 'prior preview');
+  setRows([issued, late, midnight, last]);
+  await refresh();
+  assert.equal(day.value, '2026-11-28');
+  assert.equal(day.options[2].text, '2026-11-28 · 2 saved');
+  assert.equal(select.value, 'b');
+  select.focused = false;
+  jump.onclick();
+  assert.equal(select.value, 'midnight');
+  assert.equal(select.focused, true);
+  assert.equal(get('s1').textContent, '');
+  setRows([issued, late]);
+  await refresh();
+  assert.equal(get('follow-days').hidden, true);
+  assert.equal(day.value, '');
+  assert.equal(jump.disabled, true);
+  jump.onclick();
+  assert.equal(select.value, '');
+  assert.deepEqual(calls, Array(5).fill('GET'));
+});
+
+test('archive failure and expiry retire saved date shortcuts', async () => {
+  const { get, calls, select, issued, updated, refresh, setRows } = await mountConsole();
+  const rows = [issued, { ...updated, issuedAt: '2026-11-28T00:00:00Z' }];
+  for (const failure of [null, new Response(null, { status: 409 })]) {
+    setRows(rows);
+    await refresh();
+    const day = get('follow-day');
+    day.value = '2026-11-27';
+    day.onchange();
+    setRows(failure);
+    await refresh();
+    assert.equal(day.options.length, 0);
+    assert.equal(get('follow-days').hidden, true);
+    get('follow-first').onclick();
+    assert.equal(select.value, '');
+  }
+  assert.deepEqual(calls, Array(6).fill('GET'));
 });
