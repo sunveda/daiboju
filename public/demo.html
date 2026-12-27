@@ -20,6 +20,8 @@
   #volcano-report table { table-layout: fixed; }
   .lanes[hidden] { display: none; }
   #follow-archive .bulletin-choice { min-width: 0; overflow-wrap: anywhere; }
+  #follow-days { display: grid; gap: 8px; min-width: 0; }
+  #follow-pause { margin-top: 8px; }
   #follow-choices, #follow-differences { display: grid; gap: 8px; margin-bottom: 8px; min-width: 0; }
   #follow-choices select { margin-bottom: 0; min-width: 0; }
   #follow-position, #follow-difference, #follow-counts { margin: 0; }
@@ -144,6 +146,11 @@
           <button id="follow-baseline" type="button" class="btn ghost">Compare from current list</button>
         </div>
         <div id="follow-choices" hidden>
+          <div id="follow-days" hidden>
+            <label for="follow-day">Saved issue date (JST)</label>
+            <select id="follow-day"></select>
+            <button id="follow-first" type="button" class="btn ghost" disabled>Select first bulletin on date</button>
+          </div>
           <label for="follow-bulletin">Saved municipal bulletin</label>
           <select id="follow-bulletin" aria-describedby="follow-position follow-difference"></select>
           <p id="follow-position" class="small muted" role="status"></p>
@@ -411,9 +418,31 @@ function showOmissions(data, choose) {
   }
 }
 
+function issueDay(row) {
+  return exactJst(row.issuedAt).slice(0, 10);
+}
+function showSavedDays(rows = []) {
+  const day = $('follow-day');
+  const previous = day.value;
+  const counts = new Map();
+  for (const row of rows) {
+    const key = issueDay(row);
+    counts.set(key, (counts.get(key) ?? 0) + 1);
+  }
+  const multi = counts.size > 1;
+  $('follow-days').hidden = !multi;
+  day.replaceChildren();
+  if (multi) {
+    day.add(new Option('Choose a date', ''));
+    for (const [key, count] of counts) day.add(new Option(key + ' · ' + count + ' saved', key));
+    day.value = counts.has(previous) ? previous : '';
+  }
+  $('follow-first').disabled = !multi || !day.value;
+}
 let clearFollowComparison;
 function expireFollow() {
   followExpired = true;
+  showSavedDays();
   showOmissions();
   clearFollowComparison?.();
   if (activeFollowedReplay) {
@@ -931,6 +960,7 @@ if (municipalFollow) {
       const previous = displayed[select.selectedIndex - 1] ?? interrupted;
       const selected = previous && rows.find(row => sameIssue(previous, row));
       if (rows.length !== displayed.length || rows.some((row, index) => !sameIssue(row, displayed[index]))) {
+        showSavedDays(rows);
         select.replaceChildren(new Option('Choose a saved bulletin', ''));
         for (const row of rows) select.add(new Option(issueLabel(row), row.id));
         select.value = selected?.id ?? '';
@@ -968,6 +998,7 @@ if (municipalFollow) {
       forget.hidden = !interrupted;
       invalidateReplay('The previous replay was cleared because the archive could not be read.');
       displayed = [];
+      showSavedDays();
       showOmissions();
       clearFollowComparison();
       select.replaceChildren();
@@ -991,6 +1022,17 @@ if (municipalFollow) {
     select.onchange();
     select.focus();
   }
+  const day = $('follow-day');
+  const first = $('follow-first');
+  day.onchange = () => { first.disabled = followExpired || $('follow-days').hidden || !day.value; };
+  first.onclick = () => {
+    if (followExpired || $('follow-days').hidden || first.disabled) return;
+    // Late additions can move the first bulletin even when the date remains.
+    const index = displayed.findIndex(row => issueDay(row) === day.value) + 1;
+    if (!index) return;
+    if (select.selectedIndex === index) select.focus();
+    else selectSaved(index);
+  };
   previousButton.onclick = () => selectSaved(select.selectedIndex - 1);
   nextButton.onclick = () => {
     if (select.selectedIndex > 0) selectSaved(select.selectedIndex + 1);
@@ -1004,6 +1046,7 @@ if (municipalFollow) {
     interrupted = undefined;
     forget.hidden = true;
     displayed = [];
+    showSavedDays();
     showOmissions();
     clearFollowComparison();
     select.replaceChildren();
