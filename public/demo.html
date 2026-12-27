@@ -30,7 +30,7 @@
   #follow-omissions-list { max-height: 16rem; overflow: auto; padding-left: 1.75rem; }
   #follow-omissions-list li { font-variant-numeric: tabular-nums; text-wrap: balance; }
   #follow-omissions-list li + li { margin-top: 6px; }
-  #follow-omissions-list button { display: block; margin-block: 6px; white-space: normal; }
+  #follow-omissions-list button, #follow-current-list button { display: block; margin-block: 6px; white-space: normal; }
   #follow-differences ol { padding-left: 1.5rem; }
   #follow-current-list li { white-space: pre-line; word-break: keep-all; margin-top: 10px; }
   #follow-current-list li + li { border-top: 1px solid var(--line); padding-top: 10px; }
@@ -131,7 +131,7 @@
           <p id="follow-counts" class="small" role="status"></p>
           <details id="follow-current" class="small" hidden>
             <summary>Show added and revised entries</summary>
-            <p>Read the changes in issue order. Opening this list keeps your selection and replay.</p>
+            <p>Read the changes in issue order. Opening this list keeps your selection and replay. Selecting a different bulletin clears the preview.</p>
             <ol id="follow-current-list"></ol>
           </details>
           <details id="follow-absent" class="small" hidden>
@@ -773,20 +773,43 @@ if (municipalFollow) {
   const notes = new Map();
   const currentPanel = $('follow-current');
   const currentList = $('follow-current-list');
-  let labels = [];
+  let entries = [];
   function showCurrentChanges() {
-    const next = Array.from(notes, ([index, note]) =>
-      issueLabel(displayed[index - 1]) + '\n' + note);
+    const next = Array.from(notes, ([index, note]) => ({ row: displayed[index - 1], note }));
+    const focused = entries.find(entry => entry.jump === document.activeElement);
     currentPanel.hidden = !next.length;
     if (!next.length) currentPanel.open = false;
-    // Leave the reader's place intact on polls that only update collector counts.
-    if (next.length === labels.length && next.every((text, i) => text === labels[i])) return;
-    labels = next;
-    currentList.replaceChildren(...labels.map(text => {
+    // Keep focus across unchanged polls, but replace even identical labels when the document changes.
+    if (next.length === entries.length &&
+        next.every(({ row, note }, i) => sameIssue(row, entries[i].row) && note === entries[i].note)) return;
+    entries = next;
+    currentList.replaceChildren(...entries.map(entry => {
+      const { row, note } = entry;
       const item = document.createElement('li');
-      item.textContent = text;
+      const label = issueLabel(row);
+      item.textContent = label + '\n' + note;
+      const jump = document.createElement('button');
+      jump.type = 'button';
+      jump.className = 'btn ghost';
+      jump.textContent = 'Select saved bulletin';
+      jump.setAttribute('aria-label', jump.textContent + ' · ' + label);
+      jump.onclick = () => {
+        // Unchanged comparison rows can shift when an unrelated baseline row disappears.
+        if (followExpired || entries !== next) return;
+        const index = displayed.findIndex(current => sameIssue(row, current)) + 1;
+        if (!notes.has(index) || select.options[index]?.value !== row.id) return;
+        if (select.selectedIndex === index) select.focus();
+        else selectSaved(index);
+      };
+      entry.jump = jump;
+      item.append(jump);
       return item;
     }));
+    if (focused && !followExpired) {
+      const replacement = entries.find(entry => sameIssue(focused.row, entry.row));
+      if (replacement) replacement.jump.focus({ preventScroll: true });
+      else $('follow-refresh').focus();
+    }
   }
   function showDifference() {
     const note = notes.get(select.selectedIndex);
