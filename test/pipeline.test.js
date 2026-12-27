@@ -1030,6 +1030,13 @@ for (const hazard of ['rain', 'landslide']) {
       { id: first.id }, { id: ' ' }, { id: 7 }, { issuedAt: utc(0) },
       { issuedAt: utc(-1000) }, { issuedAt: '2026-11-27T02:10:00' },
       { issuedAt: '2026-11-31T05:00:00+09:00' }, { issuedAt: 'unknown' },
+      { status: 'other' }, { status: ['継続'] }, { status: '発表', level: null },
+      { status: '継続', level: '3' }, { status: '発表', level: 1 }, { status: '発表', level: 6 },
+      { status: '解除', level: 3 }, { status: '解除', level: undefined },
+      { status: '発表警報・注意報はなし', level: null, previousLevel: 2 },
+      { status: '危険警報から警報', previousLevel: 3, level: 3 },
+      { status: '特別警報から警報', previousLevel: 5, level: 4 },
+      { previousLevel: 2.5 }, { previousLevel: '4' }, { previousLevel: 6 },
     ]) {
       bulletins = [first, { ...next, ...change }];
       for (const result of [await replay(), await browse()]) {
@@ -1039,6 +1046,23 @@ for (const hazard of ['rain', 'landslide']) {
     }
     assert.equal(writes.mock.callCount(), 0);
     writes.mock.restore();
+    // Accept every supported downgrade, including reports without a prior level.
+    for (const [status, previousLevel, level] of [
+      ['警報から注意報', 3, 2], ['危険警報から警報', 4, 3], ['危険警報から注意報', 4, 2],
+      ['特別警報から警報', 5, 3], ['特別警報から危険警報', 5, 4],
+      ['特別警報から危険警報', null, 4], ['解除', 2, null], ['発表警報・注意報はなし', null, null],
+    ]) {
+      const issue = { ...next, status, previousLevel, level };
+      bulletins = [first, issue];
+      const response = await local.POST(post('/api/drill', {
+        scenario: 'jma-follow-municipality', secret: 'drill-secret', bulletinId: issue.id,
+        followId, expectedIssue: issue,
+      }));
+      assert.equal(response.status, 200, status);
+      const result = await response.json();
+      assert.deepEqual(result.events, []);
+      assert.deepEqual(result.deliveries, []);
+    }
     // A valid later instant can fall on the preceding UTC date.
     bulletins = [first, { ...next, issuedAt: utc(60000) }];
     const restored = await replay();
