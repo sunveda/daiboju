@@ -1,7 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
-import { runInNewContext } from 'node:vm';
+import { html, runConsole } from './drill-console.js';
 import sample from './fixtures/jma/kusatsu-shirane.json' with { type: 'json' };
 
 const [town, other] = sample.municipalities;
@@ -11,8 +10,6 @@ const revision = { source: 'local.xml', sourceSha256: 'a'.repeat(64), issuedAt: 
   infoType: '訂正', areas: [] };
 
 async function openArchive(reports) {
-  const html = readFileSync(new URL('../public/demo.html', import.meta.url), 'utf8');
-  const script = html.match(/<script type="module">([\s\S]*?)<\/script>/)[1];
   const element = () => ({
     children: [], selectedIndex: 0,
     focus() { this.focused = true; },
@@ -30,7 +27,7 @@ async function openArchive(reports) {
         ({ code, name, hasWarning: !!warning, hasResponse: !!response })),
     })) };
   let response, request;
-  await runInNewContext('(async () => {' + script + '\n})()', {
+  await runConsole({
     window: {}, document: { getElementById: get, querySelectorAll: () => [], createElement: element },
     AbortSignal, Option: class { constructor(text, value) { Object.assign(this, { text, value }); } },
     async fetch(url, options) {

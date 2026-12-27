@@ -1,15 +1,12 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
-import { runInNewContext } from 'node:vm';
+import { html, runConsole } from './drill-console.js';
 import { setImmediate } from 'node:timers/promises';
 
 const report = { source: 'saved.xml', sourceSha256: 'a'.repeat(64), noticeOnly: true, issuedAt: '2020-09-30T04:00:00Z', serial: '13', eventId: 'A',
   status: '通常', infoType: '発表' };
 
 async function openConsole(reports, queue = {}) {
-  const html = readFileSync(new URL('../public/demo.html', import.meta.url), 'utf8');
-  const script = html.match(/<script type="module">([\s\S]*?)<\/script>/)[1];
   const controls = new Map([...html.matchAll(/ id="([^"]+)"/g)].map(([, id]) =>
     [id, { replaceChildren(...children) { this.children = children; },
       removeAttribute(name) { delete this[name]; } }]));
@@ -20,7 +17,7 @@ async function openConsole(reports, queue = {}) {
   const buttons = [];
   let select, response, request;
   get('scen').append = group => { get('scen').group = group; };
-  await runInNewContext('(async () => {' + script + '\n})()', {
+  await runConsole({
     window: {}, document: {
       getElementById: get, querySelectorAll: () => [],
       createElement(tag) {
