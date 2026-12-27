@@ -241,6 +241,8 @@
 </main>
 
 <script type="module">
+import { checkMunicipalTimeline } from './municipal-timeline.js';
+
 const $ = (id) => document.getElementById(id);
 const API = window.DAIBOJU_API || '';
 const jstClock = new Intl.DateTimeFormat('en-GB', { timeZone: 'Asia/Tokyo', year: 'numeric',
@@ -929,20 +931,7 @@ if (municipalFollow) {
       if (!municipalFollow.followId || data.followId !== municipalFollow.followId ||
           data.hazard !== municipalFollow.hazard || data.areaCode !== municipalFollow.areaCode) return expireFollow();
       const rows = data.bulletins;
-      if (!Array.isArray(rows)) throw new Error('Missing bulletin list');
-      // Navigation and recovery both depend on a single, ordered timeline.
-      const ids = new Set();
-      let lastTime = -Infinity;
-      for (const row of rows) {
-        const date = typeof row.issuedAt === 'string' &&
-          /^(\d{4}-\d{2}-\d{2})T(?:[01]\d|2[0-3]):\d{2}(?::\d{2}(?:\.\d+)?)?(?:Z|[+-]\d{2}:?\d{2})$/.exec(row.issuedAt);
-        const time = date && Date.parse(row.issuedAt);
-        if (typeof row.id !== 'string' || !row.id.trim() || ids.has(row.id) ||
-            !Number.isFinite(time) || new Date(date[1]).toISOString().slice(0, 10) !== date[1] ||
-            time <= lastTime) throw new Error('Ambiguous bulletin');
-        ids.add(row.id);
-        lastTime = time;
-      }
+      checkMunicipalTimeline(rows);
       const previous = displayed[select.selectedIndex - 1] ?? interrupted;
       const selected = previous && rows.find(row => sameIssue(previous, row));
       if (rows.length !== displayed.length || rows.some((row, index) => !sameIssue(row, displayed[index]))) {

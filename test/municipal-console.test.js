@@ -1,13 +1,10 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
-import { runInNewContext } from 'node:vm';
+import { html, runConsole } from './drill-console.js';
 import { setImmediate } from 'node:timers/promises';
 
 // Exercise the actual console script with a local archive and no network or timers.
 async function mountConsole() {
-  const html = readFileSync(new URL('../public/demo.html', import.meta.url), 'utf8');
-  const script = html.match(/<script type="module">([\s\S]*?)<\/script>/)[1];
   const controls = new Map([...html.matchAll(/ id="([^"]+)"/g)].map(([, id]) =>
     [id, { replaceChildren() { this.textContent = ''; }, removeAttribute(name) { delete this[name]; } }]));
   const get = id => controls.get(id);
@@ -37,7 +34,7 @@ async function mountConsole() {
   let followId = 'original';
   let refresh, replay;
   const calls = [];
-  await runInNewContext('(async () => {' + script + '\n})()', {
+  await runConsole({
     window: {}, URL, location: { href: 'https://daiboju.test/demo' }, document: { getElementById: get, querySelectorAll: () => [], createElement: tag => ({
       tag, children: [], append(child) { this.child = child; this.children.push(child); },
       setAttribute(name, value) { this[name] = value; },
@@ -413,6 +410,29 @@ test('restoring a selection never revives an in-flight result and a different ar
   assert.equal(select.value, '');
   assert.match(get('follow-status').textContent, /Reload/);
   assert.equal(calls.filter(method => method === 'POST').length, 1);
+});
+
+test('a contradictory status anywhere in the archive suspends selection and replay', async () => {
+  const { get, calls, select, issued, updated, refresh, setRows } = await mountConsole();
+  get('follow-latest').onclick();
+  for (const change of [
+    { status: '解除' }, { status: 'unknown' }, { level: '4' }, { level: null },
+    { previousLevel: 6 }, { status: '危険警報から警報', level: 3, previousLevel: 5 },
+    { status: '発表警報・注意報はなし', level: null, previousLevel: 3 },
+  ]) {
+    setRows([issued, { ...updated, ...change }]);
+    await refresh();
+    assert.equal(get('follow-choices').hidden, true);
+    assert.equal(select.options.length, 0);
+    assert.equal(get('follow-position').textContent, '');
+    assert.match(get('follow-status').textContent, /could not be read/);
+    get('follow-replay').onclick();
+    setRows([issued, { ...updated, status: '危険警報から警報', level: 3 }]);
+    await refresh();
+    assert.equal(select.value, issued.id);
+    assert.equal(select.options.length, 3);
+  }
+  assert.ok(calls.every(method => method === 'GET'));
 });
 
 test('rejects ambiguous timelines before restoring a bulletin and orders timestamps across time zones', async () => {
