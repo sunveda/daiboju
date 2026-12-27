@@ -68,6 +68,12 @@ class ArchiveDrillTests(unittest.TestCase):
                 output = subprocess.check_output([sys.executable, ROOT / "scripts/archive_jma.py",
                     "drill-history", path, hazard, CODE, DAY.isoformat(), "2026-11-28"])
                 result = json.loads(output)
+                details = json.loads(subprocess.check_output([sys.executable, ROOT / "scripts/archive_jma.py",
+                    "drill-history", "--omission-times", "--allow-empty", "--", path, hazard,
+                    "0123456", DAY.isoformat(), "2026-11-28"]))
+                self.assertEqual(details["bulletins"], [])
+                self.assertGreater(details["unlistedReports"], 0)
+                self.assertEqual(sum(row["count"] for row in details["omissionTimes"]), details["unlistedReports"])
                 self.assertEqual((result.pop("pendingDownloads"), result.pop("unlistedReports")), (0, 0))
                 self.assertEqual(result.pop("retryPending"), 0)
                 listing = json.loads(subprocess.check_output([sys.executable, ROOT / "scripts/archive_jma.py",
@@ -103,7 +109,19 @@ class ArchiveDrillTests(unittest.TestCase):
             result = drill_history(db, "rain", CODE, DAY, DAY)
             self.assertEqual((result["pendingDownloads"], result["unlistedReports"]), (1, 1))
             self.assertEqual([r["issuedAt"] for r in result["bulletins"]], ["2026-11-26T15:00:00Z"])
+            self.assertNotIn("omissionTimes", result)
+            detail = drill_history(db, "rain", CODE, DAY, DAY, omission_times=True)
+            self.assertEqual(detail.pop("omissionTimes"), [
+                {"issuedAt": "2026-11-27T02:00:00+09:00", "count": 1},
+            ])
+            self.assertEqual(detail, result)
+            grouped = drill_history(db, "rain", "0123456", DAY, DAY, allow_empty=True, omission_times=True)
+            self.assertEqual(grouped.pop("omissionTimes"), [
+                {"issuedAt": "2026-11-27T00:00:00+09:00", "count": 2},
+                {"issuedAt": "2026-11-27T02:00:00+09:00", "count": 1},
+            ])
             empty = drill_history(db, "rain", "0123456", DAY, DAY, allow_empty=True)
+            self.assertEqual(grouped, empty)
             self.assertEqual(empty, {"municipality": None, "bulletins": [], "unlistedReports": 3, "pendingDownloads": 1, "retryPending": 0})
             with self.assertRaisesRegex(ValueError, "No saved rain report.*1 pending"):
                 drill_history(db, "rain", "0123456", DAY, DAY)

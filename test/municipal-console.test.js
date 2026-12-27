@@ -11,7 +11,7 @@ async function mountConsole() {
   const controls = new Map([...html.matchAll(/ id="([^"]+)"/g)].map(([, id]) =>
     [id, { replaceChildren() { this.textContent = ''; }, removeAttribute(name) { delete this[name]; } }]));
   const get = id => controls.get(id);
-  for (const id of ['follow-absent-list', 'follow-current-list']) {
+  for (const id of ['follow-absent-list', 'follow-current-list', 'follow-omissions-list']) {
     if (get(id)) get(id).replaceChildren = function (...items) { this.items = items; };
   }
   const select = {
@@ -948,4 +948,72 @@ test('clears current changes on missing-only lists, read errors, date changes an
     assert.equal(list.items.length, 0, reset);
     if (reset === 'missing') assert.equal(get('follow-absent-list').items.length, 1);
   }
+});
+
+test('omission times remain separate from saved bulletins, baseline changes and cancellations', async () => {
+  const { get, select, calls, refresh, setRows, setUnlisted, setQueue, setFollowId, issued } = await mountConsole();
+  const panel = get('follow-omissions');
+  const entries = () => get('follow-omissions-list').items.map(item => item.textContent);
+  const first = { issuedAt: '2026-11-27T19:00:00+09:00', count: 2 };
+  const last = { issuedAt: '2026-11-28T00:00:00+09:00', count: 1 };
+  setUnlisted(3);
+  setQueue({ pendingDownloads: 0, omissionTimes: [first, last] });
+  select.selectedIndex = 1;
+  select.onchange();
+  await refresh();
+  assert.equal(panel.hidden, false);
+  assert.deepEqual(entries(), ['2026-11-27 19:00:00 JST · 2 reports', '2026-11-28 00:00:00 JST · 1 report']);
+  assert.equal(select.value, issued.id);
+  assert.equal(select.options.length, 2);
+  assert.equal(get('follow-change').hidden, true);
+  panel.open = true;
+  setRows([]);
+  await refresh();
+  assert.equal(panel.open, true);
+  assert.equal(get('follow-choices').hidden, true);
+  assert.equal(entries().length, 2);
+  get('follow-baseline').onclick();
+  assert.equal(entries().length, 2);
+  setRows(null);
+  await refresh();
+  assert.equal(panel.hidden, true);
+  assert.equal(panel.open, false);
+  assert.deepEqual(entries(), []);
+  setRows([issued]);
+  await refresh();
+  assert.equal(panel.hidden, false);
+  setFollowId('replacement');
+  await refresh();
+  assert.equal(panel.hidden, true);
+  assert.deepEqual(entries(), []);
+  assert.ok(calls.every(method => method === 'GET'));
+});
+
+test('a missing or inconsistent omission breakdown never leaves misleading times on screen', async () => {
+  const { get, refresh, setUnlisted, setQueue, setRange } = await mountConsole();
+  const row = { issuedAt: '2026-11-27T11:00:00+09:00', count: 1 };
+  setUnlisted(1);
+  for (const bad of [undefined, [], [{...row, count: 2}], [{...row, count: -1}], [null],
+    [{...row, issuedAt: '2026-11-27T26:00:00+09:00'}], [{...row, issuedAt: '<img>'}]]) {
+    setQueue({ pendingDownloads: 0, omissionTimes: [row] });
+    await refresh();
+    assert.equal(get('follow-omissions').hidden, false);
+    setQueue({ pendingDownloads: 0, omissionTimes: bad });
+    await refresh();
+    assert.equal(get('follow-omissions').hidden, true);
+    assert.deepEqual(get('follow-omissions-list').items, []);
+    assert.match(get('follow-status').textContent, /1 report omitted/);
+  }
+  setQueue({ pendingDownloads: 0, omissionTimes: [row, null] });
+  await refresh();
+  assert.equal(get('follow-omissions').hidden, true);
+  setUnlisted(2);
+  setQueue({ pendingDownloads: 0, omissionTimes: [row, row] });
+  await refresh();
+  assert.equal(get('follow-omissions').hidden, true);
+  setUnlisted(1);
+  setRange('2026-11-28', '2026-11-29');
+  setQueue({ pendingDownloads: 0, omissionTimes: [row] });
+  await refresh();
+  assert.equal(get('follow-omissions').hidden, true);
 });

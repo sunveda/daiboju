@@ -920,7 +920,9 @@ test('followed municipal archive refreshes one shared snapshot and only replays 
   const { default: ready } = await import('../api/_lib/jma-nago-rain-history.json', { with: { type: 'json' } });
   const row = ready.bulletins[0];
   const cancelled = ready.bulletins.find(b => b.status === '解除');
-  let history = { municipality: null, bulletins: [], pendingDownloads: 1, unlistedReports: 0 };
+  const gaps = [{ issuedAt: '2026-11-27T13:00:00+09:00', count: 2 }];
+  let history = { municipality: null, bulletins: [], pendingDownloads: 1, unlistedReports: 2,
+    omissionTimes: [{ ...gaps[0], sourceUrl: 'private', id: 'unselectable' }] };
   let now = Date.now();
   t.mock.method(Date, 'now', () => now);
   let reads = 0;
@@ -936,7 +938,12 @@ test('followed municipal archive refreshes one shared snapshot and only replays 
     secret, scenario: 'jma-follow-municipality', bulletinId: id, followId, expectedIssue,
   }));
   const both = await Promise.all([snapshot(), snapshot()]);
-  for (const response of both) assert.equal((await response.json()).pendingDownloads, 1);
+  for (const response of both) {
+    const data = await response.json();
+    assert.equal(data.pendingDownloads, 1);
+    assert.deepEqual(data.omissionTimes, gaps);
+    assert.deepEqual(data.bulletins, []);
+  }
   assert.equal(reads, 1);
   assert.equal((await replay(row.id)).status, 400);
   history = { ...ready, bulletins: [row, cancelled], pendingDownloads: 0, unlistedReports: 0 };
