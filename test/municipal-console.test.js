@@ -950,6 +950,30 @@ test('clears current changes on missing-only lists, read errors, date changes an
   }
 });
 
+test('same-time coverage uses the exact instant and never changes a replay or the comparison', async () => {
+  const { get, select, calls, refresh, setRows, setUnlisted, setQueue, issued } = await mountConsole();
+  const entries = () => get('follow-omissions-list').items.map(item => item.textContent);
+  const row = { ...issued, issuedAt: '2026-11-27T10:00:00.1234500Z' };
+  setRows([row]);
+  await refresh();
+  get('follow-baseline').onclick();
+  select.selectedIndex = 1;
+  select.onchange();
+  const group = issuedAt => ({ issuedAt: '2026-11-27T19:00:00.' + issuedAt + '+09:00', count: 1 });
+  setUnlisted(3);
+  setQueue({ pendingDownloads: 0, omissionTimes: ['123449', '123450', '123451'].map(group) });
+  await refresh();
+  assert.deepEqual(entries().map(text => text.includes('lists this area')), [false, true, false]);
+  assert.equal(get('follow-differences').hidden, true);
+  assert.equal(select.value, row.id);
+  assert.equal(select.options.length, 2);
+  setRows([]);
+  await refresh();
+  assert.equal(entries().some(text => text.includes('lists this area')), false);
+  assert.equal(entries().length, 3);
+  assert.ok(calls.every(method => method === 'GET'));
+});
+
 test('omission times remain separate from saved bulletins, baseline changes and cancellations', async () => {
   const { get, select, calls, refresh, setRows, setUnlisted, setQueue, setFollowId, issued } = await mountConsole();
   const panel = get('follow-omissions');
@@ -962,7 +986,7 @@ test('omission times remain separate from saved bulletins, baseline changes and 
   select.onchange();
   await refresh();
   assert.equal(panel.hidden, false);
-  assert.deepEqual(entries(), ['2026-11-27 19:00:00 JST · 2 reports', '2026-11-28 00:00:00 JST · 1 report']);
+  assert.deepEqual(entries(), ['2026-11-27 19:00:00 JST · 2 reports · Another saved report lists this area', '2026-11-28 00:00:00 JST · 1 report']);
   assert.equal(select.value, issued.id);
   assert.equal(select.options.length, 2);
   assert.equal(get('follow-change').hidden, true);
@@ -994,6 +1018,7 @@ test('a missing or inconsistent omission breakdown never leaves misleading times
   const row = { issuedAt: '2026-11-27T11:00:00+09:00', count: 1 };
   setUnlisted(1);
   for (const bad of [undefined, [], [{...row, count: 2}], [{...row, count: -1}], [null],
+    [{...row, issuedAt: '2026-99-27T10:00:00+09:00'}],
     [{...row, issuedAt: '2026-11-27T26:00:00+09:00'}], [{...row, issuedAt: '<img>'}]]) {
     setQueue({ pendingDownloads: 0, omissionTimes: [row] });
     await refresh();
