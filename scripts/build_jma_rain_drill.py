@@ -162,7 +162,7 @@ def municipal_bulletin(area_code, kind, hazard, issued, digest, source):
     return row
 
 
-def project_histories(documents, hazard, jst_dates, area_code=None, *, allow_empty=False):
+def project_histories(documents, hazard, jst_dates, area_code=None, *, allow_empty=False, omissions=None):
     """Parse each report once, tracking conflicts and chronology independently for each area."""
     areas = {}
     rows = {}
@@ -178,6 +178,8 @@ def project_histories(documents, hazard, jst_dates, area_code=None, *, allow_emp
         if area_code is not None and area_code not in items:
             if jst_dates:
                 unlisted += 1
+                if omissions is not None:
+                    omissions[instant.astimezone(jst)] += 1
                 continue
             raise ValueError(f"Area {area_code} is absent from report at {issued}")
         digest = hashlib.sha256(xml).hexdigest()

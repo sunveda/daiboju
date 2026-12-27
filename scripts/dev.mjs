@@ -87,7 +87,7 @@ if (process.argv.length > 2) {
       const start = from ?? jstDate(-1);
       const end = to ?? jstDate(0);
       const { stdout } = await run('python3', [join(root, 'scripts/archive_jma.py'), 'drill-history',
-        '--allow-empty', '--', database, hazard, code, start, end], { timeout: 45000, maxBuffer: 16 * 1024 * 1024 });
+        '--allow-empty', '--omission-times', '--', database, hazard, code, start, end], { timeout: 45000, maxBuffer: 16 * 1024 * 1024 });
       return { history: JSON.parse(stdout), start, end };
     });
     console.log(`Following the local ${hazard} archive for ${code} (${from ? from + ' to ' + to : 'yesterday and today'} JST).`);

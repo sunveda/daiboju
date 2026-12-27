@@ -25,7 +25,11 @@
   #follow-position, #follow-difference, #follow-counts { margin: 0; }
   #follow-differences { border-left: 3px solid var(--ink); padding-left: 12px; }
   #follow-differences details { overflow-wrap: anywhere; }
-  #follow-differences summary { cursor: pointer; }
+  #follow-differences summary, #follow-omissions summary { cursor: pointer; }
+  #follow-omissions { margin-bottom: 12px; }
+  #follow-omissions-list { max-height: 16rem; overflow: auto; padding-left: 1.75rem; }
+  #follow-omissions-list li { font-variant-numeric: tabular-nums; text-wrap: balance; }
+  #follow-omissions-list li + li { margin-top: 6px; }
   #follow-differences ol { padding-left: 1.5rem; }
   #follow-current-list li { white-space: pre-line; word-break: keep-all; margin-top: 10px; }
   #follow-current-list li + li { border-top: 1px solid var(--line); padding-top: 10px; }
@@ -115,6 +119,11 @@
       <div class="bulletin-choice">
         <h2 id="follow-heading">Municipal archive</h2>
         <p id="follow-status" class="small muted" role="status"></p>
+        <details id="follow-omissions" class="small" hidden>
+          <summary>Show reports that omitted this area</summary>
+          <p>Other reports at the same time may list this area. An omission alone tells us nothing about cancellation or a level change.</p>
+          <ol id="follow-omissions-list" tabindex="0" aria-label="Issue times of reports omitting this municipality"></ol>
+        </details>
         <div id="follow-differences" hidden>
           <p id="follow-counts" class="small" role="status"></p>
           <details id="follow-current" class="small" hidden>
@@ -294,9 +303,41 @@ let activeFollowedReplay = null;
 // The filtered menu can skip reports, so its option positions are not archive positions.
 let intervalIndices = [];
 let followExpired = false;
+// Optional queue detail, separate from replayable issues and tab comparison history.
+function showOmissions(data) {
+  const panel = $('follow-omissions');
+  const list = $('follow-omissions-list');
+  const items = [];
+  let total = 0;
+  let previous = '';
+  if (Array.isArray(data?.omissionTimes) && data.start && data.end) {
+    for (const group of data.omissionTimes) {
+      const { issuedAt, count } = group ?? {};
+      // The archive normalizes to JST. Keep the original precision on display.
+      if (typeof issuedAt !== 'string' ||
+          !/^\d{4}-\d\d-\d\dT(?:[01]\d|2[0-3]):[0-5]\d:[0-5]\d(?:\.\d{6})?\+09:00$/.test(issuedAt) ||
+          !Number.isSafeInteger(count) || count < 1) break;
+      const day = issuedAt.slice(0, 10);
+      const stamp = issuedAt.slice(0, -6);
+      if (!Number.isFinite(Date.parse(day)) || new Date(day).toISOString().slice(0, 10) !== day ||
+          day < data.start || day > data.end || stamp <= previous) break;
+      previous = stamp;
+      total += count;
+      const item = document.createElement('li');
+      item.textContent = stamp.replace('T', ' ') + ' JST · ' + count + (count === 1 ? ' report' : ' reports');
+      items.push(item);
+    }
+  }
+  panel.hidden = !items.length || items.length !== data.omissionTimes.length ||
+    !Number.isSafeInteger(total) || total !== data.unlistedReports;
+  if (panel.hidden) panel.open = false;
+  list.replaceChildren(...(panel.hidden ? [] : items));
+}
+
 let clearFollowComparison;
 function expireFollow() {
   followExpired = true;
+  showOmissions();
   clearFollowComparison?.();
   if (activeFollowedReplay) {
     clearResults();
@@ -805,6 +846,7 @@ if (municipalFollow) {
         invalidateReplay('The previously selected bulletin is no longer available to replay.');
       }
       displayed = rows;
+      showOmissions(data);
       compareList(data.start, data.end);
       updatePosition();
       $('follow-choices').hidden = !rows.length;
@@ -826,6 +868,7 @@ if (municipalFollow) {
       forget.hidden = !interrupted;
       invalidateReplay('The previous replay was cleared because the archive could not be read.');
       displayed = [];
+      showOmissions();
       clearFollowComparison();
       select.replaceChildren();
       updatePosition();
@@ -861,6 +904,7 @@ if (municipalFollow) {
     interrupted = undefined;
     forget.hidden = true;
     displayed = [];
+    showOmissions();
     clearFollowComparison();
     select.replaceChildren();
     updatePosition();

@@ -1,6 +1,7 @@
 """Capture official JMA reports for local replay. No connection to alert delivery."""
 
 import argparse
+from collections import Counter
 import hashlib
 import json
 import math
@@ -836,7 +837,7 @@ def archived_municipal_history(db, title, area_code):
     return result
 
 
-def drill_history(db, hazard, area_code, start, end, *, allow_empty=False):
+def drill_history(db, hazard, area_code, start, end, *, allow_empty=False, omission_times=False):
     if area_code is not None and not re.fullmatch(r"[0-9]{7}", area_code):
         raise ValueError("Expected a seven-digit JMA municipal area code")
     if end < start:
@@ -851,9 +852,15 @@ def drill_history(db, hazard, area_code, start, end, *, allow_empty=False):
             histories, _ = project_histories(documents, hazard, (start, end))
             timelines = group_timelines((h["municipality"], h["bulletins"]) for h in histories)
             return {"municipalTimelines": timelines, **queue}
-        histories, unlisted = project_histories(documents, hazard, (start, end), area_code, allow_empty=allow_empty)
+        # Count each saved report, including reports from different sources at one instant.
+        omissions = Counter() if omission_times else None
+        histories, unlisted = project_histories(documents, hazard, (start, end), area_code,
+                                                allow_empty=allow_empty, omissions=omissions)
         history = histories[0] if histories else {"municipality": None, "bulletins": []}
         history["unlistedReports"] = unlisted
+        if omissions is not None:
+            history["omissionTimes"] = [{"issuedAt": issued.isoformat(), "count": count}
+                                        for issued, count in sorted(omissions.items())]
     except (ValueError, ET.ParseError) as exc:
         raise ValueError(f"{exc} ({pending} pending downloads for this product)") from exc
     return {**history, **queue}
@@ -976,6 +983,8 @@ def main():
         drill.add_argument("database")
         drill.add_argument("hazard", choices=PRODUCTS)
         if command == "drill-history":
+            drill.add_argument("--omission-times", action="store_true",
+                               help="group saved reports omitting this municipality by issue time in JST")
             drill.add_argument("--allow-empty", action="store_true", help="return an empty timeline while awaiting a matching saved bulletin")
             drill.add_argument("area_code")
         drill.add_argument("start", type=date.fromisoformat, help="first JST date (YYYY-MM-DD)")
@@ -1084,7 +1093,8 @@ def main():
                 return 0
             if args.command in ("drill-history", "drill-areas"):
                 result = drill_history(db, args.hazard, getattr(args, "area_code", None), args.start, args.end or args.start,
-                                       allow_empty=getattr(args, "allow_empty", False))
+                                       allow_empty=getattr(args, "allow_empty", False),
+                                       omission_times=getattr(args, "omission_times", False))
                 print(json.dumps(result, ensure_ascii=False))
                 return 0
             if args.command == "municipal-history":

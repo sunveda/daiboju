@@ -74,6 +74,7 @@ export function configureMunicipalFollow(hazard, areaCode, read) {
           pendingDownloads: history.pendingDownloads, retryPending: history.retryPending,
           oldestRetryAttemptMs: history.oldestRetryAttemptMs,
           unlistedReports: history.unlistedReports,
+          omissionTimes: history.omissionTimes?.map(({ issuedAt, count }) => ({ issuedAt, count })),
           bulletins: history.bulletins.map(({ id, issuedAt, status, level, previousLevel }) =>
             ({ id, issuedAt, status, level, previousLevel })) },
       };
