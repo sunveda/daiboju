@@ -1294,3 +1294,64 @@ test('one municipal snapshot can contain distinct issue times in the same millis
   }
   assert.ok(calls.every(method => method === 'GET'));
 });
+
+test('pausing automatic checks preserves selection and allows manual checks and resume', async () => {
+  const { get, calls, select, issued, updated, cancelled, refresh, setRows } = await mountConsole();
+  const pause = get('follow-pause');
+  const status = get('follow-pause-status');
+  get('follow-latest').onclick();
+  pause.onclick();
+  assert.equal(pause.textContent, 'Resume automatic refresh');
+  setRows([issued, updated]);
+  await refresh();
+  await refresh();
+  assert.equal(calls.length, 2);
+  assert.equal(select.value, 'a');
+  assert.match(get('follow-position').textContent, /1 of 1/);
+  await get('follow-refresh').onclick();
+  assert.match(get('follow-position').textContent, /1 of 2/);
+  assert.match(status.textContent, /Automatic refresh paused/);
+  setRows([issued, updated, cancelled]);
+  await refresh();
+  assert.equal(calls.length, 3);
+  await pause.onclick();
+  assert.equal(pause.textContent, 'Pause automatic refresh');
+  assert.equal(status.textContent, '');
+  assert.match(get('follow-position').textContent, /1 of 3/);
+  assert.equal(select.value, 'a');
+  await refresh();
+  assert.deepEqual(calls, Array(5).fill('GET'));
+});
+
+test('a pending read can finish across pause and resume without concurrent checks', async () => {
+  const { get, calls, issued, updated, refresh, setRows } = await mountConsole();
+  const pause = get('follow-pause');
+  let finish;
+  setRows(new Promise(resolve => { finish = resolve; }));
+  const pending = refresh();
+  pause.onclick();
+  await pause.onclick();
+  await refresh();
+  pause.onclick();
+  finish([issued, updated]);
+  await pending;
+  assert.match(get('follow-status').textContent, /2 saved/);
+  await refresh();
+  assert.deepEqual(calls, Array(3).fill('GET'));
+});
+
+test('manual refresh while paused still invalidates an expired archive', async () => {
+  const { get, calls, select, refresh, setRows } = await mountConsole();
+  const pause = get('follow-pause');
+  get('follow-latest').onclick();
+  pause.onclick();
+  setRows(new Response(null, { status: 409 }));
+  await get('follow-refresh').onclick();
+  assert.equal(select.value, '');
+  assert.equal(pause.hidden, true);
+  assert.equal(get('follow-pause-status').textContent, '');
+  assert.match(get('follow-status').textContent, /Reload/);
+  await pause.onclick();
+  await refresh();
+  assert.deepEqual(calls, Array(3).fill('GET'));
+});
