@@ -38,7 +38,10 @@ async function mountConsole() {
   let refresh, replay;
   const calls = [];
   await runInNewContext('(async () => {' + script + '\n})()', {
-    window: {}, URL, location: { href: 'https://daiboju.test/demo' }, document: { getElementById: get, querySelectorAll: () => [], createElement: tag => ({ tag }) }, AbortSignal,
+    window: {}, URL, location: { href: 'https://daiboju.test/demo' }, document: { getElementById: get, querySelectorAll: () => [], createElement: tag => ({
+      tag, append(child) { this.child = child; },
+      setAttribute(name, value) { this[name] = value; },
+    }) }, AbortSignal,
     Option: class { constructor(text, value) { this.text = text; this.value = value; } },
     setInterval(fn) { refresh = fn; },
     async fetch(url, options) {
@@ -948,6 +951,43 @@ test('clears current changes on missing-only lists, read errors, date changes an
     assert.equal(list.items.length, 0, reset);
     if (reset === 'missing') assert.equal(get('follow-absent-list').items.length, 1);
   }
+});
+
+test('an omission shortcut selects only the matching current issue and never replays it', async () => {
+  const { get, select, calls, refresh, setRows, setUnlisted, setQueue, issued, updated } = await mountConsole();
+  const items = () => get('follow-omissions-list').items;
+  setUnlisted(2);
+  setQueue({ pendingDownloads: 0, omissionTimes: [
+    { issuedAt: '2026-11-27T19:15:00+09:00', count: 1 },
+    { issuedAt: '2026-11-27T19:30:00+09:00', count: 1 },
+  ] });
+  setRows([issued, updated]);
+  await refresh();
+  assert.equal(items()[0].child, undefined);
+  const old = items()[1].child;
+  assert.equal(old['aria-label'], 'Select matching bulletin · 2026-11-27 19:30:00 JST');
+  select.selectedIndex = 1;
+  get('status').textContent = 'previous preview';
+  old.onclick();
+  assert.equal(select.value, updated.id);
+  assert.equal(select.focused, true);
+  assert.equal(get('status').textContent, '');
+  get('status').textContent = 'matching preview';
+  old.onclick();
+  assert.equal(get('status').textContent, 'matching preview');
+  setRows([issued, { ...updated, id:'revised' }]);
+  await refresh();
+  select.selectedIndex = 1;
+  old.onclick();
+  assert.equal(select.value, issued.id);
+  const current = items()[1].child;
+  current.onclick();
+  assert.equal(select.value, 'revised');
+  setRows(null);
+  await refresh();
+  current.onclick();
+  assert.equal(select.value, '');
+  assert.ok(calls.every(method => method === 'GET'));
 });
 
 test('same-time coverage uses the exact instant and never changes a replay or the comparison', async () => {
