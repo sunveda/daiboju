@@ -11,7 +11,8 @@ from contextlib import closing
 from datetime import date
 from pathlib import Path
 
-from archive_jma import BASE, FEEDS, capture, drill_history, open_archive, weather_queue_snapshot
+from archive_jma import (BASE, FEEDS, capture, drill_history, find_drill_changes, open_archive,
+                         weather_queue_snapshot)
 from build_jma_rain_drill import PRODUCTS
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -22,6 +23,30 @@ DAY = date(2026, 11, 27)
 
 
 class ArchiveDrillTests(unittest.TestCase):
+    def test_change_search_counts_areas_and_never_infers_changes_from_adjacent_rows(self):
+        rows = [
+            {"status": "発表", "previousLevel": None, "level": 2},
+            {"status": "発表", "previousLevel": None, "level": 4},
+            {"status": "継続", "previousLevel": 4, "level": 4},
+            {"status": "発表警報・注意報はなし", "previousLevel": None, "level": None},
+        ]
+        cancelled = {"status": "解除", "previousLevel": None, "level": None}
+        queue = {"pendingDownloads": 3, "retryPending": 1, "oldestRetryAttemptMs": 12345}
+        snapshot = {"municipalTimelines": [
+            {"areas": ["A", "B"], "bulletins": [*rows, cancelled]},
+            {"areas": ["C"], "bulletins": rows},
+        ], **queue}
+        for wanted in ("escalation", "downgrade"):
+            self.assertEqual(find_drill_changes(snapshot, wanted),
+                             {"change": wanted, "scannedMunicipalities": 3, "matchingMunicipalities": 0,
+                              "matchingTimelines": [], **queue})
+        for wanted in ("any", "cancellation"):
+            result = find_drill_changes(snapshot, wanted)
+            self.assertEqual(result["matchingMunicipalities"], 2)
+            self.assertEqual(result["matchingTimelines"], [
+                {"areas": ["A", "B"], "matches": [{"change": "cancellation", "bulletin": cancelled}]},
+            ])
+
     def test_retry_totals_and_documents_share_one_product_snapshot(self):
         rain = PRODUCTS["rain"][0]
         with closing(open_archive(":memory:")) as db:
@@ -84,6 +109,30 @@ class ArchiveDrillTests(unittest.TestCase):
                 self.assertEqual(len(codes), len(set(codes)))
                 self.assertGreater(len(codes), len(groups))
                 self.assertGreater(len(groups), 1)
+                self.assertNotIn("matchingTimelines", listing)
+                for wanted in ("any", "escalation", "downgrade", "cancellation"):
+                    search = json.loads(subprocess.check_output([
+                        sys.executable, ROOT / "scripts/archive_jma.py", "drill-areas", path, hazard,
+                        DAY.isoformat(), "2026-11-28", "--find-change", wanted,
+                    ]))
+                    self.assertEqual(search["scannedMunicipalities"], len(codes))
+                    found = {a["code"]: group["matches"] for group in search["matchingTimelines"]
+                             for a in group["areas"]}
+                    self.assertEqual(search["matchingMunicipalities"], len(found))
+                    self.assertEqual(search["pendingDownloads"], 0)
+                    expected_changes = (["escalation"] * (2 if hazard == "rain" else 1)
+                                        + ["downgrade", "cancellation"])
+                    expected_changes = [c for c in expected_changes if wanted in ("any", c)]
+                    self.assertEqual([m["change"] for m in found[CODE]], expected_changes)
+                    for match in found[CODE]:
+                        self.assertIn(match["bulletin"], result["bulletins"])
+                if hazard == "landslide":
+                    day_one = json.loads(subprocess.check_output([
+                        sys.executable, ROOT / "scripts/archive_jma.py", "drill-areas", path, hazard,
+                        DAY.isoformat(), "--find-change", "cancellation",
+                    ]))
+                    self.assertNotIn(CODE, [a["code"] for group in day_one["matchingTimelines"]
+                                            for a in group["areas"]])
                 with closing(open_archive(path)) as db:
                     for group in groups:
                         for area in group["areas"]:
