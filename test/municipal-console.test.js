@@ -1420,3 +1420,66 @@ test('archive failure and expiry retire saved date shortcuts', async () => {
   }
   assert.deepEqual(calls, Array(6).fill('GET'));
 });
+
+test('compares reported previous levels with adjacent saved evidence without inferring a change', async () => {
+  const { get, calls, select, issued, updated, cancelled, setRows, refresh } = await mountConsole();
+  const jump = get('follow-next-mismatch');
+  const detail = get('follow-mismatch');
+  const earlier = { ...issued, previousLevel: 5, issuedAt: '2026-11-27T10:00:00.123456Z' };
+  const steady = { ...updated, previousLevel: 4 };
+  const end = { ...cancelled, previousLevel: 2 };
+  const after = { ...issued, id: 'after', issuedAt: '2026-11-27T12:00:00Z', previousLevel: 5 };
+  setRows([earlier, steady, end, after]);
+  await refresh();
+  assert.equal(select.value, '');
+  assert.equal(detail.hidden, true);
+  assert.match(jump.textContent, /2 total/);
+  get('s1').textContent = 'prior preview';
+  jump.onclick();
+  assert.equal(select.value, 'update');
+  assert.equal(select.focused, true);
+  assert.equal(get('s1').textContent, '');
+  assert.match(detail.textContent, /previous level 4.*level 3 at 2026-11-27 19:00:00.123456 JST/);
+  assert.doesNotMatch(get('follow-position').textContent, /→/);
+  jump.onclick();
+  assert.equal(select.value, 'b');
+  assert.match(detail.textContent, /previous level 2.*level 4 at/);
+  jump.onclick();
+  assert.equal(select.value, 'update');
+  const late = { ...updated, id: 'late', issuedAt: '2026-11-27T10:15:00Z', previousLevel: 3 };
+  setRows([earlier, late, steady, end, after]);
+  await refresh();
+  assert.equal(select.value, 'update');
+  assert.equal(detail.hidden, true);
+  assert.equal(detail.textContent, '');
+  assert.equal(jump.textContent, 'Select previous-level mismatch');
+  jump.onclick();
+  assert.equal(select.value, 'b');
+  assert.equal(jump.hidden, true);
+  get('follow-next').onclick();
+  assert.equal(select.value, 'after');
+  assert.equal(detail.hidden, true);
+  assert.equal(jump.hidden, false);
+  assert.deepEqual(calls, Array(4).fill('GET'));
+});
+
+test('an absent previous level, read failure or reader change retires mismatch navigation', async () => {
+  const { get, calls, select, issued, updated, setRows, refresh } = await mountConsole();
+  const jump = get('follow-next-mismatch');
+  const detail = get('follow-mismatch');
+  for (const replacement of [[issued, updated], [issued, { ...updated, previousLevel: null }], null,
+    new Response(null, { status: 409 })]) {
+    setRows([issued, { ...updated, previousLevel: 2 }]);
+    await refresh();
+    jump.onclick();
+    assert.equal(detail.hidden, false);
+    setRows(replacement);
+    await refresh();
+    assert.equal(jump.hidden, true);
+    assert.equal(detail.hidden, true);
+    assert.equal(detail.textContent, '');
+    jump.onclick();
+    assert.equal(select.value, '');
+  }
+  assert.deepEqual(calls, Array(10).fill('GET'));
+});

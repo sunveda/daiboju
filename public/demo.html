@@ -152,9 +152,11 @@
             <button id="follow-first" type="button" class="btn ghost" disabled>Select first bulletin on date</button>
           </div>
           <label for="follow-bulletin">Saved municipal bulletin</label>
-          <select id="follow-bulletin" aria-describedby="follow-position follow-difference"></select>
+          <select id="follow-bulletin" aria-describedby="follow-position follow-difference follow-mismatch"></select>
           <p id="follow-position" class="small muted" role="status"></p>
           <p id="follow-difference" class="small" hidden></p>
+          <p id="follow-mismatch" class="small" role="status" hidden></p>
+          <button id="follow-next-mismatch" type="button" class="btn ghost" hidden></button>
           <div id="follow-navigation" hidden>
             <button id="follow-previous" type="button" class="btn ghost" hidden>Previous bulletin</button>
             <button id="follow-next" type="button" class="btn ghost" hidden>Next bulletin</button>
@@ -451,6 +453,9 @@ function expireFollow() {
   }
   $('follow-bulletin').replaceChildren();
   $('follow-position').textContent = '';
+  $('follow-mismatch').textContent = '';
+  $('follow-mismatch').hidden = true;
+  $('follow-next-mismatch').hidden = true;
   $('follow-choices').hidden = true;
   $('follow-refresh').hidden = true;
   $('follow-pause').hidden = true;
@@ -902,6 +907,38 @@ if (municipalFollow) {
     (displayed.length ? select : $('follow-refresh')).focus();
   };
 
+  const mismatch = $('follow-mismatch');
+  const nextMismatch = $('follow-next-mismatch');
+  let differences = [];
+  function comparePreviousLevels() {
+    differences = [];
+    // Only compare two supplied numbers. Never fill a missing previous level
+    // from a neighbor, or treat a missing row as a cancellation.
+    for (let i = 1; i < displayed.length; i++) {
+      const earlier = displayed[i - 1].level;
+      const reported = displayed[i].previousLevel;
+      if (Number.isInteger(earlier) && Number.isInteger(reported) && earlier !== reported)
+        differences.push(i + 1); // The selector has a placeholder at index zero.
+    }
+  }
+  function showMismatch(current) {
+    const selected = differences.includes(current);
+    mismatch.hidden = !selected;
+    mismatch.textContent = selected
+      ? 'This report lists previous level ' + displayed[current - 1].previousLevel +
+        '. The preceding saved bulletin shows level ' + displayed[current - 2].level +
+        ' at ' + exactJst(displayed[current - 2].issuedAt) + '. The archive may be incomplete.'
+      : '';
+    nextMismatch.hidden = !differences.length || (selected && differences.length === 1);
+    nextMismatch.textContent = differences.length > 1
+      ? 'Next previous-level mismatch (' + differences.length + ' total)'
+      : 'Select previous-level mismatch';
+  }
+  nextMismatch.onclick = () => {
+    if (followExpired || nextMismatch.hidden) return;
+    selectSaved(differences.find(index => index > select.selectedIndex) ?? differences[0]);
+  };
+
   const position = $('follow-position');
   // The local archive returns unique issue times in chronological order.
   function updatePosition() {
@@ -909,6 +946,7 @@ if (municipalFollow) {
     const count = select.options.length - 1;
     const current = select.selectedIndex;
     const newer = count - current;
+    showMismatch(current);
     previousButton.hidden = current <= 1;
     nextButton.hidden = current < 1 || newer < 1;
     previousChangeButton.hidden = changeIndex(-1) < 1;
@@ -969,6 +1007,7 @@ if (municipalFollow) {
         invalidateReplay('The previously selected bulletin is no longer available to replay.');
       }
       displayed = rows;
+      comparePreviousLevels();
       showOmissions(data, match => {
         // A detached shortcut must never select a revised or reordered snapshot.
         if (followExpired || displayed !== rows) return;
@@ -998,6 +1037,7 @@ if (municipalFollow) {
       forget.hidden = !interrupted;
       invalidateReplay('The previous replay was cleared because the archive could not be read.');
       displayed = [];
+      differences = [];
       showSavedDays();
       showOmissions();
       clearFollowComparison();
@@ -1046,6 +1086,7 @@ if (municipalFollow) {
     interrupted = undefined;
     forget.hidden = true;
     displayed = [];
+    differences = [];
     showSavedDays();
     showOmissions();
     clearFollowComparison();
