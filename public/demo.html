@@ -122,7 +122,7 @@
         <p id="follow-status" class="small muted" role="status"></p>
         <details id="follow-omissions" class="small" hidden>
           <summary>Show reports that omitted this area</summary>
-          <p>Select a matching bulletin to inspect it without replaying it. An omission alone tells us nothing about cancellation or a level change.</p>
+          <p>Select a matching bulletin to inspect it without replaying it. If none matches, you can inspect the nearest earlier or later saved entry for this area. An omission alone tells us nothing about cancellation or a level change.</p>
           <label><input type="checkbox" id="follow-unmatched"> Only show times without a matching saved bulletin</label>
           <p id="follow-omission-counts" role="status"></p>
           <ol id="follow-omissions-list" tabindex="0" aria-label="Issue times of reports omitting this municipality"></ol>
@@ -315,6 +315,11 @@ function issueInstant(value) {
 }
 
 // Optional queue detail, separate from replayable issues and tab comparison history.
+function exactJst(value) {
+  const local = new Date(Date.parse(value) + 9 * 3600000).toISOString().slice(0, 19);
+  const fraction = /\.[0-9]+/.exec(value)?.[0] ?? '';
+  return local.replace('T', ' ') + fraction + ' JST';
+}
 const omissionTargets = new WeakMap();
 function showOmissions(data, choose) {
   const focused = omissionTargets.get(document.activeElement);
@@ -329,7 +334,9 @@ function showOmissions(data, choose) {
   let total = 0;
   let previous = '';
   if (Array.isArray(data?.omissionTimes) && data.start && data.end) {
-    const listed = new Map(data.bulletins.map(row => [issueInstant(row.issuedAt), row]));
+    // Both lists are validated in ascending order. Walk each one only once.
+    const listed = data.bulletins.map(row => ({ instant: issueInstant(row.issuedAt), row }));
+    let cursor = 0;
     for (const group of data.omissionTimes) {
       const { issuedAt, count } = group ?? {};
       // The archive normalizes to JST. Keep the original precision on display.
@@ -346,19 +353,32 @@ function showOmissions(data, choose) {
       total += count;
       const item = document.createElement('li');
       item.textContent = stamp.replace('T', ' ') + ' JST · ' + count + (count === 1 ? ' report' : ' reports');
-      const match = listed.get(instant);
-      if (match) {
-        item.textContent += ' · Another saved report lists this area';
+      while (cursor < listed.length && listed[cursor].instant < instant) cursor++;
+      function shortcut(row, kind) {
+        if (!row) return;
+        const label = 'Select ' + kind + ' bulletin';
+        const origin = stamp.replace('T', ' ') + ' JST';
         const jump = document.createElement('button');
         jump.type = 'button';
         jump.className = 'btn ghost';
-        jump.textContent = 'Select matching bulletin';
-        jump.setAttribute('aria-label', jump.textContent + ' · ' + stamp.replace('T', ' ') + ' JST');
-        jump.onclick = () => choose(match);
-        omissionTargets.set(jump, match);
-        if (sameIssue(focused, match)) replacement = jump;
+        jump.textContent = kind === 'matching' ? label : label + ' · ' + exactJst(row.issuedAt);
+        jump.setAttribute('aria-label', jump.textContent + (kind === 'matching' ? ' · ' : ' · omission at ') + origin);
+        jump.onclick = () => choose(row);
+        // Adjacent omissions can lead to the same saved entry. Restore only
+        // the original shortcut, including its source time and direction.
+        const exact = kind === 'matching';
+        omissionTargets.set(jump, { instant, kind, row });
+        if (focused?.instant === instant && focused.kind === kind && sameIssue(focused.row, row)) {
+          replacement = { jump, exact };
+        }
         item.append(jump);
+      }
+      if (listed[cursor]?.instant === instant) {
+        item.textContent += ' · Another saved report lists this area';
+        shortcut(listed[cursor].row, 'matching');
       } else {
+        shortcut(listed[cursor - 1]?.row, 'earlier');
+        shortcut(listed[cursor]?.row, 'later');
         unmatched.push(item);
         unmatchedReports += count;
       }
@@ -389,8 +409,9 @@ function showOmissions(data, choose) {
     showTimes();
   }
   if (focused && !followExpired) {
-    if (!panel.hidden && !filter.checked && replacement) replacement.focus({ preventScroll: true });
-    else $('follow-refresh').focus();
+    if (!panel.hidden && replacement && (!filter.checked || !replacement.exact)) {
+      replacement.jump.focus({ preventScroll: true });
+    } else $('follow-refresh').focus();
   }
 }
 

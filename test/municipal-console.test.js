@@ -39,7 +39,7 @@ async function mountConsole() {
   const calls = [];
   await runInNewContext('(async () => {' + script + '\n})()', {
     window: {}, URL, location: { href: 'https://daiboju.test/demo' }, document: { getElementById: get, querySelectorAll: () => [], createElement: tag => ({
-      tag, append(child) { this.child = child; },
+      tag, children: [], append(child) { this.child = child; this.children.push(child); },
       setAttribute(name, value) { this[name] = value; },
     }) }, AbortSignal,
     Option: class { constructor(text, value) { this.text = text; this.value = value; } },
@@ -963,7 +963,8 @@ test('an omission shortcut selects only the matching current issue and never rep
   ] });
   setRows([issued, updated]);
   await refresh();
-  assert.equal(items()[0].child, undefined);
+  assert.equal(items()[0].children.length, 2);
+  assert.ok(items()[0].children.every(button => !button.textContent.includes('matching')));
   const old = items()[1].child;
   assert.equal(old['aria-label'], 'Select matching bulletin · 2026-11-27 19:30:00 JST');
   select.selectedIndex = 1;
@@ -1130,4 +1131,57 @@ test('a missing or inconsistent omission breakdown never leaves misleading times
   setQueue({ pendingDownloads: 0, omissionTimes: [row] });
   await refresh();
   assert.equal(get('follow-omissions').hidden, true);
+});
+
+test('unmatched times inspect nearest listed neighbors in either direction without replaying', async () => {
+  const { get, select, calls, refresh, setRows, setUnlisted, setQueue, issued, updated, cancelled } = await mountConsole();
+  const list = () => get('follow-omissions-list').items;
+  const stamps = ['18:59:59', '19:00:00.000001', '19:29:59.999999', '19:30:00', '20:00:01'];
+  setUnlisted(stamps.length);
+  setQueue({ pendingDownloads: 0, omissionTimes: stamps.map(t => ({
+    issuedAt: '2026-11-27T' + t + '+09:00', count: 1,
+  })) });
+  setRows([issued, updated, cancelled]);
+  await refresh();
+  assert.equal(select.value, '');
+  const choices = item => Array.from(item.children, button => button.textContent.split(' · ')[0]);
+  assert.deepEqual(Array.from(list(), choices), [
+    ['Select later bulletin'],
+    ['Select earlier bulletin', 'Select later bulletin'],
+    ['Select earlier bulletin', 'Select later bulletin'],
+    ['Select matching bulletin'],
+    ['Select earlier bulletin'],
+  ]);
+  const filter = get('follow-unmatched');
+  filter.checked = true;
+  filter.onchange();
+  assert.equal(list().length, 4);
+  const [before, after] = list()[1].children;
+  assert.equal(before.textContent, 'Select earlier bulletin · 2026-11-27 19:00:00 JST');
+  assert.equal(after.textContent, 'Select later bulletin · 2026-11-27 19:30:00 JST');
+  assert.match(before['aria-label'], /omission at 2026-11-27 19:00:00.000001 JST/);
+  assert.notEqual(after['aria-label'], list()[2].children[1]['aria-label']);
+  const requests = calls.length;
+  after.onclick();
+  assert.equal(select.value, updated.id);
+  get('status').textContent = 'preview';
+  list()[2].children[1].onclick();
+  assert.equal(get('status').textContent, 'preview');
+  before.onclick();
+  assert.equal(select.value, issued.id);
+  assert.equal(get('status').textContent, '');
+  list()[3].children[0].onclick();
+  assert.equal(select.value, cancelled.id);
+  assert.equal(calls.length, requests);
+  setRows([issued, cancelled]);
+  await refresh();
+  after.onclick();
+  assert.equal(select.value, cancelled.id);
+  list()[0].children[0].onclick();
+  assert.equal(select.value, issued.id);
+  setRows([]);
+  await refresh();
+  assert.ok(list().every(item => !item.children.length));
+  assert.equal(select.value, '');
+  assert.ok(calls.every(method => method === 'GET'));
 });
