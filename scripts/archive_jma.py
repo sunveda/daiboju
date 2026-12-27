@@ -837,6 +837,37 @@ def archived_municipal_history(db, title, area_code):
     return result
 
 
+def reported_change(row):
+    """Use only the evidence in one validated bulletin, never its neighbors."""
+    if row["status"] == "解除":
+        return "cancellation"
+    before, after = row["previousLevel"], row["level"]
+    if type(before) is not int or type(after) is not int or before == after:
+        return None
+    return "escalation" if after > before else "downgrade"
+
+
+def find_drill_changes(snapshot, wanted):
+    """Keep the same municipality groups, report identities and product queue snapshot."""
+    groups = []
+    scanned = matched = 0
+    for timeline in snapshot["municipalTimelines"]:
+        areas = timeline["areas"]
+        scanned += len(areas)
+        changes = []
+        for row in timeline["bulletins"]:
+            change = reported_change(row)
+            if change and wanted in ("any", change):
+                changes.append({"change": change, "bulletin": row})
+        if changes:
+            matched += len(areas)
+            groups.append({"areas": areas, "matches": changes})
+    queue = {k: snapshot[k] for k in ("pendingDownloads", "retryPending", "oldestRetryAttemptMs")
+             if k in snapshot}
+    return {"change": wanted, "scannedMunicipalities": scanned, "matchingMunicipalities": matched,
+            "matchingTimelines": groups, **queue}
+
+
 def drill_history(db, hazard, area_code, start, end, *, allow_empty=False, omission_times=False):
     if area_code is not None and not re.fullmatch(r"[0-9]{7}", area_code):
         raise ValueError("Expected a seven-digit JMA municipal area code")
@@ -987,6 +1018,9 @@ def main():
                                help="group saved reports omitting this municipality by issue time in JST")
             drill.add_argument("--allow-empty", action="store_true", help="return an empty timeline while awaiting a matching saved bulletin")
             drill.add_argument("area_code")
+        else:
+            drill.add_argument("--find-change", choices=("any", "escalation", "downgrade", "cancellation"),
+                               help="list only explicitly reported level changes or cancellations for drill selection")
         drill.add_argument("start", type=date.fromisoformat, help="first JST date (YYYY-MM-DD)")
         drill.add_argument("end", type=date.fromisoformat, nargs="?", help="last JST date (inclusive, defaults to first)")
     args = parser.parse_args()
@@ -1095,6 +1129,8 @@ def main():
                 result = drill_history(db, args.hazard, getattr(args, "area_code", None), args.start, args.end or args.start,
                                        allow_empty=getattr(args, "allow_empty", False),
                                        omission_times=getattr(args, "omission_times", False))
+                if args.command == "drill-areas" and args.find_change:
+                    result = find_drill_changes(result, args.find_change)
                 print(json.dumps(result, ensure_ascii=False))
                 return 0
             if args.command == "municipal-history":
