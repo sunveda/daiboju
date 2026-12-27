@@ -123,6 +123,8 @@
         <details id="follow-omissions" class="small" hidden>
           <summary>Show reports that omitted this area</summary>
           <p>Select a matching bulletin to inspect it without replaying it. An omission alone tells us nothing about cancellation or a level change.</p>
+          <label><input type="checkbox" id="follow-unmatched"> Only show times without a matching saved bulletin</label>
+          <p id="follow-omission-counts" role="status"></p>
           <ol id="follow-omissions-list" tabindex="0" aria-label="Issue times of reports omitting this municipality"></ol>
         </details>
         <div id="follow-differences" hidden>
@@ -319,6 +321,10 @@ function showOmissions(data, choose) {
   let replacement;
   const panel = $('follow-omissions');
   const list = $('follow-omissions-list');
+  const filter = $('follow-unmatched');
+  const counts = $('follow-omission-counts');
+  const unmatched = [];
+  let unmatchedReports = 0;
   const items = [];
   let total = 0;
   let previous = '';
@@ -352,16 +358,38 @@ function showOmissions(data, choose) {
         omissionTargets.set(jump, match);
         if (sameIssue(focused, match)) replacement = jump;
         item.append(jump);
+      } else {
+        unmatched.push(item);
+        unmatchedReports += count;
       }
       items.push(item);
     }
   }
   panel.hidden = !items.length || items.length !== data.omissionTimes.length ||
     !Number.isSafeInteger(total) || total !== data.unlistedReports;
-  if (panel.hidden) panel.open = false;
-  list.replaceChildren(...(panel.hidden ? [] : items));
+  if (panel.hidden) {
+    panel.open = false;
+    filter.checked = false;
+    filter.onchange = null;
+    counts.textContent = '';
+    list.replaceChildren();
+    list.hidden = true;
+  } else {
+    function showTimes() {
+      const shown = filter.checked ? unmatched : items;
+      const reports = filter.checked ? unmatchedReports : total;
+      const text = 'Showing ' + shown.length + ' of ' + items.length +
+        (items.length === 1 ? ' issue time · ' : ' issue times · ') +
+        reports + ' of ' + total + (total === 1 ? ' report' : ' reports');
+      if (counts.textContent !== text) counts.textContent = text;
+      list.replaceChildren(...shown);
+      list.hidden = !shown.length;
+    }
+    filter.onchange = showTimes;
+    showTimes();
+  }
   if (focused && !followExpired) {
-    if (!panel.hidden && replacement) replacement.focus({ preventScroll: true });
+    if (!panel.hidden && !filter.checked && replacement) replacement.focus({ preventScroll: true });
     else $('follow-refresh').focus();
   }
 }

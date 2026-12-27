@@ -990,6 +990,55 @@ test('an omission shortcut selects only the matching current issue and never rep
   assert.ok(calls.every(method => method === 'GET'));
 });
 
+test('filtering unmatched times counts reports separately, follows refresh and clears on invalid data', async () => {
+  const { get, select, calls, refresh, setRows, setUnlisted, setQueue, issued, updated } = await mountConsole();
+  const filter = get('follow-unmatched');
+  const counts = get('follow-omission-counts');
+  const list = get('follow-omissions-list');
+  const first = { issuedAt: '2026-11-27T19:00:00+09:00', count: 3 };
+  const last = { issuedAt: '2026-11-27T19:30:00+09:00', count: 2 };
+  setUnlisted(5);
+  setQueue({ pendingDownloads: 0, omissionTimes: [first, last] });
+  await refresh();
+  select.selectedIndex = 1;
+  select.onchange();
+  const before = calls.length;
+  assert.equal(counts.textContent, 'Showing 2 of 2 issue times · 5 of 5 reports');
+  filter.checked = true;
+  filter.onchange();
+  assert.equal(calls.length, before);
+  assert.equal(select.value, issued.id);
+  assert.equal(list.items.length, 1);
+  assert.match(list.items[0].textContent, /19:30/);
+  assert.equal(counts.textContent, 'Showing 1 of 2 issue times · 2 of 5 reports');
+  setRows([issued, updated]);
+  await refresh();
+  assert.equal(list.hidden, true);
+  assert.equal(list.items.length, 0);
+  assert.match(counts.textContent, /Showing 0 of 2 issue times · 0 of 5 reports/);
+  assert.equal(select.value, issued.id);
+  setRows([updated]);
+  await refresh();
+  assert.equal(list.hidden, false);
+  assert.equal(counts.textContent, 'Showing 1 of 2 issue times · 3 of 5 reports');
+  filter.checked = false;
+  filter.onchange();
+  assert.equal(list.items.length, 2);
+  filter.checked = true;
+  filter.onchange();
+  setUnlisted(6);
+  await refresh();
+  assert.equal(filter.checked, false);
+  assert.equal(filter.onchange, null);
+  assert.equal(counts.textContent, '');
+  assert.equal(list.items.length, 0);
+  setUnlisted(1);
+  setQueue({ pendingDownloads: 0, omissionTimes: [{ ...last, count: 1 }] });
+  await refresh();
+  assert.equal(counts.textContent, 'Showing 1 of 1 issue time · 1 of 1 report');
+  assert.ok(calls.every(method => method === 'GET'));
+});
+
 test('same-time coverage uses the exact instant and never changes a replay or the comparison', async () => {
   const { get, select, calls, refresh, setRows, setUnlisted, setQueue, issued } = await mountConsole();
   const entries = () => get('follow-omissions-list').items.map(item => item.textContent);
