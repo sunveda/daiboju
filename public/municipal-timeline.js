@@ -14,12 +14,20 @@ function validMunicipalStatus({ status, level, previousLevel }) {
   return !!pair && level === pair[1] && (previousLevel == null || previousLevel === pair[0]);
 }
 
+// Use the offset to compare whole seconds. Preserve fractional digits separately
+// because Date.parse alone would collapse distinct microsecond archive entries.
+export function issueInstant(value) {
+  const fraction = /\.([0-9]+)/.exec(value)?.[1] ?? '';
+  const second = value.replace(/\.[0-9]+/, '');
+  return new Date(second).toISOString().slice(0, -5) + '.' + fraction.replace(/0+$/, '');
+}
+
 // A second row can make an otherwise unchanged selection ambiguous between
 // browsing and replay. Validate the entire reader result before indexing it.
 export function checkMunicipalTimeline(rows) {
   if (!Array.isArray(rows)) throw new Error('Missing bulletin list');
   const ids = new Set();
-  let lastTime = -Infinity;
+  let lastTime = '';
   for (const row of rows) {
     if (!validMunicipalStatus(row)) throw new Error('Invalid municipal status or level');
     const { id, issuedAt } = row;
@@ -27,9 +35,14 @@ export function checkMunicipalTimeline(rows) {
       throw new Error('Missing or duplicate municipal bulletin ID');
     const date = typeof issuedAt === 'string' &&
       /^(\d{4}-\d{2}-\d{2})T(?:[01]\d|2[0-3]):\d{2}(?::\d{2}(?:\.\d+)?)?(?:Z|[+-]\d{2}:?\d{2})$/.exec(issuedAt);
-    const time = date && Date.parse(issuedAt);
     // Date.parse normalizes some impossible dates into the following month.
-    if (!Number.isFinite(time) || new Date(date[1]).toISOString().slice(0, 10) !== date[1] || time <= lastTime)
+    if (!date || !Number.isFinite(Date.parse(issuedAt)) ||
+        new Date(date[1]).toISOString().slice(0, 10) !== date[1])
+      throw new Error('Invalid municipal issue time');
+    // Fixed-width UTC seconds followed by the significant fractional digits
+    // sort chronologically. Equal instants with different offsets stay tied.
+    const time = issueInstant(issuedAt);
+    if (!/^\d{4}-/.test(time) || time <= lastTime)
       throw new Error('Invalid or out-of-order municipal issue time');
     ids.add(id);
     lastTime = time;

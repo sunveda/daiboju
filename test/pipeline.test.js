@@ -1241,3 +1241,20 @@ test('volcano archive binds the report and municipality to a single local load w
   local.configureVolcanoArchive(snapshot);
   assert.equal((await request()).status, 409);
 });
+
+test('the local reader preserves distinct issue times in the same millisecond', async () => {
+  const local = await import('../api/drill.js?municipal-precision');
+  const { default: history } = await import('../api/_lib/jma-nago-rain-history.json', { with: { type: 'json' } });
+  const [first, second] = history.bulletins;
+  const bulletins = [
+    { ...first, issuedAt: '2026-11-26T17:00:00.999998Z' },
+    { ...second, issuedAt: '2026-11-27T02:00:00.999999+09:00' },
+  ];
+  local.configureMunicipalFollow('rain', history.municipality.code, async () => ({
+    history: { ...history, bulletins }, start: '2026-11-27', end: '2026-11-28',
+  }));
+  const response = await local.GET(get('/api/drill?follow=municipal'));
+  assert.equal(response.status, 200);
+  const data = await response.json();
+  assert.deepEqual(data.bulletins.map(row => row.issuedAt), bulletins.map(row => row.issuedAt));
+});
