@@ -1272,3 +1272,25 @@ test('refresh distinguishes separate issue instants within one millisecond from 
   assert.equal(select.value, '');
   assert.ok(calls.every(method => method === 'GET'));
 });
+
+test('one municipal snapshot can contain distinct issue times in the same millisecond', async () => {
+  const { get, calls, select, issued, updated, refresh, setRows } = await mountConsole();
+  const first = { ...issued, issuedAt: '2026-11-27T10:00:00.123449Z' };
+  const next = { ...updated, issuedAt: '2026-11-27T19:00:00.12345+09:00' };
+  setRows([first, next]);
+  await refresh();
+  assert.equal(select.options.length, 3);
+  assert.match(select.options[1].text, /19:00:00\.123449 JST/);
+  assert.match(select.options[2].text, /19:00:00\.12345 JST/);
+  get('follow-latest').onclick();
+  assert.equal(select.value, next.id);
+  get('follow-previous').onclick();
+  assert.equal(select.value, first.id);
+  for (const issuedAt of ['2026-11-27T05:00:00.1234490-05:00', '2026-11-27T10:00:00.123448Z']) {
+    setRows([first, { ...next, issuedAt }]);
+    await refresh();
+    assert.equal(select.options.length, 0);
+    assert.equal(get('follow-choices').hidden, true);
+  }
+  assert.ok(calls.every(method => method === 'GET'));
+});

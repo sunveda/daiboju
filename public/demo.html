@@ -241,7 +241,7 @@
 </main>
 
 <script type="module">
-import { checkMunicipalTimeline } from './municipal-timeline.js';
+import { checkMunicipalTimeline, issueInstant } from './municipal-timeline.js';
 
 const $ = (id) => document.getElementById(id);
 const API = window.DAIBOJU_API || '';
@@ -308,17 +308,9 @@ let activeFollowedReplay = null;
 // The filtered menu can skip reports, so its option positions are not archive positions.
 let intervalIndices = [];
 let followExpired = false;
-// Use the offset to compare whole seconds. Preserve fractional digits separately
-// because Date.parse alone would collapse distinct microsecond archive entries.
-function issueInstant(value) {
-  const fraction = /\.([0-9]+)/.exec(value)?.[1] ?? '';
-  const second = value.replace(/\.[0-9]+/, '');
-  return new Date(second).toISOString().slice(0, -5) + '.' + fraction.replace(/0+$/, '');
-}
-
 // Optional queue detail, separate from replayable issues and tab comparison history.
 function exactJst(value) {
-  const local = new Date(Date.parse(value) + 9 * 3600000).toISOString().slice(0, 19);
+  const local = new Date(Date.parse(value.replace(/\.[0-9]+/, '')) + 9 * 3600000).toISOString().slice(0, 19);
   const fraction = /\.[0-9]+/.exec(value)?.[0] ?? '';
   return local.replace('T', ' ') + fraction + ' JST';
 }
