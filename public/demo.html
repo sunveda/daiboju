@@ -119,6 +119,7 @@
     <div id="follow-archive" class="scen" hidden>
       <div class="bulletin-choice">
         <h2 id="follow-heading">Municipal archive</h2>
+        <div id="follow-pause-status" class="small" role="status"></div>
         <p id="follow-status" class="small muted" role="status"></p>
         <details id="follow-omissions" class="small" hidden>
           <summary>Show reports that omitted this area</summary>
@@ -158,6 +159,7 @@
         </div>
         <button id="follow-forget" type="button" class="btn ghost" hidden>Forget previous selection</button>
         <button id="follow-refresh" class="btn ghost">Refresh saved bulletins</button>
+        <button id="follow-pause" type="button" class="btn ghost" aria-describedby="follow-pause-status">Pause automatic refresh</button>
       </div>
     </div>
     <div class="scen" id="scen"></div>
@@ -422,6 +424,8 @@ function expireFollow() {
   $('follow-position').textContent = '';
   $('follow-choices').hidden = true;
   $('follow-refresh').hidden = true;
+  $('follow-pause').hidden = true;
+  $('follow-pause-status').textContent = '';
   $('follow-forget').hidden = true;
   $('follow-status').textContent = 'Municipal archive changed. Reload the drill console before selecting another bulletin.';
 }
@@ -1019,7 +1023,18 @@ if (municipalFollow) {
     }, { issue, discardReplay });
   };
   refresh();
-  setInterval(refresh, 60000);
+  let paused = false;
+  const pause = $('follow-pause');
+  pause.onclick = () => {
+    if (followExpired) return;
+    paused = !paused;
+    pause.textContent = paused ? 'Resume automatic refresh' : 'Pause automatic refresh';
+    $('follow-pause-status').textContent = paused
+      ? 'Automatic refresh paused. A check in progress can still finish. Use Refresh saved bulletins to check for changes.'
+      : '';
+    if (!paused) return refresh();
+  };
+  setInterval(() => { if (!paused) return refresh(); }, 60000);
 }
 for (const [key, label] of Object.entries(scenarios)) {
   const b = Object.assign(document.createElement('button'), { className: 'btn' + (key === 'p2p-latest' ? ' ghost' : ' signal'), type: 'button', textContent: label });
