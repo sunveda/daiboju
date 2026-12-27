@@ -303,6 +303,14 @@ let activeFollowedReplay = null;
 // The filtered menu can skip reports, so its option positions are not archive positions.
 let intervalIndices = [];
 let followExpired = false;
+// Use the offset to compare whole seconds. Preserve fractional digits separately
+// because Date.parse alone would collapse distinct microsecond archive entries.
+function issueInstant(value) {
+  const fraction = /\.([0-9]+)/.exec(value)?.[1] ?? '';
+  const second = value.replace(/\.[0-9]+/, '');
+  return new Date(second).toISOString().slice(0, -5) + '.' + fraction.replace(/0+$/, '');
+}
+
 // Optional queue detail, separate from replayable issues and tab comparison history.
 function showOmissions(data) {
   const panel = $('follow-omissions');
@@ -311,6 +319,7 @@ function showOmissions(data) {
   let total = 0;
   let previous = '';
   if (Array.isArray(data?.omissionTimes) && data.start && data.end) {
+    const listed = new Set(data.bulletins.map(row => issueInstant(row.issuedAt)));
     for (const group of data.omissionTimes) {
       const { issuedAt, count } = group ?? {};
       // The archive normalizes to JST. Keep the original precision on display.
@@ -320,11 +329,14 @@ function showOmissions(data) {
       const day = issuedAt.slice(0, 10);
       const stamp = issuedAt.slice(0, -6);
       if (!Number.isFinite(Date.parse(day)) || new Date(day).toISOString().slice(0, 10) !== day ||
-          day < data.start || day > data.end || stamp <= previous) break;
-      previous = stamp;
+          day < data.start || day > data.end) break;
+      const instant = issueInstant(issuedAt);
+      if (instant <= previous) break;
+      previous = instant;
       total += count;
       const item = document.createElement('li');
       item.textContent = stamp.replace('T', ' ') + ' JST · ' + count + (count === 1 ? ' report' : ' reports');
+      if (listed.has(instant)) item.textContent += ' · Another saved report lists this area';
       items.push(item);
     }
   }
