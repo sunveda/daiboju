@@ -663,6 +663,61 @@ test('cycles reported changes by kind without inferring missing levels or replay
   assert.ok(calls.every(method => method === 'GET'));
 });
 
+test('checks exact changes bytes locally and ignores superseded reads and revised archives', async () => {
+  let blob;
+  const download = {
+    urls: { createObjectURL(value) { blob = value; return 'blob:local'; } },
+    link: { click() {} }, schedule() {},
+  };
+  const { get, calls, select, setRows, issued, cancelled, refresh } = await mountConsole(undefined, download);
+  const picker = get('follow-change-file');
+  const result = get('follow-change-result');
+  const check = file => {
+    picker.files = [file];
+    return picker.onchange();
+  };
+  setRows([issued, cancelled]);
+  await refresh();
+  select.value = issued.id;
+  get('follow-save-movements').onclick();
+  await check(blob);
+  assert.match(result.textContent, /Exact match/);
+  assert.equal(picker.value, '');
+  await refresh();
+  assert.match(result.textContent, /Exact match/);
+  const bytes = new Uint8Array(await blob.arrayBuffer());
+  bytes[bytes.length - 1] = 32;
+  await check(new Blob([bytes]));
+  assert.match(result.textContent, /Different/);
+  let opened = false;
+  await check({ size: blob.size + 1, arrayBuffer() { opened = true; } });
+  assert.equal(opened, false);
+  assert.match(result.textContent, /Different/);
+  await check({ size: blob.size, arrayBuffer() { throw Error('private'); } });
+  assert.equal(result.textContent, 'Cannot check this file. Try again.');
+  let finish;
+  const slow = () => check({ size: blob.size, arrayBuffer: () => new Promise(resolve => { finish = resolve; }) });
+  const first = slow();
+  await check(new Blob([bytes]));
+  finish(await blob.arrayBuffer());
+  await first;
+  assert.match(result.textContent, /Different/);
+  const second = slow();
+  setRows([issued, { ...cancelled, previousLevel: 3 }]);
+  await refresh();
+  finish(await blob.arrayBuffer());
+  await second;
+  assert.equal(result.textContent, '');
+  assert.equal(select.value, issued.id);
+  await check(blob);
+  assert.match(result.textContent, /Different/);
+  setRows(null);
+  await refresh();
+  assert.equal(picker.onchange, null);
+  assert.equal(result.textContent, '');
+  assert.ok(calls.every(method => method === 'GET'));
+});
+
 test('exports only the current reported movements and checks previous levels against the full list', async () => {
   let blob, clicks = 0, cleanup, revoked;
   const download = {

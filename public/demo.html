@@ -32,7 +32,13 @@
   #follow-pause { margin-top: 8px; }
   #follow-choices, #follow-differences { display: grid; gap: 8px; margin-bottom: 8px; min-width: 0; }
   #follow-choices > details { min-width: 0; }
-  #follow-file { box-sizing: border-box; max-width: 100%; }
+  #follow-movements .btn { margin-bottom: 8px; font-size: 1rem; }
+  #follow-save-note:empty { display: none; }
+  #follow-change-file { display: block; margin: 8px 0; }
+  #follow-change-file::file-selector-button { min-height: 44px; padding-inline: 10px; }
+  #follow-change-hint { margin-bottom: 10px; }
+  #follow-change-result:not(:empty) { border-left: 3px solid var(--ink); padding-left: 10px; margin-bottom: 12px; font-weight: 700; }
+  #follow-file, #follow-change-file { box-sizing: border-box; max-width: 100%; }
   #follow-choices select { margin-bottom: 0; min-width: 0; }
   #follow-position, #follow-difference, #follow-counts { margin: 0; }
   #follow-differences { border-left: 3px solid var(--ink); padding-left: 12px; }
@@ -187,6 +193,10 @@
             <button type="button" class="btn ghost" id="follow-cancelled" hidden>Next cancellation</button>
             <button type="button" class="btn ghost" id="follow-save-movements">Download reported changes (JSON)</button>
             <p class="small" id="follow-save-note" role="status"></p>
+            <label for="follow-change-file">Check a downloaded changes file</label>
+            <input id="follow-change-file" type="file" accept=".json,application/json" aria-describedby="follow-change-hint">
+            <div id="follow-change-hint">Compares exact bytes with the current export on this device. Formatting changes count. No upload or replay.</div>
+            <div id="follow-change-result" role="status"></div>
           </details>
           <label for="follow-bulletin">Saved municipal bulletin</label>
           <select id="follow-bulletin" aria-describedby="follow-position follow-stage-note follow-difference follow-mismatch follow-unavailable"></select>
@@ -576,7 +586,15 @@ function clearStagePlan() {
   $('follow-stage-note').hidden = true;
   $('follow-with-stages').hidden = $('follow-without-stages').hidden = true;
 }
+let changeRead = 0;
+function clearChangeCheck() {
+  changeRead++;
+  $('follow-change-file').value = '';
+  $('follow-change-result').textContent = '';
+}
 function clearMovements() {
+  clearChangeCheck();
+  $('follow-change-file').onchange = null;
   $('follow-movements').hidden = true;
   $('follow-movements').open = false;
   $('follow-movement-counts').textContent = '';
@@ -918,15 +936,43 @@ if (municipalFollow) {
     $('follow-movements').hidden = false;
     const note = $('follow-save-note');
     note.textContent = '';
-    $('follow-save-movements').onclick = () => {
-      if (followExpired || displayed !== rows) return;
-      const { hazard, areaCode } = municipalFollow;
+    const { hazard, areaCode } = municipalFollow;
+    function changeFile() {
       const report = { kind: 'municipal-drill-changes', version: 1, hazard, areaCode,
         savedBulletins: rows.length, counts: { escalation: rises.length, downgrade: falls.length,
           cancellation: cancelled.length }, changes };
+      return new Blob([JSON.stringify(report, null, 2) + '\n'], { type: 'application/json' });
+    }
+    const picker = $('follow-change-file');
+    picker.onchange = async () => {
+      if (followExpired || displayed !== rows) return;
+      const file = picker.files?.[0];
+      clearChangeCheck();
+      if (!file) return;
+      const reading = changeRead;
+      const result = $('follow-change-result');
+      const different = 'Different from the current changes export.';
+      try {
+        const expected = changeFile();
+        if (file.size !== expected.size) {
+          result.textContent = different;
+          return;
+        }
+        result.textContent = 'Checking changes locally…';
+        const [a, b] = await Promise.all([file.arrayBuffer(), expected.arrayBuffer()]);
+        if (reading !== changeRead || followExpired) return;
+        const bytes = new Uint8Array(b);
+        result.textContent = a.byteLength === bytes.length && new Uint8Array(a).every((v, i) => v === bytes[i])
+          ? 'Exact match with the current changes export.' : different;
+      } catch {
+        if (reading === changeRead) result.textContent = 'Cannot check this file. Try again.';
+      }
+    };
+    $('follow-save-movements').onclick = () => {
+      if (followExpired || displayed !== rows) return;
       let url;
       try {
-        const blob = new Blob([JSON.stringify(report, null, 2) + '\n'], { type: 'application/json' });
+        const blob = changeFile();
         url = URL.createObjectURL(blob);
         const link = document.createElement('a');
         link.href = url;
@@ -1298,6 +1344,7 @@ if (municipalFollow) {
       const selected = previous && rows.find(row => sameIssue(previous, row));
       if (rows.length !== displayed.length || rows.some((row, index) => !sameIssue(row, displayed[index]))) {
         clearFileCheck();
+        clearChangeCheck();
         showSavedDays(rows);
         select.replaceChildren(new Option('Choose a saved bulletin', ''));
         for (const row of rows) select.add(new Option(issueLabel(row), row.id));
@@ -1464,6 +1511,7 @@ if (municipalFollow) {
     interrupted = undefined;
     forget.hidden = true;
     displayed = [];
+    clearMovements();
     comparePreviousLevels();
     showSavedDays();
     intervals = showOmissions();
