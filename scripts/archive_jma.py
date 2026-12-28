@@ -1,7 +1,7 @@
 """Capture official JMA reports for local replay. No connection to alert delivery."""
 
 import argparse
-from bisect import bisect_left
+from bisect import bisect_left, bisect_right
 from collections import Counter
 import hashlib
 import json
@@ -913,12 +913,20 @@ def previous_level_mismatch(earlier, current):
     return saved != reported
 
 
-def trace_municipal_updates(snapshot):
-    """Link only adjacent, validated municipal rows back to a saved issuance."""
-    def instant(row):
-        return datetime.fromisoformat(row["issuedAt"].replace("Z", "+00:00"))
+def bulletin_instant(row):
+    return datetime.fromisoformat(row["issuedAt"].replace("Z", "+00:00"))
 
-    omissions = sorted(instant(row) for row in snapshot["omissionTimes"])
+
+def trace_municipal_updates(snapshot, *, product_times=None):
+    """Link only adjacent, validated municipal rows back to a saved issuance."""
+    if product_times is None:
+        times = sorted(bulletin_instant(row) for row in snapshot["omissionTimes"])
+        expected = 0
+    else:
+        # The full product index includes both endpoints. Any extra report in
+        # this closed interval omitted this area because its rows are adjacent.
+        times = product_times
+        expected = 2
     trace = []
     issuance = previous = None
     for row in snapshot["bulletins"]:
@@ -933,9 +941,9 @@ def trace_municipal_updates(snapshot):
             link = "no_linked_issuance"
         else:
             # An omission tied with either endpoint has no known ordering.
-            index = bisect_left(omissions, instant(previous))
+            count = bisect_right(times, bulletin_instant(row)) - bisect_left(times, bulletin_instant(previous))
             mismatch = previous_level_mismatch(previous, row)
-            if index < len(omissions) and omissions[index] <= instant(row):
+            if count > expected:
                 link = "area_omitted"
             elif mismatch is None:
                 link = "unknown_previous_level"
@@ -980,8 +988,13 @@ def find_previous_mismatches(snapshot):
             "matchingMunicipalities": matched, "matchingTimelines": groups, **drill_queue(snapshot)}
 
 
-def find_drill_changes(snapshot, wanted, *, with_previous=False):
+def find_drill_changes(snapshot, wanted, *, with_previous=False, trace_updates=False):
     """Keep the same municipality groups, report identities and product queue snapshot."""
+    if trace_updates:
+        # Every accepted document has a nonempty municipal group. Index each
+        # document once, even when it contributed to several distinct groups.
+        sources = {row["id"]: row for group in snapshot["municipalTimelines"] for row in group["bulletins"]}
+        times = sorted(map(bulletin_instant, sources.values()))
     groups = []
     scanned = matched = 0
     for timeline in snapshot["municipalTimelines"]:
@@ -989,10 +1002,14 @@ def find_drill_changes(snapshot, wanted, *, with_previous=False):
         scanned += len(areas)
         changes = []
         rows = timeline["bulletins"]
+        if trace_updates:
+            trace = trace_municipal_updates(timeline, product_times=times)
         for index, row in enumerate(rows):
             change = reported_change(row)
             if change and wanted in ("any", change):
                 match = {"change": change, "bulletin": row}
+                if trace_updates:
+                    match["updateTrace"] = trace[index]
                 if with_previous:
                     earlier = rows[index - 1] if index else None
                     match.update(position=index + 1, precedingBulletin=earlier,
@@ -1181,6 +1198,8 @@ def main():
                                 help="compare each reported previous level with the preceding saved numeric level for that area")
             search.add_argument("--find-change", choices=("any", "escalation", "downgrade", "cancellation"),
                                help="list only explicitly reported level changes or cancellations for drill selection")
+            drill.add_argument("--trace-updates", action="store_true",
+                               help="trace each --find-change match to a saved municipal issuance")
             drill.add_argument("--with-previous", action="store_true",
                                help="include the preceding saved bulletin and level comparison for each --find-change match")
         drill.add_argument("start", type=date.fromisoformat, help="first JST date (YYYY-MM-DD)")
@@ -1188,6 +1207,8 @@ def main():
     args = parser.parse_args()
     if args.command == "drill-areas" and args.with_previous and not args.find_change:
         parser.error("--with-previous requires --find-change")
+    if args.command == "drill-areas" and args.trace_updates and not args.find_change:
+        parser.error("--trace-updates requires --find-change")
     min_retry_age = getattr(args, "min_retry_age", None)
     if args.command == "pending" and args.retry_summary and min_retry_age is None:
         parser.error("--retry-summary requires --retries-only and --min-retry-age")
@@ -1314,7 +1335,8 @@ def main():
                 if args.command == "drill-history" and args.trace_updates:
                     result["updateTrace"] = trace_municipal_updates(result)
                 if args.command == "drill-areas" and args.find_change:
-                    result = find_drill_changes(result, args.find_change, with_previous=args.with_previous)
+                    result = find_drill_changes(result, args.find_change, with_previous=args.with_previous,
+                                                trace_updates=args.trace_updates)
                 elif args.command == "drill-areas" and args.find_previous_mismatch:
                     result = find_previous_mismatches(result)
                 print(json.dumps(result, ensure_ascii=False))
