@@ -266,6 +266,7 @@
       <label for="wind-day">Comparison start date (JST)</label>
       <select id="wind-day" aria-controls="wind-changes wind-counts"></select>
       <label><input type="checkbox" id="wind-unchanged" aria-controls="wind-changes wind-counts"> Include unchanged periods</label>
+      <label><input type="checkbox" id="wind-largest" aria-controls="wind-changes wind-counts"> Show only the largest changes</label>
       <p id="wind-counts" role="status"></p>
       <table id="wind-changes"><caption id="wind-caption">Changed three-hour periods (JST)</caption>
         <thead><tr><th scope="col">Period</th><th scope="col">Earlier</th><th scope="col">Selected</th></tr></thead>
@@ -1805,6 +1806,9 @@ function clearResults() {
   $('wind-day').replaceChildren();
   $('wind-unchanged').onchange = null;
   $('wind-unchanged').checked = false;
+  $('wind-unchanged').disabled = false;
+  $('wind-largest').onchange = null;
+  $('wind-largest').checked = false;
   $('wind-counts').textContent = '';
   $('wind-differences').replaceChildren();
   $('wind-single').hidden = true;
@@ -2074,7 +2078,7 @@ function showWindChanges(earlier, selected) {
     }
     tr.append(heading, Object.assign(document.createElement('td'), {textContent:previous + '%'}),
       Object.assign(document.createElement('td'), {textContent:value + '%'}));
-    shared.push({day: jstDay.format(start), changed: previous !== value, tr});
+    shared.push({day: jstDay.format(start), delta: value - previous, tr});
   }
   if (single.length) {
     $('wind-single-rows').replaceChildren(...single);
@@ -2085,18 +2089,25 @@ function showWindChanges(earlier, selected) {
   const dates = new Set(shared.map(period => period.day));
   const filter = $('wind-day');
   const include = $('wind-unchanged');
+  const largest = $('wind-largest');
   filter.replaceChildren(new Option('All dates', ''), ...Array.from(dates, day => new Option(day, day)));
   filter.value = '';
   function showComparison() {
     const periods = shared.filter(period => !filter.value || period.day === filter.value);
-    const changed = periods.filter(period => period.changed);
-    const shown = include.checked ? periods : changed;
-    $('wind-counts').textContent = `${changed.length} of ${periods.length} shared periods changed. Showing ${shown.length}. Only identical time windows are compared.`;
-    $('wind-caption').textContent = (include.checked ? 'Shared' : 'Changed') + ' three-hour periods (JST)';
+    const changed = periods.filter(period => period.delta !== 0);
+    const higher = changed.filter(period => period.delta > 0).length;
+    const peak = Math.max(0, ...changed.map(period => Math.abs(period.delta)));
+    include.disabled = largest.checked;
+    const shown = largest.checked ? changed.filter(period => Math.abs(period.delta) === peak)
+      : include.checked ? periods : changed;
+    const difference = peak ? ` Largest difference was ${peak} percentage point${peak === 1 ? '' : 's'}.` : '';
+    $('wind-counts').textContent = `${changed.length} of ${periods.length} shared periods changed. ${higher} higher, ${changed.length - higher} lower.${difference} Showing ${shown.length}. Only identical time windows are compared.`;
+    $('wind-caption').textContent = largest.checked ? 'Largest changes in three-hour periods (JST)'
+      : (include.checked ? 'Shared' : 'Changed') + ' three-hour periods (JST)';
     $('wind-differences').replaceChildren(...shown.map(period => period.tr));
     $('wind-changes').hidden = !shown.length;
   }
-  filter.onchange = include.onchange = showComparison;
+  filter.onchange = include.onchange = largest.onchange = showComparison;
   showComparison();
   $('wind-comparison').hidden = false;
   $('wind-baseline').textContent += ' SHA-256 ' + earlier.sourceSha256;

@@ -521,6 +521,51 @@ test('filters shared wind periods by their JST start and reveals unchanged pairs
   assert.equal(rows().length, 0);
 });
 
+test('finds ties for the largest change in either direction per JST date and excludes single coverage', async () => {
+  const { select, get, compare, lastRequest } = await openConsole([previous, current]);
+  select.value = current.source;
+  select.onchange();
+  const early = forecast(previous, '2020-12-31T18:00:00+09:00', [100, 0, 10, 3, ...Array(36).fill(5)]);
+  const late = forecast(current, '2020-12-31T12:00:00Z', [10, 0, 4, ...Array(35).fill(5), 4, 100]);
+  await compare(late, early);
+  const request = lastRequest();
+  const day = get('wind-day');
+  const include = get('wind-unchanged');
+  const largest = get('wind-largest');
+  const rows = () => get('wind-differences').children;
+  const counts = () => get('wind-counts').textContent;
+  const choose = i => { day.value = day.children[i].value; day.onchange(); };
+  include.checked = true;
+  include.onchange();
+  largest.checked = true;
+  largest.onchange();
+  assert.equal(include.disabled, true);
+  assert.match(counts(), /4 of 39 shared periods changed. 2 higher, 2 lower. Largest difference was 10 percentage points. Showing 2/);
+  assert.equal(rows().length, 2);
+  assert.deepEqual(rows()[0].children.slice(1).map(cell => cell.textContent), ['0%', '10%']);
+  assert.deepEqual(rows()[1].children.slice(1).map(cell => cell.textContent), ['10%', '0%']);
+  choose(2);
+  assert.equal(rows().length, 1);
+  assert.match(counts(), /2 of 8 shared/);
+  choose(3);
+  assert.equal(rows().length, 0);
+  assert.equal(get('wind-changes').hidden, true);
+  assert.doesNotMatch(counts(), /Largest difference/);
+  choose(6);
+  assert.match(counts(), /1 percentage point\. Showing 1/);
+  largest.checked = false;
+  largest.onchange();
+  assert.equal(include.disabled, false);
+  assert.equal(rows().length, 6);
+  assert.equal(lastRequest(), request);
+  largest.checked = true;
+  largest.onchange();
+  select.onchange();
+  assert.equal(largest.checked, false);
+  assert.equal(largest.onchange, null);
+  assert.equal(include.disabled, false);
+});
+
 test('limits date choices to the actual overlap when the selected forecast starts earlier', async () => {
   const { select, get, compare } = await openConsole([previous, current]);
   select.value = current.source;
