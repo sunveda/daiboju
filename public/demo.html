@@ -37,11 +37,16 @@
   #follow-choices > details { min-width: 0; }
   #follow-movements .btn { margin-bottom: 8px; font-size: 1rem; }
   #follow-save-note:empty { display: none; }
-  #follow-change-file { display: block; margin: 8px 0; }
-  #follow-change-file::file-selector-button { min-height: 44px; padding-inline: 10px; }
-  #follow-change-hint { margin-bottom: 10px; }
-  #follow-change-result:not(:empty) { border-left: 3px solid var(--ink); padding-left: 10px; margin-bottom: 12px; font-weight: 700; }
-  #follow-file, #follow-change-file { box-sizing: border-box; max-width: 100%; }
+  #follow-change-file, #volcano-between-file { display: block; margin: 8px 0; }
+  #follow-change-file::file-selector-button, #volcano-between-file::file-selector-button { min-height: 44px; padding-inline: 10px; }
+  #follow-change-hint, #volcano-between-hint { margin-bottom: 10px; }
+  #volcano-between label[for="volcano-between-file"] {
+    display: block; margin-top: 14px; padding-top: 12px; border-top: 1px solid var(--line);
+  }
+  #volcano-between-note:not(:empty) { margin-top: 8px; }
+  #volcano-between-save { margin-bottom: 8px; }
+  #follow-change-result:not(:empty), #volcano-between-check:not(:empty) { border-left: 3px solid var(--ink); padding-left: 10px; margin-bottom: 12px; font-weight: 700; }
+  #follow-file, #follow-change-file, #volcano-between-file { box-sizing: border-box; max-width: 100%; }
   #follow-choices select { margin-bottom: 0; min-width: 0; }
   #follow-position, #follow-difference, #follow-counts { margin: 0; }
   #follow-differences { border-left: 3px solid var(--ink); padding-left: 12px; }
@@ -274,6 +279,10 @@
         <button id="volcano-between-save" type="button" class="btn ghost" disabled>Save matching records (JSON)</button>
         <p class="small muted">Includes both endpoints and matching archive entries. Source references are included. Saved history may have gaps.</p>
         <p id="volcano-between-note" class="small muted" role="status"></p>
+        <label for="volcano-between-file">Check a saved interval file</label>
+        <input id="volcano-between-file" type="file" accept=".json,application/json" aria-describedby="volcano-between-hint" disabled>
+        <p id="volcano-between-hint" class="small muted">Checks the exact file for this filter in your browser. Nothing is uploaded.</p>
+        <p id="volcano-between-check" role="status"></p>
         <label for="volcano-between-choice">Report between the two selections (JST)</label>
         <select id="volcano-between-choice" aria-describedby="volcano-between-detail"></select>
         <p id="volcano-between-detail" class="small muted" role="status"></p>
@@ -607,6 +616,13 @@ function clearStagePlan() {
   $('follow-stage-note').hidden = true;
   $('follow-with-stages').hidden = $('follow-without-stages').hidden = true;
 }
+async function sameFileBytes(file, expected) {
+  if (file.size !== expected.size) return false;
+  const [a, b] = await Promise.all([file.arrayBuffer(), expected.arrayBuffer()]);
+  const bytes = new Uint8Array(b);
+  return a.byteLength === bytes.length && new Uint8Array(a).every((v, i) => v === bytes[i]);
+}
+
 let changeRead = 0;
 function clearChangeCheck() {
   changeRead++;
@@ -1072,11 +1088,9 @@ if (municipalFollow) {
           return;
         }
         result.textContent = 'Checking changes locally…';
-        const [a, b] = await Promise.all([file.arrayBuffer(), expected.arrayBuffer()]);
+        const same = await sameFileBytes(file, expected);
         if (reading !== changeRead || followExpired) return;
-        const bytes = new Uint8Array(b);
-        result.textContent = a.byteLength === bytes.length && new Uint8Array(a).every((v, i) => v === bytes[i])
-          ? 'Exact match with the current changes export.' : different;
+        result.textContent = same ? 'Exact match with the current changes export.' : different;
       } catch {
         if (reading === changeRead) result.textContent = 'Cannot check this file. Try again.';
       }
@@ -2011,6 +2025,9 @@ function clearResults() {
   $('volcano-between-earlier').hidden = true;
   $('volcano-between-later').hidden = true;
   intervalIndices = [];
+  $('volcano-between-file').onchange = null;
+  $('volcano-between-file').disabled = true;
+  $('volcano-between-check').textContent = '';
   $('volcano-between-save').onclick = null;
   $('volcano-between-save').disabled = true;
   $('volcano-between-note').textContent = '';
@@ -2172,15 +2189,37 @@ function showVolcanoComparison(current, earlier) {
         municipality: town ? { code: town.code, name: town.name,
           hasWarning: town.hasWarning, hasResponse: town.hasResponse } : null };
     }
+    function intervalFile() {
+      const file = { kind: 'volcano-drill-interval', version: 1, volcanoCode: volcanoHistory.volcanoCode,
+        areaCode: current.area.code, filter: filter.value, interveningCount: between.length,
+        earlier: entry(start), selected: entry(end), matchingArchiveEntries: intervalIndices.map(entry) };
+      return new Blob([JSON.stringify(file, null, 2) + '\n'], { type: 'application/json' });
+    }
+    const picker = $('volcano-between-file'), check = $('volcano-between-check');
+    let reading = 0;
+    picker.onchange = async () => {
+      if (save.onclick !== downloadInterval || !intervalIndices.length ||
+          groups[filter.value] !== intervalIndices) return;
+      const file = picker.files?.[0], request = ++reading;
+      picker.value = '';
+      check.textContent = '';
+      if (!file) return;
+      const currentCheck = () => reading === request && save.onclick === downloadInterval;
+      try {
+        check.textContent = 'Checking this interval locally…';
+        const same = await sameFileBytes(file, intervalFile());
+        if (currentCheck()) check.textContent = same
+          ? 'Exact match with the current interval export.' : 'Different from the current interval export.';
+      } catch {
+        if (currentCheck()) check.textContent = 'Cannot check this file. Check the archive and try again.';
+      }
+    };
     function downloadInterval() {
       if (save.onclick !== downloadInterval || !intervalIndices.length ||
           groups[filter.value] !== intervalIndices) return;
       let url;
       try {
-        const file = { kind: 'volcano-drill-interval', version: 1, volcanoCode: volcanoHistory.volcanoCode,
-          areaCode: current.area.code, filter: filter.value, interveningCount: between.length,
-          earlier: entry(start), selected: entry(end), matchingArchiveEntries: intervalIndices.map(entry) };
-        const blob = new Blob([JSON.stringify(file, null, 2) + '\n'], { type: 'application/json' });
+        const blob = intervalFile();
         url = URL.createObjectURL(blob);
         const link = document.createElement('a');
         link.href = url;
@@ -2199,7 +2238,9 @@ function showVolcanoComparison(current, earlier) {
       if (save.onclick !== downloadInterval) return;
       const selected = intervalIndices[choice.selectedIndex];
       intervalIndices = Object.hasOwn(groups, filter.value) ? groups[filter.value] : [];
-      save.disabled = !intervalIndices.length;
+      reading++;
+      check.textContent = '';
+      save.disabled = picker.disabled = !intervalIndices.length;
       note.textContent = '';
       choice.replaceChildren();
       for (const index of intervalIndices) {
