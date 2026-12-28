@@ -20,6 +20,8 @@
   .source-checksums summary { cursor: pointer; padding: 10px 0; min-height: 44px; font-weight: 700; }
   .source-checksums p { border-top: 1px solid var(--line); padding: 8px 0; white-space: pre-line;
     font: .875rem/1.45 ui-monospace, monospace; }
+  #volcano-search { width: 100%; min-width: 0; min-height: 44px; padding: 8px; font: inherit; box-sizing: border-box; }
+  #volcano-search-count { margin: 6px 0 12px; }
   #volcano-archive .bulletin-choice { min-width: 0; margin-bottom: 16px; }
   #volcano-report, #forecast-source, #wind-baseline, #bulletin-detail { overflow-wrap: anywhere; }
   #volcano-report table { table-layout: fixed; }
@@ -100,6 +102,9 @@
         <p id="volcano-summary" class="small muted"></p>
         <div id="volcano-selection" hidden>
           <div id="volcano-index" hidden>
+            <label for="volcano-search">Filter by municipality code or any recorded name</label>
+            <input id="volcano-search" type="search" maxlength="100" autocomplete="off" spellcheck="false" aria-describedby="volcano-search-count">
+            <div id="volcano-search-count" class="small muted" role="status"></div>
             <label for="volcano-town">Find a municipality across saved reports</label>
             <select id="volcano-town" aria-describedby="volcano-span"></select>
             <p id="volcano-span" class="small muted" role="status"></p>
@@ -698,8 +703,9 @@ if (volcanoHistory) {
     }
     for (const [i, report] of reports.entries()) {
       for (const entry of report.areas) {
-        if (!byTown.has(entry.code)) byTown.set(entry.code, { first: entry, indices: [], groups: new Map() });
+        if (!byTown.has(entry.code)) byTown.set(entry.code, { first: entry, names: new Set(), indices: [], groups: new Map() });
         const match = byTown.get(entry.code);
+        match.names.add(entry.name);
         match.indices.push(i);
         match.groups.set(i, groupLabel(entry));
       }
@@ -707,11 +713,32 @@ if (volcanoHistory) {
     const town = $('volcano-town'), jump = $('volcano-jump'), last = $('volcano-last');
     if (reports.length > 1 && byTown.size) {
       $('volcano-index').hidden = false;
-      town.add(new Option('Choose a municipality', ''));
-      for (const code of [...byTown.keys()].sort()) {
-        const { first, indices: matches } = byTown.get(code);
-        town.add(new Option(`${first.name} (${code}) · ${matches.length} report(s)`, code));
+      const search = $('volcano-search');
+      const codes = [...byTown.keys()].sort();
+      const normalize = value => value.normalize('NFKC').trim().toLowerCase();
+      function filterTowns() {
+        const query = normalize(search.value);
+        town.replaceChildren(new Option('Choose a municipality', ''));
+        let found = 0;
+        for (const code of codes) {
+          const { first, names, indices } = byTown.get(code);
+          const name = query && !code.includes(query)
+            ? [...names].find(value => normalize(value).includes(query)) : first.name;
+          if (name === undefined) continue;
+          const label = name === first.name ? name : name + ' · First listed as ' + first.name;
+          town.add(new Option(`${label} (${code}) · ${indices.length} report(s)`, code));
+          found++;
+        }
+        town.disabled = !found;
+        $('volcano-search-count').textContent = found
+          ? 'Showing ' + found + ' of ' + codes.length + ' municipalities'
+          : 'No matching municipalities. Clear the search or check the name or code.';
       }
+      search.oninput = () => {
+        filterTowns();
+        syncVolcanoControls();
+      };
+      filterTowns();
     }
     // Keep the original report order and values. A missing code has no alert meaning.
     let labelledCode = null;
@@ -765,6 +792,8 @@ if (volcanoHistory) {
         ? 'First saved match ' + stamp(indices[0]) + ' · Last saved match ' + stamp(indices.at(-1)) + ' · History may have gaps.'
         : indices.length ? 'One saved match · ' + stamp(indices[0]) : '';
       if (entry) {
+        // A narrow native select may clip the code and the first recorded name.
+        $('volcano-span').textContent = town.children[town.selectedIndex].text + ' · ' + $('volcano-span').textContent;
         const counts = new Map([['Warning group only', 0], ['Response group only', 0], ['Both groups', 0]]);
         for (const label of entry.groups.values()) counts.set(label, (counts.get(label) ?? 0) + 1);
         $('volcano-span').textContent += ' · ' + [...counts].map(([label, n]) => label + ': ' + n).join(' · ');
