@@ -633,6 +633,10 @@ Each supplied or archived report gets an entry. `listed` means it explicitly nam
 
 To find the three-digit codes available in a saved archive, run `python3 scripts/archive_jma.py volcano-codes .jma-replay/bulletins.sqlite 2020-05-22 2020-07-31`. Omit the second date for a single JST issue day. This read-only index uses the same report selection as `volcano-history`. Each code lists its first and last saved issue times, report count, names found in supported details and number of distinct municipal codes. The `sourceOnly` count includes records such as corrections and cancellations without projected details. A code with only these records still appears with an empty name list. The counts describe saved reports only. They cannot establish current conditions or complete coverage.
 
+If you know the municipality instead, run `python3 scripts/archive_jma.py volcano-town .jma-replay/bulletins.sqlite 1042100 2020-07-30 2020-07-31`. This read-only lookup checks the exact seven-digit code across all saved volcanoes in the JST issue window. Omit the end date for one day. Each matching report shows the named town and only its recorded warning and response groups. A missing group stays empty. Use the volcano code and original source checksum to inspect the corresponding full report.
+
+The separate `unverifiedScope` list includes all source-only records in the window, even for volcanoes with no matching detail. Their relevance to the municipality is unknown. The `otherReports` count covers supported reports that omit the code. Neither omission nor a missing group implies cancellation. Compare the product-wide pending and retry counts before interpreting the archive. This command makes no live status determination and sends no alerts.
+
 Use the [four-product archive](#collect-all-four-hazard-products-in-one-archive) to look up a three-digit volcano code. These examples select the dates of the two bundled fixtures. The command reads only your existing archive. It does not automatically load the fixtures.
 
 ```sh

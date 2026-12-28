@@ -9,7 +9,7 @@ from datetime import date
 from pathlib import Path
 
 from archive_jma import open_archive, product_queue_snapshot
-from build_jma_volcano_drill import build_sample, project_bulletin, volcano_codes, volcano_history
+from build_jma_volcano_drill import build_sample, municipal_volcano_history, project_bulletin, volcano_codes, volcano_history
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -68,6 +68,50 @@ class MunicipalVolcanoTests(unittest.TestCase):
 
 
 class VolcanoArchiveTests(unittest.TestCase):
+    def test_town_history_combines_exact_matches_and_separates_source_only_scope(self):
+        raw = XML.read_bytes()
+        # Simulate a second volcano reporting the same code. Keep source labels as recorded.
+        shared = raw.replace(b"1438200", b"1042100")
+        cancel = raw.replace("<InfoType>発表".encode(), "<InfoType>取消".encode())
+        mismatch = raw.replace(b"<EventID>315", b"<EventID>007")
+        training = shared.replace("通常".encode(), "訓練".encode())
+        docs = [("last", KUSATSU.read_bytes()), ("original", raw), ("z", mismatch),
+                ("first", shared), ("a", cancel), ("exercise", training)]
+        start, end = date(2020, 5, 22), date(2020, 7, 31)
+        result = municipal_volcano_history(iter(docs), "1042100", start, end)
+        self.assertEqual(result["otherReports"], 1)
+        first, last = result["reports"]
+        self.assertEqual([first["volcanoCode"], last["volcanoCode"]], ["315", "350"])
+        self.assertEqual(first["sourceSha256"], hashlib.sha256(shared).hexdigest())
+        self.assertEqual(last["municipality"]["code"], "1042100")
+        self.assertIsNone(last["municipality"]["warning"])
+        self.assertEqual(last["municipality"]["response"]["condition"], "継続")
+        self.assertNotIn("1042500", json.dumps(result))
+        self.assertEqual([r["source"] for r in result["unverifiedScope"]], ["a", "z"])
+        for row in result["unverifiedScope"]:
+            self.assertIn("projectionNote", row)
+            self.assertNotIn("municipality", row)
+        daily = municipal_volcano_history(docs, "1042100", end, end)
+        self.assertEqual(daily["reports"], [last])
+        self.assertEqual(daily["unverifiedScope"], [])
+        self.assertEqual(daily["otherReports"], 0)
+
+    def test_town_lookup_does_not_treat_unknown_scope_as_an_empty_window(self):
+        day = date(2020, 5, 22)
+        raw = XML.read_bytes()
+        cancel = raw.replace("<InfoType>発表".encode(), "<InfoType>取消".encode())
+        result = municipal_volcano_history([("cancel", cancel), ("supported", raw)], "1438201", day, day)
+        self.assertEqual(result["reports"], [])
+        self.assertEqual(result["otherReports"], 1)
+        self.assertEqual(result["unverifiedScope"][0]["infoType"], "取消")
+        for invalid in ("14382", "14382000", "１４３８２００", "1438200 "):
+            with self.assertRaisesRegex(ValueError, "seven-digit"):
+                municipal_volcano_history([], invalid, day, day)
+        with self.assertRaisesRegex(ValueError, "bad.xml"):
+            municipal_volcano_history([("good", raw), ("bad.xml", b"<bad")], "1438200", day, day)
+        with self.assertRaisesRegex(ValueError, "precedes"):
+            municipal_volcano_history([], "1438200", day, date(2020, 5, 21))
+
     def test_discovery_groups_by_event_id_across_offsets_and_reuses_history_selection(self):
         raw = XML.read_bytes()
         midnight = raw.replace(b"2020-05-22T13:26:00+09:00", b"2020-05-21T15:00:00Z")
@@ -175,8 +219,15 @@ class VolcanoArchiveTests(unittest.TestCase):
             index = json.loads(subprocess.check_output(
                 [*args[:2], "volcano-codes", str(path), "2020-05-22"]))
             self.assertEqual([item["volcanoCode"] for item in index["volcanoes"]], ["315"])
+            town = json.loads(subprocess.check_output(
+                [*args[:2], "volcano-town", str(path), "1438200", "2020-05-22"]))
+            self.assertEqual(town["municipalityCode"], "1438200")
+            self.assertEqual(town["reports"][0]["municipality"], result["reports"][0]["municipalities"][0])
+            self.assertEqual(town["reports"][0]["sourceSha256"], result["reports"][0]["sourceSha256"])
+            self.assertEqual(town["reports"][0]["volcanoCode"], "315")
             for field in ("start", "end", "pendingDownloads", "retryPending", "oldestRetryAttemptJst"):
                 self.assertEqual(index[field], result[field])
+                self.assertEqual(town[field], result[field])
             self.assertEqual([r["source"] for r in result["reports"]], ["first"])
             self.assertEqual((result["pendingDownloads"], result["retryPending"]), (2, 1))
             self.assertEqual(result["oldestRetryAttemptJst"], "1970-01-01T09:01:00.000+09:00")
