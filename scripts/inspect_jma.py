@@ -4,7 +4,7 @@ import json
 import sys
 import xml.etree.ElementTree as ET
 from collections import Counter
-from datetime import datetime
+from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 
 
@@ -97,10 +97,19 @@ def report_instant(report):
     return instant
 
 
-def municipal_history(documents, area_code):
+def municipal_date_options(parser):
+    parser.add_argument("--issued-from", type=date.fromisoformat, help="first municipal issue day in JST, inclusive")
+    parser.add_argument("--issued-through", type=date.fromisoformat, help="last municipal issue day in JST, inclusive")
+
+
+def municipal_history(documents, area_code, *, issued_from=None, issued_through=None):
     """Replay the municipal entries actually reported, including explicit gaps."""
     if len(area_code) != 7 or not area_code.isascii() or not area_code.isdigit():
         raise ValueError("Expected a seven-digit JMA municipal area code")
+    if issued_from and issued_through and issued_from > issued_through:
+        raise ValueError("First municipal issue date must not follow the last")
+    jst = timezone(timedelta(hours=9))
+    before = after = 0
     timeline = []
     for source, xml in documents:
         try:
@@ -110,7 +119,15 @@ def municipal_history(documents, area_code):
             instant = datetime.fromisoformat(report["reportedAt"].replace("Z", "+00:00"))
             if instant.utcoffset() is None:
                 raise ValueError("ReportDateTime is missing its time zone")
-        except (ValueError, ET.ParseError) as exc:
+            if issued_from or issued_through:
+                day = instant.astimezone(jst).date()
+                if issued_from and day < issued_from:
+                    before += 1
+                    continue
+                if issued_through and day > issued_through:
+                    after += 1
+                    continue
+        except (ValueError, OverflowError, ET.ParseError) as exc:
             raise ValueError(f"{source}: {exc}") from exc
         groups = [group for group in report.pop("warningGroups") if group["type"] == MUNICIPAL_GROUP]
         matches = []
@@ -128,7 +145,15 @@ def municipal_history(documents, area_code):
         row = {**report, "source": source, "coverage": coverage, "items": matches}
         timeline.append((instant, source, row))
     timeline.sort(key=lambda row: (row[0], row[1]))
-    return {"areaCode": area_code, "group": MUNICIPAL_GROUP, "reports": [row[2] for row in timeline]}
+    result = {"areaCode": area_code, "group": MUNICIPAL_GROUP, "reports": [row[2] for row in timeline]}
+    if issued_from or issued_through:
+        result["issueWindowJst"] = {
+            "from": issued_from.isoformat() if issued_from else None,
+            "through": issued_through.isoformat() if issued_through else None,
+            "reportsBefore": before,
+            "reportsAfter": after,
+        }
+    return result
 
 
 def read_documents(names):
@@ -151,12 +176,16 @@ if __name__ == "__main__":
         "--municipal-history", metavar="AREA_CODE",
         help="order reports by issue time and show the exact municipal area's warning items",
     )
+    municipal_date_options(parser)
     args = parser.parse_args()
+    if args.municipal_history is None and (args.issued_from or args.issued_through):
+        parser.error("issue date filters require --municipal-history")
     if args.municipal_history is None and len(args.files) > 1:
         parser.error("multiple files require --municipal-history")
     try:
         if args.municipal_history is not None:
-            result = municipal_history(read_documents(args.files), args.municipal_history)
+            result = municipal_history(read_documents(args.files), args.municipal_history,
+                                       issued_from=args.issued_from, issued_through=args.issued_through)
         else:
             source = args.files[0] if args.files and args.files[0] != "-" else sys.stdin.buffer
             result = inspect_document(parse_xml(source, from_file=True), warning_details=args.warning_details)

@@ -28,7 +28,7 @@ from build_jma_volcano_drill import (
 from jma_download_plan import comparison_report, render_comparison, render_plan
 from jma_exercise_timelines import group_timelines
 from jma_weather_flashes import PRODUCTS as FLASH_PRODUCTS, weather_flash_history
-from inspect_jma import ATOM, inspect_document, municipal_history, parse_xml
+from inspect_jma import ATOM, inspect_document, municipal_date_options, municipal_history, parse_xml
 
 BASE = "https://www.data.jma.go.jp/developer/xml"
 FEEDS = {"weather": f"{BASE}/feed/extra.xml", "volcano": f"{BASE}/feed/eqvol.xml"}
@@ -880,9 +880,9 @@ def archive_inventory(db, *, feed_versions=False, retry_times=False):
     return {"products": products, "totals": totals}
 
 
-def archived_municipal_history(db, title, area_code):
+def archived_municipal_history(db, title, area_code, *, issued_from=None, issued_through=None):
     documents, pending = weather_snapshot(db, title)
-    result = municipal_history(documents, area_code)
+    result = municipal_history(documents, area_code, issued_from=issued_from, issued_through=issued_through)
     result["pendingDownloads"] = pending
     return result
 
@@ -1086,6 +1086,7 @@ def main():
     history.add_argument("database")
     history.add_argument("title", help="exact Atom entry title")
     history.add_argument("area_code", help="seven-digit municipal area code")
+    municipal_date_options(history)
     for command, description in (
         ("typhoon-history", "inspect typhoon wind forecasts for one area by JST issue date"),
         ("typhoon-areas", "list area codes in validated typhoon forecasts by JST issue date"),
@@ -1264,7 +1265,8 @@ def main():
                 print(json.dumps(result, ensure_ascii=False))
                 return 0
             if args.command == "municipal-history":
-                result = archived_municipal_history(db, args.title, args.area_code)
+                result = archived_municipal_history(db, args.title, args.area_code,
+                                                    issued_from=args.issued_from, issued_through=args.issued_through)
                 print(json.dumps(result, ensure_ascii=False, indent=2))
                 return 0
             if args.command == "list":

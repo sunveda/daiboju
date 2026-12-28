@@ -627,7 +627,9 @@ The same lookup works on weather reports saved by the collector. The archive out
 python3 scripts/archive_jma.py municipal-history "$archive" '気象警報・注意報（Ｒ０６）（土砂）' 1410011
 ```
 
-Each supplied or archived report gets an entry. `listed` means it explicitly names the selected area. `area-unlisted` means it contains municipal warnings for other areas or an empty municipal group. `municipal-group-absent` means that group is missing. Both absence states leave the area's warning status unknown. The output describes the available reports and does not send alerts.
+Both commands accept `--issued-from YYYY-MM-DD` and `--issued-through YYYY-MM-DD`. These inclusive bounds use the report's publication time in Japan. Supply the same date twice for a single day, or omit one bound for an open range. The output preserves the original timestamps. The optional `issueWindowJst` counts saved reports before and after that range, including reports without an entry for the area. A missing or ambiguous issue time stops the lookup. The archive's pending download count still covers the entire weather title because those reports have no verified issue time yet.
+
+Each supplied or archived report in the selected range gets an entry. `listed` means it explicitly names the selected area. `area-unlisted` means it contains municipal warnings for other areas or an empty municipal group. `municipal-group-absent` means that group is missing. Both absence states leave the area's warning status unknown. The output describes the available reports and does not send alerts.
 
 ### Inspect archived volcanic reports by issue date
 

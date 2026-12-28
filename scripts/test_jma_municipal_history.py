@@ -4,6 +4,7 @@ import sys
 import tempfile
 import unittest
 from contextlib import closing
+from datetime import date
 from pathlib import Path
 from unittest.mock import patch
 
@@ -44,6 +45,28 @@ class MunicipalHistoryTests(unittest.TestCase):
         self.assertEqual(second["kinds"][0]["status"], "解除")
         self.assertEqual((rows[3]["infoType"], rows[3]["items"]), ("取消", []))
 
+    def test_filter_uses_jst_midnight_and_preserves_unlisted_and_missing_groups(self):
+        day = date(2026, 2, 17)
+        docs = [
+            ("after", bulletin("2026-02-17T15:00:00Z")),
+            ("before", bulletin("2026-02-16T14:59:59Z")),
+            ("last", bulletin("2026-02-17T23:59:59+09:00", scope="prefectural")),
+            ("first", bulletin("2026-02-16T15:00:00Z", codes=("0123457",))),
+        ]
+        result = municipal_history(iter(docs), CODE, issued_from=day, issued_through=day)
+        self.assertEqual(result["issueWindowJst"], {"from": str(day), "through": str(day),
+                                                    "reportsBefore": 1, "reportsAfter": 1})
+        self.assertEqual([(r["source"], r["coverage"]) for r in result["reports"]],
+                         [("first", "area-unlisted"), ("last", "municipal-group-absent")])
+        self.assertEqual(result["reports"][0]["reportedAt"], "2026-02-16T15:00:00Z")
+        self.assertEqual(len(municipal_history(docs, CODE, issued_from=day)["reports"]), 3)
+        self.assertEqual(len(municipal_history(docs, CODE, issued_through=day)["reports"]), 3)
+        self.assertNotIn("issueWindowJst", municipal_history(docs, CODE))
+        with self.assertRaisesRegex(ValueError, "First municipal"):
+            municipal_history([], CODE, issued_from=day, issued_through=date(2026, 2, 16))
+        with self.assertRaisesRegex(ValueError, "bad.xml"):
+            municipal_history([("bad.xml", bulletin("2024-01-01T00:00:00"))], CODE, issued_from=day)
+
     def test_history_rejects_ambiguous_times_and_invalid_codes(self):
         for date in ("", "invalid", "2026-02-17T09:25:00"):
             with self.subTest(date=date), self.assertRaisesRegex(ValueError, "sample.xml"):
@@ -73,6 +96,14 @@ class MunicipalHistoryTests(unittest.TestCase):
             self.assertEqual(archived["reports"][0].pop("source"), "saved")
             self.assertEqual(local["reports"][0].pop("source"), str(xml))
             self.assertEqual(local, archived)
+            before = path.read_bytes()
+            window = ("--issued-through", "2026-02-16")
+            filtered = cli("archive_jma.py", "municipal-history", path, "selected", CODE, *window)
+            self.assertEqual(filtered.pop("pendingDownloads"), 1)
+            self.assertEqual(filtered, cli("inspect_jma.py", "--municipal-history", CODE, *window, xml))
+            self.assertEqual(filtered["reports"], [])
+            self.assertEqual(filtered["issueWindowJst"]["reportsAfter"], 1)
+            self.assertEqual(path.read_bytes(), before)
 
     def test_capture_can_commit_pending_report_while_history_is_replayed(self):
         body = bulletin("2026-02-17T00:32:00Z")
@@ -85,11 +116,11 @@ class MunicipalHistoryTests(unittest.TestCase):
                         writer.execute("INSERT INTO entries(feed,title,url) VALUES('weather','W',?)", (url,))
                     writer.execute("INSERT INTO reports VALUES('saved',?)", (body,))
 
-                def read_while_capturing(documents, code):
+                def read_while_capturing(documents, code, **bounds):
                     first = next(documents)
                     with writer:
                         writer.execute("INSERT INTO reports VALUES('pending',?)", (body,))
-                    return municipal_history([first, *documents], code)
+                    return municipal_history([first, *documents], code, **bounds)
 
                 with patch("archive_jma.municipal_history", side_effect=read_while_capturing):
                     result = archived_municipal_history(reader, "W", CODE)
