@@ -1950,3 +1950,97 @@ test('unknown pair navigation and coverage disappear with an invalid or shorter 
     assert.equal(get('follow-download').href, undefined);
   }
 });
+
+test('a saved municipal comparison reopens only the matching displayed pair regardless of position', async () => {
+  const { get, select, calls, issued, updated, cancelled, setRows, refresh } = await mountConsole();
+  const input = get('follow-file'), result = get('follow-file-result');
+  const download = () => JSON.parse(decodeURIComponent(get('follow-download').href.split(',')[1]));
+  const check = async snapshot => {
+    input.files = [{ size: 1024, text: async () => JSON.stringify(snapshot) }];
+    await input.onchange();
+  };
+  get('follow-latest').onclick();
+  const first = download();
+  const end = { ...cancelled, previousLevel: 4 };
+  setRows([updated, end]);
+  await refresh();
+  get('follow-latest').onclick();
+  const saved = download();
+  setRows([issued, updated, end]);
+  await refresh();
+  await check(first);
+  assert.equal(select.value, issued.id);
+  assert.equal(get('follow-evidence').open, true);
+  assert.match(result.textContent, /matched the displayed/);
+  get('s1').textContent = 'previous result';
+  await check({ ...saved, secret: 'ignored', bulletin: { ...saved.bulletin, note: 'ignored' } });
+  assert.equal(get('s1').textContent, '');
+  assert.equal(select.focused, true);
+  assert.equal(select.value, end.id);
+  assert.deepEqual(download(), { ...saved, position: 3 });
+  assert.match(result.textContent, /new position/);
+  await refresh();
+  assert.match(result.textContent, /new position/);
+  get('follow-previous').onclick();
+  assert.equal(result.textContent, '');
+  const old = download();
+  for (const change of [
+    null, {}, { ...saved, version: 2 }, { ...saved, position: 0 },
+    { ...saved, hazard: 'landslide' }, { ...saved, areaCode: '0000000' },
+    { ...saved, bulletin: { ...saved.bulletin, previousLevel: 3 } },
+    { ...saved, precedingBulletin: null }, { ...saved, previousLevelMismatch: true },
+    { ...saved, precedingBulletin: { ...saved.precedingBulletin, issuedAt: issued.issuedAt } },
+  ]) {
+    await check(change);
+    assert.match(result.textContent, /Selection unchanged/);
+    assert.deepEqual(download(), old);
+  }
+  setRows([issued, end]);
+  await refresh();
+  assert.equal(result.textContent, '');
+  await check(saved);
+  assert.match(result.textContent, /preceding report/);
+  assert.equal(select.value, '');
+  assert(calls.every(method => method === 'GET'));
+});
+
+test('late municipal comparison reads cannot change a newer selection, file or archive', async () => {
+  for (const event of ['selection', 'file', 'failed', 'expired', 'changed']) {
+    const { get, select, issued, updated, setRows, setFollowId, refresh } = await mountConsole();
+    const input = get('follow-file'), result = get('follow-file-result');
+    get('follow-latest').onclick();
+    const saved = decodeURIComponent(get('follow-download').href.split(',')[1]);
+    setRows([issued, updated]);
+    await refresh();
+    get('follow-latest').onclick();
+    let finish;
+    input.files = [{ size: 400, text: () => new Promise(resolve => { finish = resolve; }) }];
+    const pending = input.onchange();
+    if (event === 'selection') {
+      get('follow-previous').onclick();
+      get('follow-next').onclick();
+    } else if (event === 'file') {
+      input.files = [{ size: 1, text: async () => '{' }];
+      await input.onchange();
+      assert.match(result.textContent, /Cannot read/);
+    } else {
+      if (event === 'expired') setFollowId('another');
+      else setRows(event === 'failed' ? null : [issued, { ...updated, level: 3 }]);
+      await refresh();
+    }
+    const current = [select.value, result.textContent];
+    finish(saved);
+    await pending;
+    assert.deepEqual([select.value, result.textContent], current);
+  }
+});
+
+test('rejects an oversized comparison before opening it', async () => {
+  const { get } = await mountConsole();
+  let read = false;
+  const input = get('follow-file');
+  input.files = [{ size: 65537, text: async () => { read = true; } }];
+  await input.onchange();
+  assert.equal(read, false);
+  assert.match(get('follow-file-result').textContent, /64 KiB/);
+});

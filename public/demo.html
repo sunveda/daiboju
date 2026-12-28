@@ -28,6 +28,7 @@
   #follow-days { display: grid; gap: 8px; min-width: 0; }
   #follow-pause { margin-top: 8px; }
   #follow-choices, #follow-differences { display: grid; gap: 8px; margin-bottom: 8px; min-width: 0; }
+  #follow-file { box-sizing: border-box; max-width: 100%; }
   #follow-choices select { margin-bottom: 0; min-width: 0; }
   #follow-position, #follow-difference, #follow-counts { margin: 0; }
   #follow-differences { border-left: 3px solid var(--ink); padding-left: 12px; }
@@ -157,6 +158,13 @@
             <select id="follow-day"></select>
             <button id="follow-first" type="button" class="btn ghost" disabled>Select first bulletin on date</button>
           </div>
+          <details class="source-checksums small">
+            <summary>Reopen a downloaded comparison</summary>
+            <label for="follow-file">Comparison JSON (up to 64 KiB)</label>
+            <input id="follow-file" type="file" accept=".json,application/json" aria-describedby="follow-file-hint">
+            <div id="follow-file-hint">Checked here against the displayed archive. Only a matching pair can be selected. No file is sent and no drill starts.</div>
+          </details>
+          <div id="follow-file-result" role="status" class="small"></div>
           <label for="follow-bulletin">Saved municipal bulletin</label>
           <select id="follow-bulletin" aria-describedby="follow-position follow-difference follow-mismatch follow-unavailable"></select>
           <p id="follow-position" class="small muted" role="status"></p>
@@ -461,6 +469,10 @@ function compareSavedLevel(earlier, reported) {
     ? previousLevelDiffers(earlier, reported) : null;
 }
 
+function evidenceEntry(row) {
+  return { ...followedIssue(row), previousLevel: row.previousLevel ?? null };
+}
+
 // Export only the two rows visible to this reader. Never copy request credentials,
 // archive paths, or an inferred level into a drill artifact.
 function showFollowEvidence(rows, index) {
@@ -474,16 +486,13 @@ function showFollowEvidence(rows, index) {
     download.removeAttribute('href');
     return;
   }
-  function entry(row) {
-    return { ...followedIssue(row), previousLevel: row.previousLevel ?? null };
-  }
   function describe(row) {
     return exactJst(row.issuedAt) + ' · ' + row.status +
       '\nLevel ' + (row.level ?? 'unavailable') + ' · reported previous level ' + (row.previousLevel ?? 'unavailable') +
       '\nBulletin ID ' + row.id;
   }
-  const bulletin = entry(rows[index]);
-  const precedingBulletin = index > 0 ? entry(rows[index - 1]) : null;
+  const bulletin = evidenceEntry(rows[index]);
+  const precedingBulletin = index > 0 ? evidenceEntry(rows[index - 1]) : null;
   const previousLevelMismatch = compareSavedLevel(precedingBulletin?.level, bulletin.previousLevel);
   selected.textContent = 'Selected · ' + describe(bulletin);
   prior.textContent = precedingBulletin ? 'Preceding · ' + describe(precedingBulletin)
@@ -498,9 +507,17 @@ function showFollowEvidence(rows, index) {
   download.href = 'data:application/json;charset=utf-8,' + encodeURIComponent(JSON.stringify(evidence, null, 2) + '\n');
 }
 
+let comparisonRead = 0;
+function clearFileCheck() {
+  comparisonRead++;
+  $('follow-file-result').textContent = '';
+  $('follow-file').value = '';
+}
+
 let clearFollowComparison;
 function expireFollow() {
   followExpired = true;
+  clearFileCheck();
   showSavedDays();
   showOmissions();
   clearFollowComparison?.();
@@ -1030,6 +1047,7 @@ if (municipalFollow) {
   function updatePosition() {
     showDifference();
     const count = select.options.length - 1;
+    if (count < 1) clearFileCheck();
     const current = select.selectedIndex;
     const newer = count - current;
     showMismatch(current);
@@ -1085,6 +1103,7 @@ if (municipalFollow) {
       const previous = displayed[select.selectedIndex - 1] ?? interrupted;
       const selected = previous && rows.find(row => sameIssue(previous, row));
       if (rows.length !== displayed.length || rows.some((row, index) => !sameIssue(row, displayed[index]))) {
+        clearFileCheck();
         showSavedDays(rows);
         select.replaceChildren(new Option('Choose a saved bulletin', ''));
         for (const row of rows) select.add(new Option(issueLabel(row), row.id));
@@ -1142,6 +1161,7 @@ if (municipalFollow) {
   }
   $('follow-refresh').onclick = refresh;
   select.onchange = () => {
+    clearFileCheck();
     clearResults();
     $('status').textContent = '';
     updatePosition();
@@ -1152,6 +1172,54 @@ if (municipalFollow) {
     select.onchange();
     select.focus();
   }
+  // Use the file only to locate a pair. The current reader supplies every
+  // displayed field, every replay parameter and the new download.
+  const input = $('follow-file');
+  input.onchange = async () => {
+    const file = input.files?.[0];
+    clearFileCheck();
+    if (!file || followExpired || !displayed.length) return;
+    const reading = comparisonRead;
+    const result = $('follow-file-result');
+    if (file.size > 65536) {
+      result.textContent = 'The comparison exceeds 64 KiB. Selection unchanged.';
+      return;
+    }
+    let saved;
+    try {
+      saved = JSON.parse(await file.text());
+    } catch {
+      if (reading === comparisonRead) result.textContent = 'Cannot read this comparison. Selection unchanged.';
+      return;
+    }
+    if (reading !== comparisonRead || followExpired) return;
+    if (saved?.kind !== 'municipal-drill-comparison' || saved.version !== 1 ||
+        !Number.isSafeInteger(saved.position) || saved.position < 1 ||
+        !saved.bulletin || typeof saved.bulletin.id !== 'string') {
+      result.textContent = 'Choose a version 1 drill comparison. Selection unchanged.';
+      return;
+    }
+    if (saved.hazard !== municipalFollow.hazard || saved.areaCode !== municipalFollow.areaCode) {
+      result.textContent = 'Different hazard or municipality. Selection unchanged.';
+      return;
+    }
+    const index = displayed.findIndex(row => row.id === saved.bulletin.id);
+    if (index < 0 || !sameIssue(saved.bulletin, evidenceEntry(displayed[index]))) {
+      result.textContent = 'The saved report is missing or revised. Selection unchanged.';
+      return;
+    }
+    const prior = index > 0 ? evidenceEntry(displayed[index - 1]) : undefined;
+    if (!samePreviousIssue(saved.precedingBulletin, prior) ||
+        saved.previousLevelMismatch !== compareSavedLevel(prior?.level, displayed[index].previousLevel)) {
+      result.textContent = 'The preceding report or level comparison differs. Selection unchanged.';
+      return;
+    }
+    if (select.selectedIndex === index + 1) select.focus();
+    else selectSaved(index + 1);
+    $('follow-evidence').open = true;
+    result.textContent = saved.position === index + 1 ? 'Comparison matched the displayed archive.'
+      : 'Comparison matched at a new position in the displayed archive.';
+  };
   const day = $('follow-day');
   const first = $('follow-first');
   day.onchange = () => { first.disabled = followExpired || $('follow-days').hidden || !day.value; };
