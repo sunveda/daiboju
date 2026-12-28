@@ -20,7 +20,8 @@
   .source-checksums summary { cursor: pointer; padding: 10px 0; min-height: 44px; font-weight: 700; }
   .source-checksums p { border-top: 1px solid var(--line); padding: 8px 0; white-space: pre-line;
     font: .875rem/1.45 ui-monospace, monospace; }
-  #volcano-search { width: 100%; min-width: 0; min-height: 44px; padding: 8px; font: inherit; box-sizing: border-box; }
+  #volcano-search { width: 100%; min-width: 0; min-height: 44px; padding: 8px; font: inherit; box-sizing: border-box; margin: 4px 0 12px; }
+  #volcano-index select { margin-top: 4px; height: max(44px, 3em); }
   #volcano-search-count { margin: 6px 0 12px; }
   #volcano-archive .bulletin-choice { min-width: 0; margin-bottom: 16px; }
   #volcano-report, #forecast-source, #wind-baseline, #bulletin-detail { overflow-wrap: anywhere; }
@@ -104,6 +105,12 @@
           <div id="volcano-index" hidden>
             <label for="volcano-search">Filter by municipality code or any recorded name</label>
             <input id="volcano-search" type="search" maxlength="100" autocomplete="off" spellcheck="false" aria-describedby="volcano-search-count">
+            <label for="volcano-frequency">Saved reports listing the municipality</label>
+            <select id="volcano-frequency" aria-describedby="volcano-search-count">
+              <option value="">Any number</option>
+              <option value="multiple">Two or more reports</option>
+              <option value="single">One report only</option>
+            </select>
             <div id="volcano-search-count" class="small muted" role="status"></div>
             <label for="volcano-town">Find a municipality across saved reports</label>
             <select id="volcano-town" aria-describedby="volcano-span"></select>
@@ -713,7 +720,7 @@ if (volcanoHistory) {
     const town = $('volcano-town'), jump = $('volcano-jump'), last = $('volcano-last');
     if (reports.length > 1 && byTown.size) {
       $('volcano-index').hidden = false;
-      const search = $('volcano-search');
+      const search = $('volcano-search'), frequency = $('volcano-frequency');
       const codes = [...byTown.keys()].sort();
       const normalize = value => value.normalize('NFKC').trim().toLowerCase();
       function filterTowns() {
@@ -722,6 +729,8 @@ if (volcanoHistory) {
         let found = 0;
         for (const code of codes) {
           const { first, names, indices } = byTown.get(code);
+          if (frequency.value === 'multiple' && indices.length < 2) continue;
+          if (frequency.value === 'single' && indices.length !== 1) continue;
           const name = query && !code.includes(query)
             ? [...names].find(value => normalize(value).includes(query)) : first.name;
           if (name === undefined) continue;
@@ -732,9 +741,10 @@ if (volcanoHistory) {
         town.disabled = !found;
         $('volcano-search-count').textContent = found
           ? 'Showing ' + found + ' of ' + codes.length + ' municipalities'
-          : 'No matching municipalities. Clear the search or check the name or code.';
+          : frequency.value ? 'No matching municipalities. Change the report count or clear the search.'
+            : 'No matching municipalities. Clear the search or check the name or code.';
       }
-      search.oninput = () => {
+      search.oninput = frequency.onchange = () => {
         filterTowns();
         syncVolcanoControls();
       };
