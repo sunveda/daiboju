@@ -1,6 +1,7 @@
 """Capture official JMA reports for local replay. No connection to alert delivery."""
 
 import argparse
+from bisect import bisect_left
 from collections import Counter
 import hashlib
 import json
@@ -912,6 +913,46 @@ def previous_level_mismatch(earlier, current):
     return saved != reported
 
 
+def trace_municipal_updates(snapshot):
+    """Link only adjacent, validated municipal rows back to a saved issuance."""
+    def instant(row):
+        return datetime.fromisoformat(row["issuedAt"].replace("Z", "+00:00"))
+
+    omissions = sorted(instant(row) for row in snapshot["omissionTimes"])
+    trace = []
+    issuance = previous = None
+    for row in snapshot["bulletins"]:
+        status = row["status"]
+        if status == "発表":
+            issuance = row["id"]
+            link = "issuance"
+        elif status == "発表警報・注意報はなし":
+            issuance = None
+            link = "no_warning"
+        elif issuance is None:
+            link = "no_linked_issuance"
+        else:
+            # An omission tied with either endpoint has no known ordering.
+            index = bisect_left(omissions, instant(previous))
+            mismatch = previous_level_mismatch(previous, row)
+            if index < len(omissions) and omissions[index] <= instant(row):
+                link = "area_omitted"
+            elif mismatch is None:
+                link = "unknown_previous_level"
+            elif mismatch:
+                link = "previous_level_mismatch"
+            else:
+                link = "linked"
+            if link != "linked":
+                issuance = None
+        trace.append({"bulletinId": row["id"], "issuanceId": issuance,
+                      "link": link, "reportedChange": reported_change(row)})
+        if status == "解除":
+            issuance = None
+        previous = row
+    return trace
+
+
 def find_previous_mismatches(snapshot):
     """Compare explicit levels within each saved timeline without inferring an alert change."""
     groups = []
@@ -1128,6 +1169,8 @@ def main():
         drill.add_argument("database")
         drill.add_argument("hazard", choices=PRODUCTS)
         if command == "drill-history":
+            drill.add_argument("--trace-updates", action="store_true",
+                               help="trace saved updates and cancellations to a municipal issuance, including omission times")
             drill.add_argument("--omission-times", action="store_true",
                                help="group saved reports omitting this municipality by issue time in JST")
             drill.add_argument("--allow-empty", action="store_true", help="return an empty timeline while awaiting a matching saved bulletin")
@@ -1266,7 +1309,10 @@ def main():
             if args.command in ("drill-history", "drill-areas"):
                 result = drill_history(db, args.hazard, getattr(args, "area_code", None), args.start, args.end or args.start,
                                        allow_empty=getattr(args, "allow_empty", False),
-                                       omission_times=getattr(args, "omission_times", False))
+                                       omission_times=args.command == "drill-history" and
+                                       (args.omission_times or args.trace_updates))
+                if args.command == "drill-history" and args.trace_updates:
+                    result["updateTrace"] = trace_municipal_updates(result)
                 if args.command == "drill-areas" and args.find_change:
                     result = find_drill_changes(result, args.find_change, with_previous=args.with_previous)
                 elif args.command == "drill-areas" and args.find_previous_mismatch:
