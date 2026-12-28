@@ -15,7 +15,7 @@ async function openConsole(reports, queue = {}) {
   const windHistory = { archiveId: 'original', areaCode: '460031', reports,
     pendingDownloads: 0, range: '2020-09-30', ...queue };
   const buttons = [];
-  let select, baseline, response, request;
+  let select, baseline, filter, response, request;
   get('scen').append = group => { get('scen').group = group; };
   await runConsole({
     window: {}, document: {
@@ -29,7 +29,8 @@ async function openConsole(reports, queue = {}) {
             setAttribute(key, value) { this[key] = value; },
             focus() { this.focused = true; },
           };
-          if (select) baseline = field;
+          if (baseline) filter = field;
+          else if (select) baseline = field;
           else select = field;
           return field;
         }
@@ -56,7 +57,7 @@ async function openConsole(reports, queue = {}) {
     (button('Compare with previous saved forecast') || button('Compare with chosen earlier forecast')).onclick();
     await setImmediate();
   };
-  return { select, baseline, get, button, replay, compare, lastRequest: () => request };
+  return { select, baseline, filter, get, button, replay, compare, lastRequest: () => request };
 }
 
 test('empty typhoon periods still distinguish outstanding retries from first downloads', async () => {
@@ -295,6 +296,48 @@ test('filters periods by start date in Japan, with partial days across the year 
   await replay(table);
   assert.equal(filter.value, '');
   assert.equal(rows().length, 40);
+});
+
+test('filters events without renumbering or bypassing notices, and clears previous results', async () => {
+  const other = { ...report, eventId: 'B', source: 'other.xml' };
+  const exercise = { ...previous, status: '訓練', source: 'exercise.xml' };
+  const cancel = { ...report, infoType: '取消', source: 'cancel.xml' };
+  const tab = await openConsole([other, previous, exercise, current, cancel]);
+  const { filter, select, baseline, get, button, compare, lastRequest } = tab;
+  assert.deepEqual(filter.options.map(o => o.text), ['All events (5)', 'B · 通常 (1)', 'A · 通常 (3)', 'A · 訓練 (1)']);
+  function narrow(value) {
+    filter.value = value;
+    filter.onchange();
+    assert.equal(select.value, '');
+    assert.equal(get('wind-comparison').hidden, true);
+    assert.equal(baseline.options.length, 0);
+  }
+  narrow('1');
+  assert.deepEqual(select.options.map(o => o.value), ['', previous.source, current.source, cancel.source]);
+  assert.match(select.options[2].text, /Archive entry 4/);
+  select.value = current.source;
+  select.onchange();
+  assert.match(baseline.options[0].text, /Archive entry 2/);
+  assert.equal(lastRequest(), undefined);
+  await compare(forecast(current, '2020-09-30T06:00:00Z', Array(40).fill(1)),
+    forecast(previous, '2020-09-30T03:00:00Z', Array(40).fill(0)));
+  assert.equal(get('wind-comparison').hidden, false);
+  const sent = lastRequest();
+  narrow('2');
+  assert.deepEqual(select.options.map(o => o.value), ['', exercise.source]);
+  select.value = current.source;
+  button('Inspect').onclick();
+  assert.equal(lastRequest(), sent);
+  narrow('');
+  assert.equal(select.options.length, 6);
+  const gap = await openConsole([previous, { ...other, eventId: null }, current]);
+  gap.filter.value = '0';
+  gap.filter.onchange();
+  gap.select.value = current.source;
+  gap.select.onchange();
+  assert.equal(gap.baseline.options.length, 0);
+  assert.equal(gap.button('Compare with previous saved forecast').hidden, true);
+  assert.equal((await openConsole([previous, current])).filter, undefined);
 });
 
 test('compares only identical absolute periods, preserving zero and excluding unshared endpoints', async () => {

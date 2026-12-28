@@ -1441,13 +1441,24 @@ for (const [key, label] of Object.entries(scenarios)) {
     }
     group.append(label, counts);
     if (windHistory.reports.length) {
-      select.add(new Option('Choose an archived bulletin', ''));
-      // Notices can share an issue time, event, serial and publication type.
-      for (const [i, r] of windHistory.reports.entries()) {
+      // Keep original entry numbers even when other events are hidden.
+      const entries = windHistory.reports.map((r, i) => {
         const description = [formatJst(r.issuedAt) + ' JST', r.storm, r.eventId, r.serial && ('#' + r.serial),
           r.status, r.infoType, r.noticeOnly && 'Metadata only'].filter(Boolean).join(' · ');
-        select.add(new Option(`Archive entry ${i + 1} · ${description}`, r.source));
+        return new Option(`Archive entry ${i + 1} · ${description}`, r.source);
+      });
+      const groups = new Map();
+      for (const [i, r] of windHistory.reports.entries()) {
+        const known = r.eventId?.trim() && r.status?.trim();
+        const key = known ? JSON.stringify([r.eventId, r.status]) : '';
+        if (!groups.has(key)) groups.set(key, {
+          name: known ? r.eventId + ' · ' + r.status : 'Missing event ID or publication status',
+          entries: [],
+        });
+        groups.get(key).entries.push(entries[i]);
       }
+      let visibleEntries = entries;
+      select.replaceChildren(new Option('Choose a bulletin', ''), ...entries);
       const position = Object.assign(document.createElement('p'), {
         id: 'wind-position', className: 'small', role: 'status', hidden: true,
       });
@@ -1477,7 +1488,8 @@ for (const [key, label] of Object.entries(scenarios)) {
         select.focus();
       }
       select.onchange = () => {
-        const archiveIndex = windHistory.reports.findIndex(r => r.source === select.value);
+        const archiveIndex = visibleEntries.some(option => option.value === select.value)
+          ? windHistory.reports.findIndex(r => r.source === select.value) : -1;
         const current = windHistory.reports[archiveIndex];
         // Preserve archive order, including corrections with the same serial. Keep exercises separate.
         const related = current?.eventId?.trim() && current.status?.trim()
@@ -1491,7 +1503,7 @@ for (const [key, label] of Object.entries(scenarios)) {
         const candidates = earlierWindForecasts(windHistory.reports, archiveIndex);
         field.hidden = candidates.length < 2;
         baseline.replaceChildren(...candidates.map(i =>
-          new Option(select.options[i + 1].text, windHistory.reports[i].source)));
+          new Option(entries[i].text, windHistory.reports[i].source)));
         baseline.value = windHistory.reports[candidates[0]]?.source ?? '';
         function chosenEarlier() {
           const i = candidates.find(i => windHistory.reports[i].source === baseline.value);
@@ -1517,13 +1529,35 @@ for (const [key, label] of Object.entries(scenarios)) {
         const progress = index < 0
           ? 'Event ID or publication status unavailable. Choose another bulletin from the list.'
           : `Saved bulletin ${index + 1} of ${related.length} for ${current.eventId} (${current.status}) in this period. The archive may have gaps.`;
-        position.textContent = current ? select.options[archiveIndex + 1].text + '\n' + progress : '';
+        position.textContent = current ? entries[archiveIndex].text + '\n' + progress : '';
       };
+      const filters = [];
+      if (groups.size > 1) {
+        const events = [...groups.values()];
+        const filter = Object.assign(document.createElement('select'), { id: 'wind-event' });
+        filter.setAttribute('aria-controls', select.id);
+        filter.add(new Option('All events (' + entries.length + ')', ''));
+        events.forEach((event, i) => filter.add(new Option(
+          event.name + ' (' + event.entries.length + ')', String(i))));
+        filter.onchange = () => {
+          // Only filter the menu. Earlier forecasts must still be checked against
+          // the complete archive, including notices with missing event IDs.
+          visibleEntries = filter.value === '' ? entries : events[filter.value]?.entries ?? [];
+          select.replaceChildren(new Option('Choose a bulletin', ''), ...visibleEntries);
+          select.value = '';
+          select.onchange();
+        };
+        filters.push(Object.assign(document.createElement('label'), {
+          htmlFor: filter.id, textContent: 'Filter by event ID and publication status',
+        }), filter);
+      }
       b.onclick = () => {
-        if (!select.value) { select.focus(); $('status').textContent = 'Choose a bulletin first.'; return; }
+        if (!visibleEntries.some(entry => entry.value === select.value)) {
+          select.focus(); $('status').textContent = 'Choose a bulletin first.'; return;
+        }
         run(key, b, {bulletinId: select.value, archiveId: windHistory.archiveId});
       };
-      group.append(select, position, navigation, b);
+      group.append(...filters, select, position, navigation, b);
     }
     $('scen').append(group);
   } else if (forecastAreas[key]) {
