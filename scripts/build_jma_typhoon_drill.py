@@ -201,6 +201,30 @@ def forecast_history(documents, code, start, end):
     return [row for _, _, row in rows]
 
 
+def forecast_periods(reports):
+    """Index exact area windows across saved reports, irrespective of their published value."""
+    counts = Counter()
+    unavailable = 0
+    step = timedelta(hours=3)
+    jst = timezone(timedelta(hours=9))
+    for report in reports:
+        if "area" not in report:
+            unavailable += 1
+            continue
+        try:
+            start = instant(report["forecastStart"]).astimezone(jst)
+            if start.microsecond:
+                raise ValueError("Expected a whole-second forecast period start")
+            for _ in report["area"]["threeHourly"]:
+                counts[start] += 1
+                start += step
+        except OverflowError as exc:
+            raise ValueError("Invalid forecast period range") from exc
+    periods = [{"start": start.isoformat(), "end": (start + step).isoformat(), "reports": count}
+               for start, count in sorted(counts.items())]
+    return {"periodsJst": periods, "unavailableReports": unavailable}
+
+
 def forecast_period(reports, period_start):
     """Select one exact three-hour window from each saved area forecast, without interpolation."""
     if not re.fullmatch(r"[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}(?::[0-9]{2})?(?:Z|[+-](?:[01][0-9]|2[0-3]):[0-5][0-9])",

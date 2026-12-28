@@ -749,6 +749,14 @@ python3 scripts/archive_jma.py typhoon-areas "$archive" 2026-11-01 2026-11-07
 npm run dev -- --typhoon-history "$archive" 460031 2026-11-01 2026-11-07
 ```
 
+To find the available three-hour windows for one area, list them by the issue dates of the saved reports.
+
+```sh
+python3 scripts/archive_jma.py typhoon-history "$archive" 460031 2021-03-19 --list-periods
+```
+
+Each row in `periodsJst` gives the exact start and end in Japan time and the number of saved reports containing that window for the area. A published zero counts. Times can fall outside the issue dates. The count can span several storms or publication groups. Check the event IDs and notices in the history before comparing reports. `unavailableReports` counts entries with no validated table for the selected area, including cancellations. Copy a listed start into a separate query with `--period-start`.
+
 To follow a single three-hour forecast period across the saved bulletins, add `--period-start` to `typhoon-history`. For example, the bundled sample has an issue date in March 2021 and a forecast start in September 2020. After loading that sample into a local archive, run the following.
 
 ```sh

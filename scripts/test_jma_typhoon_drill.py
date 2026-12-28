@@ -11,7 +11,7 @@ from pathlib import Path
 from xml.etree import ElementTree as ET
 
 from archive_jma import open_archive, weather_snapshot
-from build_jma_typhoon_drill import MEMBER, TITLE, W, build_sample, decode_report, forecast_areas, forecast_history, forecast_period, render
+from build_jma_typhoon_drill import MEMBER, TITLE, W, build_sample, decode_report, forecast_areas, forecast_history, forecast_period, forecast_periods, render
 
 ROOT = Path(__file__).resolve().parents[1]
 FIXTURE = ROOT / "test/fixtures/jma/typhoon-vpta50.zip"
@@ -109,6 +109,30 @@ class TyphoonForecastTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "broken.xml"):
             forecast_areas([("broken.xml", b"<")], date.min, date.max)
 
+    def test_period_index_counts_exact_windows_and_preserves_availability(self):
+        day = date(2021, 3, 19)
+        valid = forecast_history([("original", self.raw)], "460031", day, day)[0]
+        equivalent = dict(valid, forecastStart="2020-09-30T06:00:00Z")
+        shifted = dict(valid, forecastStart="2020-09-30T09:00:00Z")
+        shifted["area"] = dict(valid["area"], threeHourly=[0] * 40)
+        omitted = forecast_history([("elsewhere", self.raw)], "000000", day, day)[0]
+        reports = [shifted, omitted, equivalent, {"infoType": "取消"}, valid]
+        index = forecast_periods(reports)
+        self.assertEqual(index["unavailableReports"], 2)
+        periods = index["periodsJst"]
+        self.assertEqual([row["reports"] for row in periods], [2] + [3] * 39 + [1])
+        self.assertEqual(periods[0]["start"], "2020-09-30T15:00:00+09:00")
+        self.assertEqual(periods[-1]["end"], "2020-10-05T18:00:00+09:00")
+        for row in periods:
+            result = forecast_period(reports, row["start"])
+            self.assertEqual(result["periodJst"]["end"], row["end"])
+            self.assertEqual(sum(r["periodStatus"] == "reported" for r in result["reports"]), row["reports"])
+        self.assertEqual(forecast_periods([]), {"periodsJst": [], "unavailableReports": 0})
+        self.assertEqual(forecast_periods([omitted]), {"periodsJst": [], "unavailableReports": 1})
+        for invalid in ("9999-12-31T12:00Z", "2020-09-30T06:00:00.1Z"):
+            with self.assertRaises(ValueError):
+                forecast_periods([dict(valid, forecastStart=invalid)])
+
     def test_one_window_across_shifted_forecasts_notices_and_omissions(self):
         day = date(2021, 3, 19)
         valid = forecast_history([("original", self.raw)], "460031", day, day)[0]
@@ -166,7 +190,19 @@ class TyphoonForecastTests(unittest.TestCase):
             history = run("typhoon-history", first["code"], "2021-03-19")
             self.assertEqual(history["reports"][0]["area"]["name"], first["name"])
             self.assertEqual(history["pendingDownloads"], 1)
-            single = run("typhoon-history", first["code"], "2021-03-19", "--period-start", "2020-09-30T06:00Z")
+            windows = run("typhoon-history", first["code"], "2021-03-19", "--list-periods")
+            self.assertEqual(windows["areaCode"], first["code"])
+            self.assertEqual(windows["pendingDownloads"], 1)
+            self.assertEqual(len(windows["periodsJst"]), 40)
+            self.assertNotIn("reports", windows)
+            start = windows["periodsJst"][0]["start"]
+            with self.assertRaises(subprocess.CalledProcessError) as error:
+                subprocess.check_output([sys.executable, str(ROOT / "scripts/archive_jma.py"), "typhoon-history",
+                                         str(path), first["code"], "2021-03-19", "--list-periods",
+                                         "--period-start", start], stderr=subprocess.PIPE)
+            self.assertEqual(error.exception.returncode, 2)
+            self.assertIn(b"--list-periods", error.exception.stderr)
+            single = run("typhoon-history", first["code"], "2021-03-19", "--period-start", start)
             self.assertEqual(single["pendingDownloads"], 1)
             self.assertEqual(single["reports"][0]["probabilityPercent"],
                              history["reports"][0]["area"]["threeHourly"][0])
