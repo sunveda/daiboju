@@ -123,6 +123,17 @@ test('reported change filters grouped areas and issues without replaying or infe
   await get('sample-preview').onclick();
   const expectedIssue = { ...second[3], municipality: east };
   assert.deepEqual(selection, { scenario: 'sample', areaCode: east.code, bulletinId: '4', expectedIssue });
+  const jump = get('sample-preceding');
+  jump.onclick();
+  assert.equal(filter.value, 'all');
+  assert.equal(area.value, east.code);
+  await get('sample-preview').onclick();
+  assert.deepEqual(selection, { scenario: 'sample', areaCode: east.code, bulletinId: '3',
+    expectedIssue: { ...second[2], municipality: east } });
+  jump.onclick();
+  assert.equal(filter.value, 'cancellation');
+  await get('sample-preview').onclick();
+  assert.deepEqual(selection, { scenario: 'sample', areaCode: east.code, bulletinId: '4', expectedIssue });
   for (const stale of [null, { ...expectedIssue, level: 3 }, { ...expectedIssue, municipality: south },
     { ...expectedIssue, issuedAt: 'changed' }, { ...expectedIssue, sourceSha256: 'changed' }]) {
     setReplay(() => ({ ok: true, ms: 5, deliveries: [], events: [], bulletin: stale,
@@ -158,6 +169,16 @@ for (const hazard of ['rain', 'landslide']) {
     }
     assert.match(issue.options[0].text, /^11-2[78] [0-9]{2}:[0-9]{2} · Cancelled$/);
     const cancellation = rows.find(row => row.status === '解除');
+    const previous = get('sample-preceding');
+    assert.equal(previous.hidden, false);
+    previous.onclick();
+    assert.equal(filter.value, 'all');
+    assert.equal(issue.value, rows[rows.indexOf(cancellation) - 1].id);
+    assert.match(previous.textContent, /^Return to bulletin /);
+    previous.onclick();
+    assert.equal(filter.value, 'cancellation');
+    assert.equal(issue.value, cancellation.id);
+    assert.equal(issue.options.length, 1);
     choose('all');
     assert.equal(issue.value, cancellation.id);
     assert.match(get('sample-selection').textContent, /名護市 .*Cancelled/);
@@ -174,6 +195,12 @@ for (const hazard of ['rain', 'landslide']) {
     setReplay(() => ({ ok: true, ms: 1, bulletin: cancellation, previews: [], events: [], deliveries: [] }));
     await get('sample-preview').onclick();
     assert.match(get('bulletin-detail').textContent, /名護市 .*cancellation/);
+    const after = calls.length;
+    previous.onclick();
+    assert.equal(get('bulletin-detail').hidden, true);
+    assert.equal(calls.length, after);
+    choose('any');
+    assert.doesNotMatch(previous.textContent, /Return to bulletin/);
   });
 }
 
@@ -204,12 +231,37 @@ test('change context uses the preceding saved row for the selected area even whe
   const context = () => get('sample-context').textContent;
   change('change', 'any');
   assert.deepEqual(Array.from(get('sample-bulletin').options, o => o.value), ['1', '4', '6']);
+  const back = get('sample-preceding');
+  assert.equal(back.hidden, true);
   assert.match(context(), /1 of 6.*No earlier/);
   change('bulletin', '4');
   assert.match(context(), /4 of 6.*03:00:00.*Level 2/);
   assert.match(context(), /previous level 3.*incomplete/);
+  back.onclick();
+  assert.equal(get('sample-bulletin').value, '3');
+  assert.equal(get('sample-change').value, 'all');
+  assert.equal(get('sample-municipality').value, north.code);
+  back.onclick();
+  assert.equal(get('sample-bulletin').value, '4');
+  assert.equal(get('sample-change').value, 'any');
   change('municipality', east.code);
   assert.match(context(), /2 of 2.*01:00:00.*Level 3/);
+  back.onclick();
+  assert.equal(get('sample-bulletin').value, '1');
+  assert.equal(get('sample-municipality').value, east.code);
+  assert.equal(back.hidden, false);
+  assert.match(back.textContent, /Return to bulletin 2/);
+  back.onclick();
+  assert.equal(get('sample-bulletin').value, '4');
+  assert.equal(get('sample-municipality').value, east.code);
+  back.onclick();
+  change('municipality', north.code);
+  assert.equal(back.hidden, true);
+  change('bulletin', '4');
+  back.onclick();
+  change('bulletin', '2');
+  assert.equal(back.textContent, 'Select preceding bulletin');
+  assert.match(context(), /2 of 6/);
   assert.doesNotMatch(context(), /incomplete/);
   change('municipality', north.code);
   change('change', 'cancellation');

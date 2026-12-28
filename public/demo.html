@@ -41,6 +41,7 @@
   #follow-navigation, #volcano-navigation:not([hidden]), #volcano-jumps, .wind-navigation { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 12rem), 1fr)); gap: 8px; }
   .wind-navigation { margin-bottom: 8px; }
   .wind-navigation .wind-compare { grid-column: 1 / -1; }
+  .scen .btn.preceding { margin-bottom: 8px; }
   .scen .btn { margin: 0; text-align: left; justify-content: flex-start; }
   .lanes { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; }
   @media (max-width: 760px) { .lanes { grid-template-columns: 1fr; } }
@@ -1262,8 +1263,13 @@ for (const [key, label] of Object.entries(scenarios)) {
         const areaLabel = Object.assign(document.createElement('label'), { htmlFor: area.id, textContent: 'Municipal forecast area' });
         group.append(areaLabel, area);
       }
+      return { filter, fillAreas };
     }
-    addChangeFilter();
+    const { filter, fillAreas } = addChangeFilter();
+    const preceding = Object.assign(document.createElement('button'), {
+      id: key + '-preceding', type: 'button', className: 'btn ghost preceding',
+    });
+    let origin = null;
     // Only shorten timestamps when each issue stays distinguishable in the menu.
     const compact = fixed && new Set(bulletins[key].map(row => exactJst(row.issuedAt).slice(5, 16))).size === bulletins[key].length;
     const detail = Object.assign(document.createElement('p'), { id: key + '-selection', className: 'small' });
@@ -1271,6 +1277,7 @@ for (const [key, label] of Object.entries(scenarios)) {
     const context = Object.assign(document.createElement('p'), { id: key + '-context', className: 'small' });
     context.setAttribute('role', 'status');
     select.setAttribute('aria-describedby', detail.id + ' ' + context.id);
+    preceding.setAttribute('aria-describedby', detail.id + ' ' + context.id);
     const descriptions = new Map();
     function levelLabel(entry) {
       if (entry.status === '解除') return 'Cancelled';
@@ -1302,6 +1309,7 @@ for (const [key, label] of Object.entries(scenarios)) {
       const current = place?.rows.find(row => row.id === select.value);
       if (!current) {
         detail.textContent = context.textContent = '';
+        preceding.hidden = true;
         return;
       }
       detail.textContent = place.name + ' (' + place.code + ') · ' + descriptions.get(select.value);
@@ -1317,17 +1325,34 @@ for (const [key, label] of Object.entries(scenarios)) {
         ? ' This report lists previous level ' + current.previousLevel + '. The archive may be incomplete.'
         : '';
       context.textContent = position + previous + mismatch;
+      preceding.hidden = !earlier && !origin;
+      preceding.textContent = origin ? 'Return to bulletin ' + origin.number : 'Select preceding bulletin';
     }
     fillBulletins();
     describeSelection();
-    function selectionChanged() {
+    function selectionChanged(restore = null) {
+      origin = restore;
       describeSelection();
       clearResults();
       $('status').textContent = area
         ? 'Check the selected area and bulletin before replaying. Only reported changes are used for filtering.'
         : 'Select a bulletin and run its replay.';
     }
-    select.onchange = selectionChanged;
+    // A manual edit ends the round trip, even when another area reuses a report ID.
+    preceding.onclick = () => {
+      const place = selectedPlace();
+      if (!place) return;
+      const index = place.timeline.findIndex(row => row.id === select.value);
+      if (index < 0 || (!origin && index === 0)) return;
+      const target = origin ?? { filter: 'all', id: place.timeline[index - 1].id };
+      const restore = origin ? null : { filter: filter.value, id: select.value, number: index + 1 };
+      filter.value = target.filter;
+      fillAreas(place.code);
+      fillBulletins();
+      select.value = target.id;
+      selectionChanged(restore);
+    };
+    select.onchange = () => selectionChanged();
     if (area) area.onchange = () => { fillBulletins(); selectionChanged(); };
     b.onclick = () => {
       const place = selectedPlace();
@@ -1344,7 +1369,7 @@ for (const [key, label] of Object.entries(scenarios)) {
       } });
     };
     group.append(label, select);
-    group.append(detail, context, b);
+    group.append(detail, context, preceding, b);
     $('scen').append(group);
   } else {
     b.onclick = () => run(key, b);
