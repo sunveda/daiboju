@@ -326,6 +326,41 @@ test('compares only identical absolute periods, preserving zero and excluding un
   assert.equal(get('wind-differences').children.length, 0);
 });
 
+test('keeps single-bulletin periods separate across both shift directions and clears stale coverage', async () => {
+  const { select, get, compare } = await openConsole([previous, current]);
+  select.value = current.source;
+  select.onchange();
+  const early = forecast(previous, '2020-09-30T09:00:00Z', [0, 11, ...Array(36).fill(9), 88, 99]);
+  const late = start => forecast(current, start, [10, 20, ...Array(36).fill(9), 0, 100]);
+  const single = get('wind-single');
+  const rows = () => get('wind-single-rows').children;
+  const data = () => rows().map(row => row.children.slice(1).map(cell => cell.textContent));
+  await compare(late('2020-09-30T15:00:00Z'), early);
+  assert.equal(single.hidden, false);
+  assert.match(get('wind-single-summary').textContent, /^4 periods/);
+  assert.match(get('wind-counts').textContent, /^4 of 38 shared/);
+  assert.match(rows()[1].children[0].textContent, /21:00.*00:00/);
+  assert.deepEqual(data(), [['Earlier','0%'], ['Earlier','11%'], ['Selected','0%'], ['Selected','100%']]);
+  single.open = true;
+  get('wind-day').value = get('wind-day').children[1].value;
+  get('wind-day').onchange();
+  assert.equal(rows().length, 4);
+  await compare(late('2020-09-30T03:00:00Z'), early);
+  assert.equal(single.open, false);
+  assert.deepEqual(data(), [['Selected','10%'], ['Selected','20%'], ['Earlier','88%'], ['Earlier','99%']]);
+  await compare(late('2020-09-30T18:00:00+09:00'), early);
+  assert.equal(single.hidden, true);
+  assert.equal(rows().length, 0);
+  for (const reset of [() => select.onchange(), () => compare(late('2020-10-06T09:00:00Z'), early)]) {
+    await compare(late('2020-09-30T12:00:00Z'), early);
+    assert.equal(rows().length, 2);
+    await reset();
+    assert.equal(single.hidden, true);
+    assert.equal(rows().length, 0);
+    assert.equal(get('wind-single-summary').textContent, '');
+  }
+});
+
 test('comparison refuses stale archives, wrong tables, shifted boundaries and incorrect probabilities', async () => {
   const { select, get, compare } = await openConsole([previous, current]);
   select.value = current.source;

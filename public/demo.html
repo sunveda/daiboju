@@ -60,14 +60,15 @@
   .msg .meta b { color: var(--ink); }
   .pill { border-radius: 999px; padding: 1px 8px; background: var(--paper); border: 1px solid var(--line); }
   .pill.argon { background: var(--safe-soft); border-color: transparent; }
-  #wind-changes { table-layout: fixed; overflow-wrap: anywhere; }
-  #wind-changes thead th:first-child { width: 44%; }
+  #wind-changes, #wind-single table { table-layout: fixed; overflow-wrap: anywhere; }
+  #wind-changes thead th:first-child, #wind-single thead th:first-child { width: 44%; }
   #wind-comparison label { margin-top: .75rem; }
   #wind-comparison label:has(input) { display: flex; align-items: baseline; gap: .4rem; }
   #wind-counts { margin-top: .5rem; }
   @media (max-width: 420px) {
-    #wind-changes th, #wind-changes td { padding-inline: .15rem; }
-    #wind-changes thead th { font-size: .8rem; }
+    #wind-changes th, #wind-changes td, #wind-single th, #wind-single td { padding-inline: .15rem; }
+    #wind-changes thead th, #wind-single table { font-size: .8rem; }
+    #wind-single thead th:first-child { width: 40%; }
     #wind-changes th:first-child { font-weight: 600; }
   }
   .forecast table { border-collapse: collapse; width: 100%; }
@@ -270,6 +271,14 @@
         <thead><tr><th scope="col">Period</th><th scope="col">Earlier</th><th scope="col">Selected</th></tr></thead>
         <tbody id="wind-differences"></tbody>
       </table>
+      <details id="wind-single" class="source-checksums" hidden>
+        <summary id="wind-single-summary"></summary>
+        <p class="small">Only one bulletin covers each of these periods. They are excluded from the change count.</p>
+        <table><caption>All dates · three-hour periods (JST)</caption>
+          <thead><tr><th scope="col">Period</th><th scope="col">Bulletin</th><th scope="col">Chance</th></tr></thead>
+          <tbody id="wind-single-rows"></tbody>
+        </table>
+      </details>
     </div>
     <table><caption>Chance of entering the storm zone from the forecast start</caption>
       <thead><tr><th scope="col">Within</th><th scope="col">Probability</th></tr></thead>
@@ -1764,6 +1773,10 @@ function clearResults() {
   $('wind-unchanged').checked = false;
   $('wind-counts').textContent = '';
   $('wind-differences').replaceChildren();
+  $('wind-single').hidden = true;
+  $('wind-single').open = false;
+  $('wind-single-summary').textContent = '';
+  $('wind-single-rows').replaceChildren();
   $('alert-lanes').hidden = false;
   $('bulletin-detail').hidden = true;
   $('s1').replaceChildren();
@@ -2010,17 +2023,30 @@ function showWindChanges(earlier, selected) {
     throw new Error('No comparable three-hour periods for this area. Inspect the bulletins separately.');
   }
   const shared = [];
-  selected.area.threeHourly.forEach((value, i) => {
+  const single = [];
+  // Walk both windows in time order, using the selected start as index zero.
+  for (let i = Math.min(0, -shift); i < 40 + Math.max(0, -shift); i++) {
+    const value = selected.area.threeHourly[i];
     const previous = earlier.area.threeHourly[i + shift];
-    if (previous === undefined) return;
     const start = from + i * step;
     const tr = document.createElement('tr');
     const period = formatJst(start) + ' – ' + formatJst(start + step);
-    tr.append(Object.assign(document.createElement('th'), {scope:'row', textContent:period}),
-      Object.assign(document.createElement('td'), {textContent:previous + '%'}),
+    const heading = Object.assign(document.createElement('th'), {scope:'row', textContent:period});
+    if (previous === undefined || value === undefined) {
+      tr.append(heading, Object.assign(document.createElement('td'), {textContent:previous === undefined ? 'Selected' : 'Earlier'}),
+        Object.assign(document.createElement('td'), {textContent:(previous ?? value) + '%'}));
+      single.push(tr);
+      continue;
+    }
+    tr.append(heading, Object.assign(document.createElement('td'), {textContent:previous + '%'}),
       Object.assign(document.createElement('td'), {textContent:value + '%'}));
     shared.push({day: jstDay.format(start), changed: previous !== value, tr});
-  });
+  }
+  if (single.length) {
+    $('wind-single-rows').replaceChildren(...single);
+    $('wind-single-summary').textContent = single.length + ' periods covered by only one bulletin';
+    $('wind-single').hidden = false;
+  }
   $('wind-baseline').textContent = `Earlier bulletin ${earlier.serial} · ${formatJst(earlier.issuedAt)} JST. Saved history may have gaps.`;
   const dates = new Set(shared.map(period => period.day));
   const filter = $('wind-day');
