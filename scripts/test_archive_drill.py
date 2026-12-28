@@ -127,13 +127,37 @@ class ArchiveDrillTests(unittest.TestCase):
                                      "link": "no_linked_issuance" if hour == 2 else "area_omitted",
                                      "reportedChange": "cancellation"})
 
+    def test_issuance_search_keeps_full_positions_after_a_gap_and_restarts_on_a_new_issuance(self):
+        def row(hour, status, before, level):
+            return {"issuedAt": f"2026-11-27T{hour:02d}:00:00+09:00", "id": str(hour),
+                    "status": status, "previousLevel": before, "level": level}
+        rows = [row(1, "発表", None, 2), row(2, "継続", 2, 2), row(4, "解除", 2, None),
+                row(5, "発表", None, 3), row(6, "継続", 3, 3), row(7, "解除", 3, None)]
+        snapshot = {"municipalTimelines": [
+            {"areas": ["A", "B"], "bulletins": rows},
+            {"areas": ["C"], "bulletins": [row(3, "発表", None, 2)]}
+        ], "pendingDownloads": 2, "retryPending": 1}
+        for state, index, source in (("traced", 5, "5"), ("unresolved", 2, None)):
+            result = find_drill_changes(snapshot, "cancellation", with_previous=True, issuance=state)
+            self.assertEqual(result["issuanceFilter"], state)
+            self.assertEqual(result["scannedMunicipalities"], 3)
+            self.assertEqual(result["matchingMunicipalities"], 2)
+            self.assertEqual((result["pendingDownloads"], result["retryPending"]), (2, 1))
+            group, = result["matchingTimelines"]
+            match, = group["matches"]
+            self.assertEqual(match["position"], index + 1)
+            self.assertEqual(match["precedingBulletin"], rows[index - 1])
+            self.assertEqual(match["updateTrace"]["issuanceId"], source)
+        self.assertEqual(match["updateTrace"]["link"], "area_omitted")
+
     def test_previous_context_requires_change_search_before_opening_archive(self):
         with tempfile.TemporaryDirectory() as folder:
             path = Path(folder) / "unused.sqlite"
-            for option in ("--with-previous", "--trace-updates"):
+            for option in ("--with-previous", "--trace-updates", "--issuance"):
+                value = ["traced"] if option == "--issuance" else []
                 for extra in ([], ["--find-previous-mismatch"]):
                     result = subprocess.run([sys.executable, ROOT / "scripts/archive_jma.py", "drill-areas",
-                                             path, "rain", DAY.isoformat(), option, *extra],
+                                             path, "rain", DAY.isoformat(), option, *value, *extra],
                                             capture_output=True, text=True)
                     self.assertEqual(result.returncode, 2)
                     self.assertIn(f"{option} requires --find-change", result.stderr)
@@ -301,6 +325,22 @@ class ArchiveDrillTests(unittest.TestCase):
                         DAY.isoformat(), "2026-11-28", "--find-change", wanted, "--with-previous", "--trace-updates",
                     ]))
                     self.assertEqual(path.read_bytes(), original)
+                    if wanted == "any":
+                        for state in ("traced", "unresolved"):
+                            narrowed = json.loads(subprocess.check_output([
+                                sys.executable, ROOT / "scripts/archive_jma.py", "drill-areas", path, hazard,
+                                DAY.isoformat(), "2026-11-28", "--find-change", wanted, "--with-previous",
+                                "--issuance", state]))
+                            expected_groups = []
+                            for group in context["matchingTimelines"]:
+                                matches = [m for m in group["matches"] if
+                                           (m["updateTrace"]["issuanceId"] is None) == (state == "unresolved")]
+                                if matches:
+                                    expected_groups.append(dict(group, matches=matches))
+                            count = sum(len(g["areas"]) for g in expected_groups)
+                            self.assertEqual(narrowed, dict(context, issuanceFilter=state, matchingMunicipalities=count,
+                                                            matchingTimelines=expected_groups))
+                            self.assertEqual(path.read_bytes(), original)
                     for group in context["matchingTimelines"]:
                         for match in group["matches"]:
                             update = match.pop("updateTrace")
