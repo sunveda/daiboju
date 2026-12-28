@@ -26,6 +26,9 @@
   .lanes[hidden] { display: none; }
   #follow-archive .bulletin-choice { min-width: 0; overflow-wrap: anywhere; }
   #follow-days { display: grid; gap: 8px; min-width: 0; }
+  #follow-plan p { font: inherit; margin: 0; text-wrap: pretty; }
+  #follow-plan-count { font-variant-numeric: tabular-nums; font-weight: 700; }
+  #follow-plan .btn { font-size: 1rem; margin-bottom: 8px; }
   #follow-pause { margin-top: 8px; }
   #follow-choices, #follow-differences { display: grid; gap: 8px; margin-bottom: 8px; min-width: 0; }
   #follow-choices > details { min-width: 0; }
@@ -154,6 +157,13 @@
           <button id="follow-baseline" type="button" class="btn ghost">Compare from current list</button>
         </div>
         <div id="follow-choices" hidden>
+          <details id="follow-plan" class="source-checksums small" hidden>
+            <summary>Check drill stages before replay</summary>
+            <p id="follow-plan-count" role="status"></p>
+            <p>Only saved bulletins count. Select one to inspect it before replay.</p>
+            <button id="follow-with-stages" type="button" class="btn ghost" hidden>Next two-stage bulletin</button>
+            <button id="follow-without-stages" type="button" class="btn ghost" hidden>Next bulletin without stages</button>
+          </details>
           <div id="follow-days" hidden>
             <label for="follow-day">Saved issue date (JST)</label>
             <select id="follow-day"></select>
@@ -167,8 +177,9 @@
           </details>
           <div id="follow-file-result" role="status" class="small"></div>
           <label for="follow-bulletin">Saved municipal bulletin</label>
-          <select id="follow-bulletin" aria-describedby="follow-position follow-difference follow-mismatch follow-unavailable"></select>
+          <select id="follow-bulletin" aria-describedby="follow-position follow-stage-note follow-difference follow-mismatch follow-unavailable"></select>
           <p id="follow-position" class="small muted" role="status"></p>
+          <p id="follow-stage-note" class="small" role="status" hidden></p>
           <p id="follow-difference" class="small" hidden></p>
           <p id="follow-unavailable" class="small" role="status" hidden></p>
           <p id="follow-coverage" class="small muted" hidden></p>
@@ -536,6 +547,14 @@ function clearFileCheck() {
   $('follow-file').value = '';
 }
 
+function clearStagePlan() {
+  $('follow-plan').hidden = true;
+  $('follow-plan').open = false;
+  $('follow-plan-count').textContent = '';
+  $('follow-stage-note').textContent = '';
+  $('follow-stage-note').hidden = true;
+  $('follow-with-stages').hidden = $('follow-without-stages').hidden = true;
+}
 let clearFollowComparison;
 function expireFollow() {
   followExpired = true;
@@ -549,6 +568,7 @@ function expireFollow() {
   }
   $('follow-bulletin').replaceChildren();
   $('follow-position').textContent = '';
+  clearStagePlan();
   $('follow-mismatch').textContent = '';
   $('follow-mismatch').hidden = true;
   showFollowEvidence([], -1);
@@ -1064,6 +1084,54 @@ if (municipalFollow) {
     selectSaved(differences.find(index => index > select.selectedIndex) ?? differences[0]);
   };
 
+  const plan = $('follow-plan');
+  const withStages = $('follow-with-stages');
+  const withoutStages = $('follow-without-stages');
+  let planned = [], skipped = [];
+  function readStagePlan(rows, entries) {
+    planned = [];
+    skipped = [];
+    // A partial, reordered or unfamiliar plan cannot describe this list.
+    if (!rows.length || !Array.isArray(entries) || entries.length !== rows.length)
+      return clearStagePlan();
+    for (const [i, row] of rows.entries()) {
+      const record = entries[i];
+      const stages = record?.stages;
+      if (record?.id !== row.id || !Array.isArray(stages)) return clearStagePlan();
+      if (!stages.length) skipped.push(i + 1);
+      else if (row.status === '発表' && stages.length === 2 && stages[0] === 1 && stages[1] === 2)
+        planned.push(i + 1);
+      else return clearStagePlan();
+    }
+    plan.hidden = false;
+    $('follow-plan-count').textContent = rows.length + ' saved' +
+      ' · ' + planned.length + ' with both stages\n' + skipped.length + ' without stages';
+  }
+  function showStagePlan(current) {
+    if (!displayed.length) return clearStagePlan();
+    if (plan.hidden) return;
+    withStages.hidden = !planned.length || (planned.length === 1 && planned[0] === current);
+    withoutStages.hidden = !skipped.length || (skipped.length === 1 && skipped[0] === current);
+    const row = displayed[current - 1];
+    const note = $('follow-stage-note');
+    note.hidden = !row;
+    if (!row) { note.textContent = ''; return; }
+    if (planned.includes(current)) {
+      note.textContent = 'Drill preview · Replay would build stages 1 and 2.';
+      return;
+    }
+    const reason = row.status === '解除' ? 'cancellation'
+      : row.status === '継続' ? 'continuation'
+      : row.status === '発表警報・注意報はなし' ? 'no warning listed'
+      : row.status === '発表' ? 'issuance below the drill threshold' : 'reported downgrade';
+    note.textContent = 'Drill preview · No stages for this entry (' + reason + ').';
+  }
+  function jumpStage(button, indices) {
+    if (followExpired || plan.hidden || button.hidden || !indices.length) return;
+    selectSaved(indices.find(index => index > select.selectedIndex) ?? indices[0]);
+  }
+  withStages.onclick = () => jumpStage(withStages, planned);
+  withoutStages.onclick = () => jumpStage(withoutStages, skipped);
   const position = $('follow-position');
   // The local archive returns unique issue times in chronological order.
   function updatePosition() {
@@ -1073,6 +1141,7 @@ if (municipalFollow) {
     const current = select.selectedIndex;
     const newer = count - current;
     showMismatch(current);
+    showStagePlan(current);
     showFollowEvidence(displayed, current - 1, intervals?.get(current - 1));
     previousButton.hidden = current <= 1;
     nextButton.hidden = current < 1 || newer < 1;
@@ -1139,6 +1208,7 @@ if (municipalFollow) {
           invalidateReplay('The preceding saved bulletin changed. Review the selection before replaying.');
       }
       displayed = rows;
+      readStagePlan(rows, data.replayPlan);
       comparePreviousLevels();
       intervals = showOmissions(data, match => {
         // A detached shortcut must never select a revised or reordered snapshot.
