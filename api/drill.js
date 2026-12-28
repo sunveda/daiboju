@@ -199,7 +199,7 @@ export async function POST(request) {
   // Older callers can still select by ID alone. A console selection must agree
   // with the current archive before the builder or delivery pipeline runs.
   if (body.scenario !== followedScenario && Object.hasOwn(body, 'expectedIssue') &&
-      (!scenario?.municipalTimelines || !sameMunicipalSelection(body.expectedIssue, bulletin)))
+      !sameMunicipalSelection(body.expectedIssue, bulletin))
     return json({ error: 'Selected bulletin changed. Reload the drill console.' }, 412);
   const events = await buildDrill(body.scenario, bulletin, scenario).catch((e) => ({ error: e.message }));
   if (!events || events.error) return json({ error: events?.error || 'Unknown scenario' }, 400);

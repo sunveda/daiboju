@@ -14,7 +14,7 @@ function validMunicipalStatus({ status, level, previousLevel }) {
   return !!pair && level === pair[1] && (previousLevel == null || previousLevel === pair[0]);
 }
 
-// A grouped drill can reuse one bulletin ID across municipalities and archive
+// A drill can reuse one bulletin ID across municipalities and archive
 // revisions. Compare the chosen area's evidence in both directions of the request.
 export function sameMunicipalSelection(expected, actual) {
   if (!expected || !actual || !expected.municipality || !actual.municipality) return false;

@@ -137,6 +137,55 @@ test('reported change filters grouped areas and issues without replaying or infe
   assert.match(get('bulletin-detail').textContent, /East .*cancellation/);
 });
 
+for (const hazard of ['rain', 'landslide']) {
+  test('fixed ' + hazard + ' history filters issues locally and rejects a stale reply', async () => {
+    const { default: archive } = await import('../api/_lib/jma-nago-' + hazard + '-history.json', { with: { type: 'json' } });
+    const rows = archive.bulletins.map(row => ({ ...row, municipality: archive.municipality }));
+    const { get, calls, setReplay } = await mountConsole({
+      scenarios: { sample: 'Replay saved history' }, bulletins: { sample: rows },
+    });
+    const filter = get('sample-change'), issue = get('sample-bulletin');
+    assert.equal(get('sample-municipality'), undefined);
+    const initial = calls.length;
+    const choose = value => { filter.value = value; filter.onchange(); };
+    const counts = hazard === 'rain' ? [13, 2, 1, 1] : [11, 1, 1, 1];
+    assert.deepEqual(Array.from(filter.options, o => o.text), ['All bulletins', 'Level rose', 'Level fell', 'Cancelled']
+      .map((label, i) => label + ' (' + counts[i] + ')'));
+    for (const [index, kind] of ['all', 'escalation', 'downgrade', 'cancellation'].entries()) {
+      choose(kind);
+      assert.equal(issue.options.length, counts[index]);
+    }
+    assert.match(issue.options[0].text, /^11-2[78] [0-9]{2}:[0-9]{2} · Cancelled$/);
+    const cancellation = rows.find(row => row.status === '解除');
+    choose('all');
+    assert.equal(issue.value, cancellation.id);
+    assert.match(get('sample-selection').textContent, /名護市 .*Cancelled/);
+    assert.equal(calls.length, initial);
+    let request;
+    setReplay(body => {
+      request = body;
+      return { ok: true, bulletin: { ...cancellation, warning: 'different' }, previews: [], events: [], deliveries: [] };
+    });
+    await get('sample-preview').onclick();
+    assert.deepEqual(request, { scenario: 'sample', bulletinId: cancellation.id, expectedIssue: cancellation });
+    assert.match(get('status').textContent, /Reload the drill console/);
+    assert.equal(get('bulletin-detail').hidden, true);
+    setReplay(() => ({ ok: true, ms: 1, bulletin: cancellation, previews: [], events: [], deliveries: [] }));
+    await get('sample-preview').onclick();
+    assert.match(get('bulletin-detail').textContent, /名護市 .*cancellation/);
+  });
+}
+
+test('fixed issues within one minute keep distinct full timestamps', async () => {
+  const rows = ['01', '30'].map(second => ({
+    id: second, issuedAt: '2026-11-27T12:30:' + second + '+09:00', status: '解除', level: null,
+    municipality: { name: 'Example', code: '1000001' }, sourceSha256: second,
+  }));
+  const { get } = await mountConsole({ scenarios: { sample: 'History' }, bulletins: { sample: rows } });
+  const options = get('sample-bulletin').options;
+  for (const [index, row] of rows.entries()) assert.ok(options[index].text.startsWith(row.issuedAt));
+});
+
 test('following municipal reports preserves selection and never replays on navigation', async () => {
   const { get, calls, select, issued, updated, cancelled, refresh, setRows, setFollowId } = await mountConsole();
   const position = () => get('follow-position').textContent;

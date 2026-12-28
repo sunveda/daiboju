@@ -832,6 +832,26 @@ test('an archived Okinawa rain warning previews the new issuance for Nago only',
   assert.equal(result.event.facts.bulletin.issuedAt, '2026-11-27T02:00:00+09:00');
 });
 
+test('fixed municipal archives verify the selected issue before replay without accepting an area override', async () => {
+  const catalog = await drill.GET().json();
+  for (const scenario of ['jma-nago-rain-history', 'jma-nago-landslide-history']) {
+    const row = catalog.bulletins[scenario].find(b => b.status === '解除');
+    const play = (expectedIssue, extra = {}) => drill.POST(post('/api/drill', {
+      secret: 'drill-secret', scenario, bulletinId: row.id, expectedIssue, ...extra,
+    }));
+    for (const stale of [null, { ...row, sourceSha256: 'wrong' }, { ...row, previousLevel: 0 },
+      { ...row, municipality: { ...row.municipality, code: '0000000' } }])
+      assert.equal((await play(stale)).status, 412);
+    assert.equal((await play(row, { areaCode: row.municipality.code })).status, 400);
+    const result = await play(row);
+    assert.equal(result.status, 200);
+    const reply = await result.json();
+    assert.deepEqual(reply.bulletin, row);
+    assert.deepEqual(reply.events, []);
+    assert.deepEqual(reply.deliveries, []);
+  }
+});
+
 test('Nago archived history previews new warnings and reports each subsequent status without re-alerting', async () => {
   const scenario = 'jma-nago-rain-history';
   const catalog = await drill.GET().json();
