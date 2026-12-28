@@ -149,6 +149,33 @@ class ArchiveDrillTests(unittest.TestCase):
             self.assertEqual(match["precedingBulletin"], rows[index - 1])
             self.assertEqual(match["updateTrace"]["issuanceId"], source)
         self.assertEqual(match["updateTrace"]["link"], "area_omitted")
+        self.assertEqual(match["issuanceGap"], {"reason": "area_omitted", "position": 3, "bulletinId": "4"})
+
+    def test_unresolved_changes_identify_the_boundary_even_when_it_did_not_match_the_search(self):
+        def row(i, status, before, level):
+            return {"issuedAt": f"2026-11-27T{i:02d}:00:00+09:00", "id": str(i),
+                    "status": status, "previousLevel": before, "level": level}
+        rows = [row(1, "継続", 2, 2), row(2, "解除", 2, None),
+                row(3, "継続", 3, 4), row(4, "発表警報・注意報はなし", None, None),
+                row(5, "継続", 3, 4), row(6, "発表", None, 2),
+                row(7, "継続", 3, 3), row(8, "解除", 3, None),
+                row(9, "発表", None, 2), row(10, "解除", 2, None),
+                row(11, "継続", 2, 3), row(12, "発表", None, 2),
+                row(13, "継続", None, 2), row(14, "解除", 2, None)]
+        snapshot = {"municipalTimelines": [{"areas": ["A"], "bulletins": rows},
+                                          {"areas": ["B"], "bulletins": [rows[1]]}]}
+        a, b = find_drill_changes(snapshot, "any", issuance="unresolved")["matchingTimelines"]
+        gaps = [(m["bulletin"]["id"], m["issuanceGap"]["position"], m["issuanceGap"]["reason"])
+                for m in a["matches"]]
+        self.assertEqual(gaps, [("2", 1, "no_initial_issuance"), ("3", 2, "after_cancellation"),
+                                ("5", 4, "no_warning"), ("8", 7, "previous_level_mismatch"),
+                                ("11", 10, "after_cancellation"), ("14", 13, "unknown_previous_level")])
+        self.assertEqual(b["matches"][0]["issuanceGap"],
+                         {"position": 1, "reason": "no_initial_issuance", "bulletinId": "2"})
+        group, = find_drill_changes(snapshot, "cancellation", issuance="traced")["matchingTimelines"]
+        linked, = group["matches"]
+        self.assertEqual(linked["bulletin"]["id"], "10")
+        self.assertNotIn("issuanceGap", linked)
 
     def test_previous_context_requires_change_search_before_opening_archive(self):
         with tempfile.TemporaryDirectory() as folder:
@@ -338,6 +365,14 @@ class ArchiveDrillTests(unittest.TestCase):
                                 if matches:
                                     expected_groups.append(dict(group, matches=matches))
                             count = sum(len(g["areas"]) for g in expected_groups)
+                            if state == "unresolved":
+                                for group in narrowed["matchingTimelines"]:
+                                    full = next(g for g in groups if g["areas"] == group["areas"])
+                                    for match in group["matches"]:
+                                        gap = match.pop("issuanceGap")
+                                        self.assertTrue(1 <= gap["position"] <= match["position"])
+                                        source = full["bulletins"][gap["position"] - 1]
+                                        self.assertEqual(gap["bulletinId"], source["id"])
                             self.assertEqual(narrowed, dict(context, issuanceFilter=state, matchingMunicipalities=count,
                                                             matchingTimelines=expected_groups))
                             self.assertEqual(path.read_bytes(), original)
