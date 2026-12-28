@@ -2111,11 +2111,16 @@ function showVolcanoComparison(current, earlier) {
   }
   const baseline = earlier.data;
   const between = reports.slice(start + 1, end);
-  const groups = { all: [], town: [], other: [], source: [] };
+  const groups = { all: [], town: [], other: [], source: [], differentName: [] };
+  const names = new Map();
   for (const [offset, report] of between.entries()) {
     const index = start + offset + 1;
-    const group = !report.areas.length ? 'source'
-      : report.areas.some(area => area.code === current.area.code) ? 'town' : 'other';
+    const recorded = report.areas.find(area => area.code === current.area.code);
+    const group = !report.areas.length ? 'source' : recorded ? 'town' : 'other';
+    if (recorded) {
+      names.set(index, recorded.name);
+      if (recorded.name !== current.area.name) groups.differentName.push(index);
+    }
     groups.all.push(index);
     groups[group].push(index);
   }
@@ -2135,12 +2140,18 @@ function showVolcanoComparison(current, earlier) {
         ['other', 'Other municipalities only'], ['source', 'Source records only']]) {
       filter.add(new Option(label + ' (' + groups[key].length + ')', key));
     }
+    if (groups.differentName.length) {
+      filter.add(new Option('Same code, different name from selected report (' + groups.differentName.length + ')', 'differentName'));
+    }
     filter.onchange = () => {
       const selected = intervalIndices[choice.selectedIndex];
       intervalIndices = Object.hasOwn(groups, filter.value) ? groups[filter.value] : [];
       choice.replaceChildren();
       for (const index of intervalIndices) {
-        choice.add(new Option(options[index].text, reports[index].source));
+        const recorded = names.get(index);
+        const suffix = recorded === undefined ? '' : ' · Recorded as ' + recorded
+          + (recorded === current.area.name ? '' : ' · Selected report uses ' + current.area.name);
+        choice.add(new Option(options[index].text + suffix, reports[index].source));
       }
       const retained = intervalIndices.indexOf(selected);
       if (retained >= 0) choice.selectedIndex = retained;
