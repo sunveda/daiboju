@@ -320,6 +320,9 @@ let activeFollowedReplay = null;
 let intervalIndices = [];
 let followExpired = false;
 // Optional queue detail, separate from replayable issues and tab comparison history.
+function previousLevelDiffers(earlier, reported) {
+  return Number.isInteger(earlier) && Number.isInteger(reported) && earlier !== reported;
+}
 function exactJst(value) {
   const local = new Date(Date.parse(value.replace(/\.[0-9]+/, '')) + 9 * 3600000).toISOString().slice(0, 19);
   const fraction = /\.[0-9]+/.exec(value)?.[0] ?? '';
@@ -917,7 +920,7 @@ if (municipalFollow) {
     for (let i = 1; i < displayed.length; i++) {
       const earlier = displayed[i - 1].level;
       const reported = displayed[i].previousLevel;
-      if (Number.isInteger(earlier) && Number.isInteger(reported) && earlier !== reported)
+      if (previousLevelDiffers(earlier, reported))
         differences.push(i + 1); // The selector has a placeholder at index zero.
     }
   }
@@ -1236,7 +1239,7 @@ for (const [key, label] of Object.entries(scenarios)) {
       const filter = Object.assign(document.createElement('select'), { id: key + '-change' });
       const filterLabel = Object.assign(document.createElement('label'), { htmlFor: filter.id, textContent: fixed ? 'Reported change · matching bulletins' : 'Reported change · matching areas' });
       const options = new Map();
-      for (const [value, title] of [['all', 'All bulletins'], ['escalation', 'Level rose'],
+      for (const [value, title] of [['all', 'All bulletins'], ['any', 'Any change'], ['escalation', 'Level rose'],
                                     ['downgrade', 'Level fell'], ['cancellation', 'Cancelled']]) {
         const places = municipalChoices(groups, value);
         options.set(value, places);
@@ -1265,7 +1268,14 @@ for (const [key, label] of Object.entries(scenarios)) {
     const compact = fixed && new Set(bulletins[key].map(row => exactJst(row.issuedAt).slice(5, 16))).size === bulletins[key].length;
     const detail = Object.assign(document.createElement('p'), { id: key + '-selection', className: 'small' });
     detail.setAttribute('aria-live', 'polite');
+    const context = Object.assign(document.createElement('p'), { id: key + '-context', className: 'small' });
+    context.setAttribute('role', 'status');
+    select.setAttribute('aria-describedby', detail.id + ' ' + context.id);
     const descriptions = new Map();
+    function levelLabel(entry) {
+      if (entry.status === '解除') return 'Cancelled';
+      return entry.level === null ? 'No warning or advisory' : 'Level ' + entry.level;
+    }
     function selectedPlace() {
       return area ? choices.find(place => place.code === area.value) : choices[0];
     }
@@ -1275,7 +1285,7 @@ for (const [key, label] of Object.entries(scenarios)) {
       const rows = selectedPlace()?.rows ?? [];
       select.replaceChildren();
       for (const entry of rows) {
-        const state = entry.status === '解除' ? 'Cancelled' : entry.level === null ? 'No warning or advisory' : 'Level ' + entry.level;
+        const state = levelLabel(entry);
         const change = Number.isInteger(entry.previousLevel) && entry.previousLevel !== entry.level
           ? ' (from level ' + entry.previousLevel + ')' : entry.status === '継続' ? ' (continuing)' : '';
         const time = compact ? exactJst(entry.issuedAt).slice(5, 16)
@@ -1289,8 +1299,24 @@ for (const [key, label] of Object.entries(scenarios)) {
     }
     function describeSelection() {
       const place = selectedPlace();
-      if (!place) { detail.textContent = ''; return; }
+      const current = place?.rows.find(row => row.id === select.value);
+      if (!current) {
+        detail.textContent = context.textContent = '';
+        return;
+      }
       detail.textContent = place.name + ' (' + place.code + ') · ' + descriptions.get(select.value);
+      // Filtering can hide the preceding report. Never use another municipality
+      // or the previous matching row to reconstruct a missing level.
+      const index = place.timeline.indexOf(current);
+      const earlier = place.timeline[index - 1];
+      const position = 'Bulletin ' + (index + 1) + ' of ' + place.timeline.length + ' for this area. ';
+      const previous = earlier
+        ? 'Preceding bulletin · ' + exactJst(earlier.issuedAt) + ' · ' + levelLabel(earlier) + '.'
+        : 'No earlier bulletin in this history.';
+      const mismatch = earlier && previousLevelDiffers(earlier.level, current.previousLevel)
+        ? ' This report lists previous level ' + current.previousLevel + '. The archive may be incomplete.'
+        : '';
+      context.textContent = position + previous + mismatch;
     }
     fillBulletins();
     describeSelection();
@@ -1318,7 +1344,7 @@ for (const [key, label] of Object.entries(scenarios)) {
       } });
     };
     group.append(label, select);
-    group.append(detail, b);
+    group.append(detail, context, b);
     $('scen').append(group);
   } else {
     b.onclick = () => run(key, b);
