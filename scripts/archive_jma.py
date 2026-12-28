@@ -23,7 +23,7 @@ from urllib.request import HTTPRedirectHandler, Request, build_opener
 from build_jma_rain_drill import PRODUCTS, project_histories
 from build_jma_typhoon_drill import TITLE as WIND_TITLE, forecast_areas, forecast_history
 from build_jma_volcano_drill import PRODUCT as VOLCANO_TITLE, volcano_history
-from jma_download_plan import render_comparison, render_plan
+from jma_download_plan import comparison_report, render_comparison, render_plan
 from jma_exercise_timelines import group_timelines
 from jma_weather_flashes import PRODUCTS as FLASH_PRODUCTS, weather_flash_history
 from inspect_jma import ATOM, inspect_document, municipal_history, parse_xml
@@ -1013,7 +1013,7 @@ def main():
     pending_hazards.add_argument("--html", action="store_true",
                                  help="print a standalone HTML summary with counts only instead of JSON")
     pending_hazards.add_argument("--compare-retries", action="store_true",
-                                 help="compare new-first and reserved retries in --html with a limit of at least two")
+                                 help="compare retry policies as counts-only JSON or HTML with --limit of at least two")
     pending_hazards.add_argument("--show-total", action="store_true",
                                  help="wrap both feed previews with a distinct download total across all four products")
     download = commands.add_parser("download", help="fetch a batch of queued reports without polling the feed")
@@ -1137,11 +1137,11 @@ def main():
         if min_retry_age < 1 or min_retry_age > sys.maxsize:
             parser.error("--min-retry-age requires a positive whole number of seconds within platform limits")
     if args.command == "pending-hazards" and args.compare_retries:
-        if not args.html or args.limit < 2 or args.reserve_retry:
-            parser.error("--compare-retries requires --html and --limit of at least 2 without --reserve-retry")
-    if args.command == "pending-hazards" and args.html:
+        if args.limit < 2 or args.reserve_retry:
+            parser.error("--compare-retries requires --limit of at least 2 without --reserve-retry")
+    if args.command == "pending-hazards" and (args.html or args.compare_retries):
         if args.show_products or args.retry_times:
-            parser.error("--html shows counts only. Use JSON for --show-products or --retry-times")
+            parser.error("Counts only. Omit --html and --compare-retries for --show-products or --retry-times")
         args.rounds = args.rounds or 1
         args.show_backlog = args.show_total = True
     reserve_retry = getattr(args, "reserve_retry", False)
@@ -1182,13 +1182,15 @@ def main():
                     publish_manifest(args.write_manifest, contents)
                 print(contents)
                 return int(failed)
-            if args.command == "pending-hazards" and args.html:
+            if args.command == "pending-hazards" and (args.html or args.compare_retries):
                 names = {PRODUCTS["rain"][0]: "Heavy rain", PRODUCTS["landslide"][0]: "Landslide",
                          WIND_TITLE: "Typhoon wind", VOLCANO_TITLE: "Volcano"}
                 plan = preview_hazards(db, args)
                 if args.compare_retries:
                     timing = selection_timing(db, *plan)
-                    print(render_comparison(*plan, args.limit, names, timing))
+                    report = comparison_report(*plan, args.limit, names, timing)
+                    print(render_comparison(report, names) if args.html else
+                          json.dumps(report, indent=2, ensure_ascii=False))
                 else:
                     print(render_plan(plan["rounds"], args.limit, args.reserve_retry, names))
                 return 0

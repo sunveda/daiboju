@@ -114,23 +114,46 @@ def timing_summary(counts):
     return f'<dl>{cells}</dl>'
 
 
-def render_comparison(new_first, reserved, limit, product_names, timing):
-    parts = page_header("Compare retry plans", limit,
+def comparison_report(new_first, reserved, limit, product_names, timing):
+    """Project only aggregate fields. Archive URLs stay inside the selection check."""
+    total, products = timing
+    pending = new_first[0]["total"]["pending"]
+    rounds = []
+
+    def counts(values, remaining):
+        fresh, retries, left = values
+        return {"newDownloads": fresh, "retries": retries, "remainingIfSaved": left,
+                "remainingByProduct": {title: remaining.get(title, 0) for title in product_names}}
+
+    if pending:
+        for number, (a, b) in enumerate(zip_longest(new_first, reserved), 1):
+            selected_a, counts_a, products_a = round_counts(a)
+            selected_b, counts_b, products_b = round_counts(b)
+            rounds.append({"round": number, "sameSelections": selected_a == selected_b,
+                           "newFirst": counts(counts_a, products_a),
+                           "reserve": counts(counts_b, products_b)})
+    return {"limitPerFeed": limit, "pending": pending, "selectionTiming": total,
+            "timingByProduct": {title: products[title] if pending else dict(total) for title in product_names},
+            "rounds": rounds}
+
+
+def render_comparison(report, product_names):
+    parts = page_header("Compare retry plans", report["limitPerFeed"],
                         "New first prioritizes new reports. "
                         "Reserve keeps one slot per feed for its oldest failed download when available.")
-    pending = new_first[0]["total"]["pending"]
+    pending = report["pending"]
     if not pending:
         parts.append('<div class="hero"><strong>No pending downloads</strong>'
                      'All four product queues are empty in this snapshot.</div>')
         return finish_page(parts)
 
-    rounds = [(round_counts(a), round_counts(b)) for a, b in zip_longest(new_first, reserved)]
-    changed = sum(a[0] != b[0] for a, b in rounds)
+    rounds = report["rounds"]
+    changed = sum(not step["sameSelections"] for step in rounds)
     message = (f'Selections differ in {changed} of {len(rounds)} projected '
                f'{"round" if len(rounds) == 1 else "rounds"}' if changed else 'Both plans select the same reports')
     parts.append(f'<div class="hero"><strong>{message}</strong>Starting backlog · {pending} distinct '
                  f'{"report" if pending == 1 else "reports"}</div>')
-    total, products = timing
+    total, products = report["selectionTiming"], report["timingByProduct"]
     parts.append('<h2>When each report is selected</h2>'
                  '<p><strong>Earlier</strong> compares reports that both plans select. '
                  'The counts cover the rounds shown. Each report counts once, even if it changes feeds.</p>')
@@ -142,14 +165,18 @@ def render_comparison(new_first, reserved, limit, product_names, timing):
     parts.append('</details><h2>Round by round</h2>')
     parts.append('<p>Selections differ when either feed picks different reports, regardless of order. '
                  'A finished plan shows zeros while the other continues.</p>')
-    for number, ((urls_a, counts_a, products_a), (urls_b, counts_b, products_b)) in enumerate(rounds, 1):
-        label = 'Same selections' if urls_a == urls_b else 'Different selections'
+    for step in rounds:
+        number = step["round"]
+        a, b = step["newFirst"], step["reserve"]
+        label = 'Same selections' if step["sameSelections"] else 'Different selections'
         parts.append('<details open>' if number == 1 else '<details>')
         parts.append(f'<summary>Round {number} · {label}</summary>')
         parts.append(table("Distinct reports this round", ("Reports", "New first", "Reserve"),
-                           zip(("New downloads", "Retries", "Remaining"), counts_a, counts_b)))
+                           [(name, a[key], b[key]) for name, key in (
+                               ("New downloads", "newDownloads"), ("Retries", "retries"),
+                               ("Remaining", "remainingIfSaved"))]))
         parts.append(table("Pending after this round", ("Product", "New first", "Reserve"),
-                           [(name, products_a.get(title, 0), products_b.get(title, 0))
+                           [(name, a["remainingByProduct"][title], b["remainingByProduct"][title])
                             for title, name in product_names.items()]))
         parts.append('</details>')
     return finish_page(parts)

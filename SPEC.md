@@ -362,7 +362,16 @@ python3 scripts/archive_jma.py pending-hazards .jma-replay/bulletins.sqlite \
 
 The summary counts each pending URL once across both feeds. If both plans select it, the summary shows which selects it earlier or whether they select it in the same round. The other counts cover URLs reached by just one plan or neither within the projected rounds. For example, a report selected in round one by Reserve and round two by New first counts as **Reserve only** in a one-round preview and **Earlier with Reserve** in a two-round preview. Expand **Selection rounds by product** to check the same breakdown for each product. A report counts for every product it covers, even when another feed downloads it.
 
-Each round compares new downloads, retries and remaining distinct reports. The product counts can overlap. A round is marked different when either feed selects a different set of URLs, even if the counts match. A plan that finishes early shows zeros for subsequent rounds. The comparison requires `--html` and a limit of at least two. Omit `--reserve-retry` because both policies are already included. This preview does not change collector settings.
+Each round compares new downloads, retries and remaining distinct reports. The product counts can overlap. A round is marked different when either feed selects a different set of URLs, even if the counts match. A plan that finishes early shows zeros for subsequent rounds. The comparison requires a limit of at least two. Omit `--reserve-retry` because both policies are already included. This preview does not change collector settings.
+
+For a machine-readable comparison, omit `--html`.
+
+```sh
+python3 scripts/archive_jma.py pending-hazards .jma-replay/bulletins.sqlite \
+  --limit 2 --rounds 10 --compare-retries
+```
+
+The JSON report includes `limitPerFeed`, the distinct starting `pending` count, `selectionTiming` across both feeds and `timingByProduct` keyed by the four JMA product titles. Each timing group partitions the initial backlog into `newEarlier`, `reserveEarlier`, `same`, `newOnly`, `reserveOnly` and `neither`. Each item in `rounds` includes its number, `sameSelections` and the `newFirst` and `reserve` counts. Each policy reports new downloads, retries, remaining distinct reports and remaining reports per product. An empty queue has no comparison rounds and all four product totals are zero. Both formats omit URLs, paths and timestamps. Omit both comparison and HTML flags for individual downloads, `--show-products` or `--retry-times`.
 
 ### Capture a report for replay
 
