@@ -1025,8 +1025,9 @@ def find_previous_mismatches(snapshot):
             "matchingMunicipalities": matched, "matchingTimelines": groups, **drill_queue(snapshot)}
 
 
-def find_drill_changes(snapshot, wanted, *, with_previous=False, trace_updates=False):
+def find_drill_changes(snapshot, wanted, *, with_previous=False, trace_updates=False, issuance=None):
     """Keep the same municipality groups, report identities and product queue snapshot."""
+    trace_updates = trace_updates or issuance is not None
     if trace_updates:
         # Every accepted document has a nonempty municipal group. Index each
         # document once, even when it contributed to several distinct groups.
@@ -1046,6 +1047,12 @@ def find_drill_changes(snapshot, wanted, *, with_previous=False, trace_updates=F
             if change and wanted in ("any", change):
                 match = {"change": change, "bulletin": row}
                 if trace_updates:
+                    # Filter only after tracing the complete product window. An
+                    # unchanged or omitted municipality can break a later link.
+                    if issuance is not None:
+                        state = "unresolved" if trace[index]["issuanceId"] is None else "traced"
+                        if state != issuance:
+                            continue
                     match["updateTrace"] = trace[index]
                 if with_previous:
                     earlier = rows[index - 1] if index else None
@@ -1055,7 +1062,8 @@ def find_drill_changes(snapshot, wanted, *, with_previous=False, trace_updates=F
         if changes:
             matched += len(areas)
             groups.append({"areas": areas, "matches": changes})
-    return {"change": wanted, "scannedMunicipalities": scanned, "matchingMunicipalities": matched,
+    return {"change": wanted, **({"issuanceFilter": issuance} if issuance is not None else {}),
+            "scannedMunicipalities": scanned, "matchingMunicipalities": matched,
             "matchingTimelines": groups, **drill_queue(snapshot)}
 
 
@@ -1237,6 +1245,8 @@ def main():
                                help="list only explicitly reported level changes or cancellations for drill selection")
             drill.add_argument("--trace-updates", action="store_true",
                                help="trace each --find-change match to a saved municipal issuance")
+            drill.add_argument("--issuance", choices=("traced", "unresolved"),
+                               help="filter changes by saved issuance evidence and include the update trace")
             drill.add_argument("--with-previous", action="store_true",
                                help="include the preceding saved bulletin and level comparison for each --find-change match")
         drill.add_argument("start", type=date.fromisoformat, help="first JST date (YYYY-MM-DD)")
@@ -1244,6 +1254,8 @@ def main():
     args = parser.parse_args()
     if args.command == "drill-areas" and args.with_previous and not args.find_change:
         parser.error("--with-previous requires --find-change")
+    if args.command == "drill-areas" and args.issuance and not args.find_change:
+        parser.error("--issuance requires --find-change")
     if args.command == "drill-areas" and args.trace_updates and not args.find_change:
         parser.error("--trace-updates requires --find-change")
     min_retry_age = getattr(args, "min_retry_age", None)
@@ -1373,7 +1385,7 @@ def main():
                     result["updateTrace"] = trace_municipal_updates(result)
                 if args.command == "drill-areas" and args.find_change:
                     result = find_drill_changes(result, args.find_change, with_previous=args.with_previous,
-                                                trace_updates=args.trace_updates)
+                                                trace_updates=args.trace_updates, issuance=args.issuance)
                 elif args.command == "drill-areas" and args.find_previous_mismatch:
                     result = find_previous_mismatches(result)
                 print(json.dumps(result, ensure_ascii=False))

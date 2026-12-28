@@ -822,6 +822,14 @@ python3 scripts/archive_jma.py drill-areas .jma-replay/bulletins.sqlite rain 202
 
 Each match gains an `updateTrace` entry with the same fields as the corresponding row from `drill-history --trace-updates`. The scan considers all selected reports before filtering, including unchanged entries and reports that list only other municipalities. Distinct reports tied at either endpoint also break a link. One report shared by multiple municipalities counts once. A null issuance ID leaves the relationship unknown. Combine with `--with-previous` to inspect the preceding record. This offline search makes no delivery decisions.
 
+To find a drill cancellation with a saved issuance, use `--issuance traced`. Choose `--issuance unresolved` to inspect changes with no traceable issuance in the selected window. Both options include the update trace.
+
+```sh
+python3 scripts/archive_jma.py drill-areas .jma-replay/bulletins.sqlite rain 2026-11-27 2026-11-28 --find-change cancellation --issuance traced --with-previous
+```
+
+The output includes `issuanceFilter`. A traced change has a non-null `issuanceId`, including when the change is itself an issuance. The search traces all selected reports before filtering. Positions and predecessors refer to the original timelines. A municipality can have changes in both groups, so do not add the two municipality counts. Unresolved evidence can reflect the date window or an incomplete archive. Neither result determines a live warning state.
+
 Add `--with-previous` to a change search to inspect the source evidence for each match.
 
 ```sh
