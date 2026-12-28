@@ -279,6 +279,53 @@ test('finds different recorded names for the same code relative to the later end
   assert.equal(filter.children.length, 0);
 });
 
+test('compares group presence for the selected code irrespective of aliases and skips gaps', async () => {
+  const saved = (source, fields) => ({ ...normal, source, areas: [{ ...town, ...fields }] });
+  const first = saved('start.xml', { response: null, warning: other.warning });
+  const alias = saved('alias.xml', { name: '別名町', warning: other.warning });
+  const same = saved('same.xml', { response: { ...town.response, condition: '別の表記' } });
+  const noGroups = saved('empty.xml', { response: null });
+  const warning = saved('warning.xml', { response: null, warning: other.warning });
+  const namesake = { ...normal, source: 'other.xml', areas: [{ ...other, name: town.name }] };
+  const last = saved('last.xml', {});
+  const { get, compare, lastRequest } = await openArchive([first, alias, revision, namesake, same, noGroups, warning, last]);
+  const issue = get('volcano-issue'), from = get('volcano-compare-from');
+  issue.selectedIndex = 7;
+  issue.onchange();
+  from.selectedIndex = from.children.length - 1;
+  from.onchange();
+  const reply = report => ({ ...report, volcano: sample.volcano, municipality: report.areas[0] });
+  await compare([reply(last), reply(first)]);
+  const prior = lastRequest();
+  const filter = get('volcano-between-filter'), choice = get('volcano-between-choice');
+  const detail = get('volcano-between-detail');
+  const select = key => {
+    filter.selectedIndex = filter.children.findIndex(option => option.value === key);
+    assert.ok(filter.selectedIndex >= 0);
+    filter.onchange();
+  };
+  select('differentName');
+  assert.equal(choice.value, alias.source);
+  select('differentGroups');
+  assert.match(filter.children[filter.selectedIndex].text, /different groups .*\(2\)$/);
+  assert.deepEqual(Array.from(choice.children, item => item.value), ['alias.xml', 'warning.xml']);
+  assert.match(detail.textContent, /Both groups .*別名町.*Groups in selected report: Response group only/);
+  choice.selectedIndex = 1;
+  choice.onchange();
+  select('town');
+  assert.equal(choice.children.length, 4);
+  assert.equal(choice.value, warning.source);
+  select('differentGroups');
+  assert.equal(choice.value, warning.source);
+  assert.match(detail.textContent, /Warning group only .*Groups in selected report: Response group only/);
+  get('volcano-between-later').onclick();
+  assert.equal(issue.value, warning.source);
+  assert.equal(from.value, '0');
+  assert.equal(lastRequest(), prior);
+  assert.equal(detail.textContent, '');
+  assert.equal(filter.children.length, 0);
+});
+
 test('filters the open interval by town code and keeps archive positions across skipped records', async () => {
   const gap = { ...normal, source: 'absent.xml', areas: [{ ...other, name: town.name }] };
   const match = { ...normal, source: 'match.xml', areas: [town] };
