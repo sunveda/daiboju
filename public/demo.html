@@ -224,6 +224,7 @@
           <label for="follow-bulletin">Saved municipal bulletin</label>
           <select id="follow-bulletin" aria-describedby="follow-position follow-stage-note follow-difference follow-mismatch follow-unavailable"></select>
           <p id="follow-position" class="small muted" role="status"></p>
+          <button id="follow-return" type="button" class="btn ghost" hidden></button>
           <p id="follow-stage-note" class="small" role="status" hidden></p>
           <p id="follow-difference" class="small" hidden></p>
           <p id="follow-unavailable" class="small" role="status" hidden></p>
@@ -698,6 +699,13 @@ function clearMovements() {
   }
 }
 
+function clearBulletinReturn() {
+  const back = $('follow-return');
+  back.hidden = true;
+  back.onclick = null;
+  back.textContent = '';
+}
+
 let clearFollowComparison;
 function expireFollow() {
   followExpired = true;
@@ -717,6 +725,7 @@ function expireFollow() {
   $('follow-mismatch').hidden = true;
   showFollowEvidence([], -1);
   showSavedIssuance([], -1);
+  clearBulletinReturn();
   $('follow-unavailable').textContent = '';
   $('follow-unavailable').hidden = true;
   $('follow-coverage').textContent = '';
@@ -1468,7 +1477,10 @@ if (municipalFollow) {
   function updatePosition() {
     showDifference();
     const count = select.options.length - 1;
-    if (count < 1) clearFileCheck();
+    if (count < 1) {
+      clearBulletinReturn();
+      clearFileCheck();
+    }
     const current = select.selectedIndex;
     const newer = count - current;
     showMismatch(current);
@@ -1476,8 +1488,15 @@ if (municipalFollow) {
     showFollowEvidence(displayed, current - 1, intervals?.between.get(current - 1));
     const snapshot = displayed;
     showSavedIssuance(snapshot, current - 1, origins[current - 1], index => {
-      if (!followExpired && displayed === snapshot && select.selectedIndex === current)
-        selectSaved(index + 1);
+      if (followExpired || displayed !== snapshot || select.selectedIndex !== current) return;
+      selectSaved(index + 1);
+      const back = $('follow-return');
+      back.hidden = false;
+      back.textContent = 'Return to bulletin ' + current + ' · ' + exactJst(snapshot[current - 1].issuedAt);
+      back.onclick = function restore() {
+        if (followExpired || back.onclick !== restore || select.selectedIndex !== index + 1) return;
+        selectSaved(current);
+      };
     });
     previousButton.hidden = current <= 1;
     nextButton.hidden = current < 1 || newer < 1;
@@ -1532,6 +1551,7 @@ if (municipalFollow) {
       const previous = displayed[select.selectedIndex - 1] ?? interrupted;
       const selected = previous && rows.find(row => sameIssue(previous, row));
       if (rows.length !== displayed.length || rows.some((row, index) => !sameIssue(row, displayed[index]))) {
+        clearBulletinReturn();
         clearFileCheck();
         clearChangeCheck();
         showSavedDays(rows);
@@ -1595,6 +1615,7 @@ if (municipalFollow) {
   }
   $('follow-refresh').onclick = refresh;
   select.onchange = () => {
+    clearBulletinReturn();
     clearFileCheck();
     clearResults();
     $('status').textContent = '';
