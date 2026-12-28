@@ -178,6 +178,14 @@
             <div id="follow-file-hint">Checked here against the displayed archive. Only a matching pair can be selected. No file is sent and no drill starts.</div>
           </details>
           <div id="follow-file-result" role="status" class="small"></div>
+          <details id="follow-movements" class="source-checksums small" hidden>
+            <summary>Find a reported change or cancellation</summary>
+            <p>Counts use each saved bulletin’s own levels. Selections cycle through the saved period without starting a replay.</p>
+            <p id="follow-movement-counts"></p>
+            <button type="button" class="btn ghost" id="follow-rise" hidden>Next increase</button>
+            <button type="button" class="btn ghost" id="follow-fall" hidden>Next decrease</button>
+            <button type="button" class="btn ghost" id="follow-cancelled" hidden>Next cancellation</button>
+          </details>
           <label for="follow-bulletin">Saved municipal bulletin</label>
           <select id="follow-bulletin" aria-describedby="follow-position follow-stage-note follow-difference follow-mismatch follow-unavailable"></select>
           <p id="follow-position" class="small muted" role="status"></p>
@@ -566,9 +574,20 @@ function clearStagePlan() {
   $('follow-stage-note').hidden = true;
   $('follow-with-stages').hidden = $('follow-without-stages').hidden = true;
 }
+function clearMovements() {
+  $('follow-movements').hidden = true;
+  $('follow-movements').open = false;
+  $('follow-movement-counts').textContent = '';
+  for (const id of ['follow-rise', 'follow-fall', 'follow-cancelled']) {
+    $(id).hidden = true;
+    $(id).onclick = null;
+  }
+}
+
 let clearFollowComparison;
 function expireFollow() {
   followExpired = true;
+  clearMovements();
   clearFileCheck();
   showSavedDays();
   showOmissions();
@@ -879,6 +898,29 @@ if (municipalFollow) {
   // Use the levels recorded together in one report. Adjacent saved reports can have gaps.
   function changedLevel(row) {
     return Number.isInteger(row.previousLevel) && Number.isInteger(row.level) && row.previousLevel !== row.level;
+  }
+  function showMovements(rows) {
+    const rises = [], falls = [], cancelled = [];
+    rows.forEach((row, index) => {
+      if (row.status === '解除') cancelled.push(index + 1);
+      else if (changedLevel(row)) {
+        (row.level > row.previousLevel ? rises : falls).push(index + 1);
+      }
+    });
+    if (!rises.length && !falls.length && !cancelled.length) return clearMovements();
+    $('follow-movements').hidden = false;
+    $('follow-movement-counts').textContent = 'Increases ' + rises.length +
+      ' · Decreases ' + falls.length + ' · Cancellations ' + cancelled.length;
+    for (const [id, indices] of [['follow-rise', rises], ['follow-fall', falls], ['follow-cancelled', cancelled]]) {
+      const button = $(id);
+      button.hidden = !indices.length;
+      button.onclick = !indices.length ? null : () => {
+        if (followExpired || displayed !== rows) return;
+        const index = indices.find(i => i > select.selectedIndex) ?? indices[0];
+        if (index === select.selectedIndex) select.focus();
+        else selectSaved(index);
+      };
+    }
   }
   function changeIndex(step) {
     // Option zero is the placeholder. Skip the selected report in either direction.
@@ -1238,6 +1280,7 @@ if (municipalFollow) {
           invalidateReplay('The preceding saved bulletin changed. Review the selection before replaying.');
       }
       displayed = rows;
+      showMovements(rows);
       readStagePlan(rows, data.replayPlan);
       comparePreviousLevels();
       intervals = showOmissions(data, match => {
@@ -1269,6 +1312,7 @@ if (municipalFollow) {
       forget.hidden = !interrupted;
       invalidateReplay('The previous replay was cleared because the archive could not be read.');
       displayed = [];
+      clearMovements();
       comparePreviousLevels();
       showSavedDays();
       intervals = showOmissions();

@@ -607,6 +607,62 @@ test('moves only to reported level changes and cancellations without launching a
   assert.deepEqual(calls, ['GET', 'GET', 'GET', 'GET', 'GET']);
 });
 
+test('cycles reported changes by kind without inferring missing levels or replaying stale entries', async () => {
+  const { get, calls, select, refresh, setRows, setFollowId, issued, updated, cancelled } = await mountConsole();
+  const panel = get('follow-movements');
+  const rise = get('follow-rise'), fall = get('follow-fall'), stop = get('follow-cancelled');
+  assert.equal(panel.hidden, true);
+  const rows = [
+    { ...issued, previousLevel: 2 },
+    updated, // No previous level, even though the preceding report has one.
+    { ...cancelled, previousLevel: 4 },
+    { ...issued, id: 'lower', issuedAt: '2026-11-27T11:30:00Z', previousLevel: 4 },
+    { ...updated, id: 'higher', issuedAt: '2026-11-27T12:00:00Z', previousLevel: 2 },
+  ];
+  setRows(rows);
+  await refresh();
+  assert.equal(panel.hidden, false);
+  assert.equal(get('follow-movement-counts').textContent, 'Increases 2 · Decreases 1 · Cancellations 1');
+  panel.open = true;
+  const stale = rise.onclick;
+  rise.onclick();
+  assert.equal(select.value, issued.id);
+  rise.onclick();
+  assert.equal(select.value, 'higher');
+  rise.onclick();
+  assert.equal(select.value, issued.id);
+  fall.onclick();
+  assert.equal(select.value, 'lower');
+  stop.onclick();
+  assert.equal(select.value, cancelled.id);
+  assert.equal(select.focused, true);
+  setRows([updated, cancelled]);
+  await refresh();
+  assert.equal(panel.open, true);
+  assert.equal(rise.hidden, true);
+  assert.equal(fall.onclick, null);
+  // The cancellation lost its previousLevel field, so it needs a fresh selection.
+  assert.equal(select.value, '');
+  stale();
+  assert.equal(select.value, '');
+  stop.onclick();
+  assert.equal(select.value, cancelled.id);
+  setRows(null);
+  await refresh();
+  assert.equal(panel.hidden, true);
+  assert.equal(panel.open, false);
+  assert.equal(stop.onclick, null);
+  assert.equal(get('follow-movement-counts').textContent, '');
+  setRows(rows);
+  await refresh();
+  assert.equal(panel.hidden, false);
+  setFollowId('other');
+  await refresh();
+  assert.equal(panel.hidden, true);
+  assert.equal(rise.onclick, null);
+  assert.ok(calls.every(method => method === 'GET'));
+});
+
 test('steps backwards through explicit changes and cancellations as the archive refreshes', async () => {
   const { get, calls, select, refresh, setRows, issued, cancelled } = await mountConsole();
   const back = get('follow-previous-change');
