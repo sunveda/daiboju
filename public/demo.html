@@ -2187,7 +2187,7 @@ function showVolcanoComparison(current, earlier) {
         link.download = 'daiboju-volcano-' + current.area.code + '-' + (start + 1) + '-' + (end + 1) + '-' + filter.value + '.json';
         link.click();
         note.textContent = 'Download requested for both endpoints and ' + intervalIndices.length
-          + (intervalIndices.length === 1 ? ' matching record.' : ' matching records.');;
+          + (intervalIndices.length === 1 ? ' matching record.' : ' matching records.');
       } catch {
         note.textContent = 'Could not save these records. Check the archive and try again.';
       } finally {

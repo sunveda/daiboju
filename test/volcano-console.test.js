@@ -1269,3 +1269,28 @@ test('saves only the matching archive entries and both endpoints without fetchin
   assert.equal(note.textContent, '');
   assert.equal(save.disabled, true);
 });
+
+test('a missing digest blocks only downloads that include the damaged index entry', async () => {
+  const last = { ...normal, source: 'last.xml' };
+  const middle = { ...normal, source: 'middle.xml' };
+  const files = [];
+  const { get, compare } = await openArchive([normal, { ...revision, sourceSha256: '' }, middle, last], {
+    files, urls: { createObjectURL() { return 'blob:local'; }, revokeObjectURL() {} },
+  });
+  const issue = get('volcano-issue'), from = get('volcano-compare-from');
+  issue.selectedIndex = 3;
+  issue.onchange();
+  from.selectedIndex = 1;
+  from.onchange();
+  const reply = report => ({ ...report, volcano: sample.volcano, municipality: town });
+  await compare([reply(last), reply(normal)]);
+  const save = get('volcano-between-save'), filter = get('volcano-between-filter');
+  save.onclick();
+  assert.deepEqual(files, []);
+  assert.match(get('volcano-between-note').textContent, /Could not save/);
+  filter.selectedIndex = filter.children.findIndex(row => row.value === 'town');
+  filter.onchange();
+  save.onclick();
+  assert.equal(files.length, 1);
+  assert.match(get('volcano-between-note').textContent, /1 matching record[.]$/);
+});
