@@ -198,8 +198,51 @@ class PlanTests(unittest.TestCase):
         self.assertEqual(full.timings[2]['Earlier with New first'], 1)
         self.assertEqual(full.timings[3]['Same round'], 1)
 
-    def test_compare_requires_html_and_a_mixed_batch_before_opening(self):
-        for flags in [('--limit', '2'), ('--html', '--limit', '1'),
+    def test_compare_json_counts_only_and_empty_products(self):
+        flags = ['--compare-retries', '--limit', '2', '--rounds', '10']
+        empty = json.loads(self.run_command(*flags))
+        self.assertEqual(empty['rounds'], [])
+        self.assertEqual(empty['pending'], 0)
+        self.assertEqual(len(empty['timingByProduct']), 4)
+        self.assertTrue(all(sum(counts.values()) == 0 for counts in empty['timingByProduct'].values()))
+        rain, soil, wind = archive.HAZARD_TITLES['weather']
+        volcano = archive.VOLCANO_TITLE
+        with self.db:
+            self.db.executemany('INSERT INTO entries VALUES(?,?,?,?)', [
+                ('weather', rain, 'private-first', 0), ('weather', soil, 'private-second', 0),
+                ('weather', wind, 'private-shared', 7), ('volcano', volcano, 'private-shared', 0),
+                ('volcano', volcano, 'private-volcano', 0),
+            ])
+        before = self.path.read_bytes()
+        output = self.run_command(*flags)
+        self.assertNotIn('private-', output)
+        self.assertNotIn('lastAttempt', output)
+        self.assertNotIn('url', output.lower())
+        self.assertEqual(self.path.read_bytes(), before)
+        report = json.loads(output)
+        self.assertEqual(report['pending'], 4)
+        self.assertEqual(report['limitPerFeed'], 2)
+        self.assertEqual(report['selectionTiming'], {
+            'same': 3, 'newEarlier': 1, 'reserveEarlier': 0, 'newOnly': 0, 'reserveOnly': 0, 'neither': 0})
+        self.assertEqual(report['timingByProduct'][volcano]['same'], 2)
+        self.assertEqual(report['timingByProduct'][soil]['newEarlier'], 1)
+        first, second = report['rounds']
+        self.assertFalse(first['sameSelections'])
+        self.assertEqual(first['reserve'], {
+            'newDownloads': 2, 'retries': 1, 'remainingIfSaved': 1,
+            'remainingByProduct': {rain: 0, soil: 1, wind: 0, volcano: 0}})
+        self.assertEqual(second['newFirst'], {
+            'newDownloads': 0, 'retries': 0, 'remainingIfSaved': 0,
+            'remainingByProduct': {rain: 0, soil: 0, wind: 0, volcano: 0}})
+        page = Page(self.run_command(*flags, '--html'))
+        for step in report['rounds']:
+            rows = page.tables[2 * (step['round'] - 1)][1:]
+            for row, key in zip(rows, ['newDownloads', 'retries', 'remainingIfSaved']):
+                self.assertEqual(row[1:], [str(step[policy][key]) for policy in ('newFirst', 'reserve')])
+
+    def test_compare_requires_counts_only_and_a_mixed_batch_before_opening(self):
+        for flags in [('--limit', '2', '--retry-times'), ('--limit', '2', '--show-products'),
+                      ('--limit', '1'), ('--html', '--limit', '1'),
                       ('--html', '--limit', '2', '--reserve-retry')]:
             with self.subTest(flags=flags), patch.object(archive.sqlite3, 'connect', side_effect=self.fail), \
                     redirect_stderr(io.StringIO()), self.assertRaises(SystemExit) as error:
