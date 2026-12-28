@@ -237,6 +237,48 @@ test('browses the saved interval in order and moves without fetching or substitu
   assert.equal(choice.children.length, 0);
 });
 
+test('finds different recorded names for the same code relative to the later endpoint only', async () => {
+  const saved = (source, name) => ({ ...normal, source, areas: [{ ...town, name }] });
+  const first = saved('first.xml', '旧名町');
+  const old = saved('old.xml', '旧名町');
+  const same = saved('same.xml', town.name);
+  const namesake = { ...normal, source: 'namesake.xml', areas: [{ ...other, name: '旧名町' }] };
+  const variant = saved('variant.xml', '別名町');
+  const last = saved('last.xml', town.name);
+  const { get, compare, lastRequest } = await openArchive([first, old, revision, same, namesake, variant, last]);
+  const issue = get('volcano-issue'), from = get('volcano-compare-from');
+  issue.selectedIndex = 6;
+  issue.onchange();
+  from.selectedIndex = 3;
+  from.onchange();
+  const reply = report => ({ ...report, volcano: sample.volcano, municipality: report.areas[0] });
+  await compare([reply(last), reply(first)]);
+  const prior = lastRequest();
+  const choice = get('volcano-between-choice'), filter = get('volcano-between-filter');
+  const detail = get('volcano-between-detail');
+  assert.match(filter.children[1].text, /\(3\)$/);
+  assert.match(filter.children.at(-1).text, /different name from selected report \(2\)$/);
+  assert.ok(choice.children[2].text.endsWith('Recorded as ' + town.name));
+  assert.doesNotMatch(choice.children[3].text, /Recorded as|旧名町/);
+  assert.doesNotMatch(choice.children[1].text, /Recorded as/);
+  choice.selectedIndex = 4;
+  choice.onchange();
+  filter.selectedIndex = filter.children.length - 1;
+  filter.onchange();
+  assert.deepEqual(Array.from(choice.children, item => item.value), ['old.xml', 'variant.xml']);
+  assert.equal(choice.value, variant.source);
+  assert.ok(detail.textContent.endsWith('Recorded as 別名町 · Selected report uses ' + town.name));
+  choice.selectedIndex = 0;
+  choice.onchange();
+  assert.ok(detail.textContent.endsWith('Recorded as 旧名町 · Selected report uses ' + town.name));
+  get('volcano-between-earlier').onclick();
+  assert.equal(from.value, '1');
+  assert.equal(issue.value, last.source);
+  assert.equal(lastRequest(), prior);
+  assert.equal(detail.textContent, '');
+  assert.equal(filter.children.length, 0);
+});
+
 test('filters the open interval by town code and keeps archive positions across skipped records', async () => {
   const gap = { ...normal, source: 'absent.xml', areas: [{ ...other, name: town.name }] };
   const match = { ...normal, source: 'match.xml', areas: [town] };
