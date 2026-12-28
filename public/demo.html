@@ -656,6 +656,12 @@ function expireFollow() {
   $('follow-status').textContent = 'Municipal archive changed. Reload the drill console before selecting another bulletin.';
 }
 const volcanoScenario = 'jma-local-volcano-history';
+function groupLabel(area) {
+  if (area.hasWarning && area.hasResponse) return 'Both groups';
+  if (area.hasWarning) return 'Warning group only';
+  if (area.hasResponse) return 'Response group only';
+  return 'Groups unavailable';
+}
 let syncVolcanoControls;
 if (volcanoHistory) {
   const { archiveId, volcanoCode, start, end, reports, pendingDownloads, retryPending, oldestRetryAttemptJst } = volcanoHistory;
@@ -720,12 +726,6 @@ if (volcanoHistory) {
       syncComparison();
     };
     const byTown = new Map();
-    function groupLabel(area) {
-      if (area.hasWarning && area.hasResponse) return 'Both groups';
-      if (area.hasWarning) return 'Warning group only';
-      if (area.hasResponse) return 'Response group only';
-      return 'Groups unavailable';
-    }
     const groupLabels = ['Warning group only', 'Response group only', 'Both groups'];
     for (const [i, report] of reports.entries()) {
       for (const entry of report.areas) {
@@ -2111,15 +2111,23 @@ function showVolcanoComparison(current, earlier) {
   }
   const baseline = earlier.data;
   const between = reports.slice(start + 1, end);
-  const groups = { all: [], town: [], other: [], source: [], differentName: [] };
-  const names = new Map();
+  const groups = { all: [], town: [], other: [], source: [], differentName: [], differentGroups: [] };
+  const descriptions = new Map();
+  const selectedGroups = groupLabel(current.area);
   for (const [offset, report] of between.entries()) {
     const index = start + offset + 1;
     const recorded = report.areas.find(area => area.code === current.area.code);
     const group = !report.areas.length ? 'source' : recorded ? 'town' : 'other';
     if (recorded) {
-      names.set(index, recorded.name);
-      if (recorded.name !== current.area.name) groups.differentName.push(index);
+      const differentName = recorded.name !== current.area.name;
+      // Compare only reported group presence. A gap says nothing about alert status.
+      const differentGroups = (recorded.hasWarning || recorded.hasResponse)
+        && groupLabel(recorded) !== selectedGroups;
+      if (differentName) groups.differentName.push(index);
+      if (differentGroups) groups.differentGroups.push(index);
+      descriptions.set(index, ' · Recorded as ' + recorded.name
+        + (differentName ? ' · Selected report uses ' + current.area.name : '')
+        + (differentGroups ? ' · Groups in selected report: ' + selectedGroups : ''));
     }
     groups.all.push(index);
     groups[group].push(index);
@@ -2140,6 +2148,9 @@ function showVolcanoComparison(current, earlier) {
         ['other', 'Other municipalities only'], ['source', 'Source records only']]) {
       filter.add(new Option(label + ' (' + groups[key].length + ')', key));
     }
+    if (groups.differentGroups.length) {
+      filter.add(new Option('Same code, different groups from selected report (' + groups.differentGroups.length + ')', 'differentGroups'));
+    }
     if (groups.differentName.length) {
       filter.add(new Option('Same code, different name from selected report (' + groups.differentName.length + ')', 'differentName'));
     }
@@ -2148,10 +2159,7 @@ function showVolcanoComparison(current, earlier) {
       intervalIndices = Object.hasOwn(groups, filter.value) ? groups[filter.value] : [];
       choice.replaceChildren();
       for (const index of intervalIndices) {
-        const recorded = names.get(index);
-        const suffix = recorded === undefined ? '' : ' · Recorded as ' + recorded
-          + (recorded === current.area.name ? '' : ' · Selected report uses ' + current.area.name);
-        choice.add(new Option(options[index].text + suffix, reports[index].source));
+        choice.add(new Option(options[index].text + (descriptions.get(index) ?? ''), reports[index].source));
       }
       const retained = intervalIndices.indexOf(selected);
       if (retained >= 0) choice.selectedIndex = retained;
