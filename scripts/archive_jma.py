@@ -313,6 +313,7 @@ def selection_timing(db, new_first, reserved):
     first = new_first[0]
     total = counts(selected, first["total"]["pending"])
     products = {}
+    by_feed = {feed["feed"]: set() for feed in first["feeds"]}
     if selected:
         # A batch lists only its own feed. Recover all product memberships for
         # the selected URLs from the same snapshot, including the other feed.
@@ -325,10 +326,21 @@ def selection_timing(db, new_first, reserved):
             """, (feed["feed"], *titles, *selected))
             for title, url in rows:
                 members[title].add(url)
+                by_feed[feed["feed"]].add(url)
             for item in feed["backlog"]["products"]:
                 title = item["title"]
                 products[title] = counts(members[title], item["pending"])
-    return total, products
+    # Count shared URLs by original membership, even if a different feed
+    # selects them under each policy. Include work beyond the last round.
+    weather, volcano = by_feed["weather"], by_feed["volcano"]
+    pending = {feed["feed"]: feed["backlog"]["pending"] for feed in first["feeds"]}
+    shared = first["total"]["sharedAcrossFeeds"]
+    coverage = {
+        "weatherOnly": counts(weather - volcano, pending["weather"] - shared),
+        "volcanoOnly": counts(volcano - weather, pending["volcano"] - shared),
+        "bothFeeds": counts(weather & volcano, shared),
+    }
+    return total, products, coverage
 
 
 def project_hazards(db, args, *, reserve_retry):
