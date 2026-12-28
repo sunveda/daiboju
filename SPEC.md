@@ -808,6 +808,14 @@ Choose `escalation`, `downgrade`, `cancellation` or `any`. A level change requir
 
 `scannedMunicipalities` and `matchingMunicipalities` count areas individually. Each entry in `matchingTimelines` contains the areas sharing a saved history and the matching bulletins in issue order with their original evidence. Select an area code and use `drill-history` for the full sequence. A valid timeline can have no matches. Pending and retry totals cover the whole product. This command reads a local archive and sends no alerts. Omitting the option preserves the full `drill-areas` response used by the console.
 
+Add `--trace-updates` to a change search to see which matches can be traced to a saved issuance.
+
+```sh
+python3 scripts/archive_jma.py drill-areas .jma-replay/bulletins.sqlite rain 2026-11-27 2026-11-28 --find-change cancellation --trace-updates
+```
+
+Each match gains an `updateTrace` entry with the same fields as the corresponding row from `drill-history --trace-updates`. The scan considers all selected reports before filtering, including unchanged entries and reports that list only other municipalities. Distinct reports tied at either endpoint also break a link. One report shared by multiple municipalities counts once. A null issuance ID leaves the relationship unknown. Combine with `--with-previous` to inspect the preceding record. This offline search makes no delivery decisions.
+
 Add `--with-previous` to a change search to inspect the source evidence for each match.
 
 ```sh
