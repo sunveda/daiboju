@@ -216,6 +216,7 @@
             <button type="button" class="btn ghost" id="follow-cancelled" hidden>Next cancellation</button>
             <p id="follow-trace-counts"></p>
             <button type="button" class="btn ghost" id="follow-unlinked" hidden>Next change without a verified issuance</button>
+            <button type="button" class="btn ghost" id="follow-interruption" hidden>Next interrupted sequence</button>
             <button type="button" class="btn ghost" id="follow-save-movements">Download reported changes (JSON)</button>
             <p class="small" id="follow-save-note" role="status"></p>
             <label for="follow-change-file">Check a downloaded changes file</label>
@@ -589,8 +590,10 @@ function savedIssuances(rows, omissions) {
     else if (row.status === '発表警報・注意報はなし') trace = null;
     else if (!trace?.reason) {
       const reason = interruption(rows[index - 1], row, index, omissions);
-      if (reason) trace = { reason, index };
+      if (reason) trace = { reason, index, changes: 0 };
     }
+    // Every row in this interrupted sequence shares its first unverified update.
+    if (trace?.reason && reportedChange(row)) trace.changes++;
     const result = trace;
     if (row.status === '解除') trace = null;
     return result;
@@ -609,7 +612,8 @@ function showSavedIssuance(rows, index, trace, choose) {
   const text = note.hidden ? '' : linked
     ? 'Linked to the saved issuance at ' + exactJst(rows[trace.origin].issuedAt) + ' · bulletin ' + (trace.origin + 1)
     : 'No continuous link to a saved issuance could be verified in this window. First unverified update · bulletin ' +
-      (trace.index + 1) + '. ' + trace.reason;
+      (trace.index + 1) + '. ' + trace.reason +
+      (trace.changes ? ' Reported changes and cancellations in this interrupted sequence · ' + trace.changes + '.' : '');
   if (note.textContent !== text) note.textContent = text;
 }
 
@@ -696,7 +700,7 @@ function clearMovements() {
   $('follow-trace-counts').textContent = '';
   $('follow-save-movements').onclick = null;
   $('follow-save-note').textContent = '';
-  for (const id of ['follow-rise', 'follow-fall', 'follow-cancelled', 'follow-unlinked']) {
+  for (const id of ['follow-rise', 'follow-fall', 'follow-cancelled', 'follow-unlinked', 'follow-interruption']) {
     $(id).hidden = true;
     $(id).onclick = null;
   }
@@ -1120,9 +1124,12 @@ if (municipalFollow) {
   }
   function showMovements(rows, traces) {
     const rises = [], falls = [], cancelled = [], unlinked = [];
+    const interruptions = [];
     const byType = { escalation: rises, downgrade: falls, cancellation: cancelled };
     const changes = [];
     rows.forEach((row, index) => {
+      const trace = traces[index];
+      if (trace?.index === index && trace.changes) interruptions.push(index + 1);
       const type = reportedChange(row);
       if (!type) return;
       byType[type].push(index + 1);
@@ -1186,15 +1193,16 @@ if (municipalFollow) {
       ' · Decreases ' + falls.length + ' · Cancellations ' + cancelled.length;
     $('follow-trace-counts').textContent = 'Reported changes and cancellations with a saved issuance ' +
       (changes.length - unlinked.length) + ' · Without a verified issuance ' + unlinked.length;
+    $('follow-interruption').textContent = 'Next interrupted sequence (' + interruptions.length + ')';
     for (const [id, indices] of [
-      ['follow-rise', rises], ['follow-fall', falls], ['follow-cancelled', cancelled], ['follow-unlinked', unlinked],
+      ['follow-interruption', interruptions], ['follow-rise', rises], ['follow-fall', falls], ['follow-cancelled', cancelled], ['follow-unlinked', unlinked],
     ]) {
       const button = $(id);
       button.hidden = !indices.length;
       button.onclick = !indices.length ? null : () => {
         if (followExpired || displayed !== rows) return;
         const index = indices.find(i => i > select.selectedIndex) ?? indices[0];
-        if (id === 'follow-unlinked') $('follow-evidence').open = true;
+        if (id === 'follow-unlinked' || id === 'follow-interruption') $('follow-evidence').open = true;
         if (index === select.selectedIndex) select.focus();
         else selectSaved(index);
       };
