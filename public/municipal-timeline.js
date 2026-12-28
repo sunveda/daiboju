@@ -14,6 +14,25 @@ function validMunicipalStatus({ status, level, previousLevel }) {
   return !!pair && level === pair[1] && (previousLevel == null || previousLevel === pair[0]);
 }
 
+// Match the archive inspector. A gap or an adjacent report cannot establish a change.
+function reportedChange(row) {
+  if (!validMunicipalStatus(row)) return null;
+  if (row.status === '解除') return 'cancellation';
+  const { previousLevel, level } = row;
+  if (!Number.isInteger(previousLevel) || !Number.isInteger(level) || previousLevel === level) return null;
+  return level > previousLevel ? 'escalation' : 'downgrade';
+}
+
+export function municipalChoices(groups, wanted) {
+  const choices = [];
+  for (const { areas, bulletins } of groups) {
+    // Keep the original report IDs and order. Areas sharing a timeline share its filtered rows.
+    const rows = wanted === 'all' ? bulletins : bulletins.filter(row => reportedChange(row) === wanted);
+    if (rows.length) for (const { code, name } of areas) choices.push({ code, name, rows });
+  }
+  return choices.sort((a, b) => a.code.localeCompare(b.code));
+}
+
 // Use the offset to compare whole seconds. Preserve fractional digits separately
 // because Date.parse alone would collapse distinct microsecond archive entries.
 export function issueInstant(value) {

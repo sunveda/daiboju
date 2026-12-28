@@ -13,7 +13,7 @@
   main { max-width: 72rem; }
   .scen { display: grid; grid-template-columns: repeat(auto-fit, minmax(210px, 1fr)); gap: 10px; }
   .scen[hidden] { display: none; }
-  .bulletin-choice { grid-column: 1 / -1; }
+  .bulletin-choice { grid-column: 1 / -1; min-width: 0; overflow-wrap: anywhere; }
   .bulletin-choice select { margin-bottom: 8px; }
   #volcano-archive .bulletin-choice { min-width: 0; margin-bottom: 16px; }
   #volcano-report, #forecast-source, #wind-baseline, #bulletin-detail { overflow-wrap: anywhere; }
@@ -252,7 +252,7 @@
 </main>
 
 <script type="module">
-import { checkMunicipalTimeline, issueInstant } from './municipal-timeline.js';
+import { checkMunicipalTimeline, issueInstant, municipalChoices } from './municipal-timeline.js';
 
 const $ = (id) => document.getElementById(id);
 const API = window.DAIBOJU_API || '';
@@ -1228,36 +1228,70 @@ for (const [key, label] of Object.entries(scenarios)) {
     const groups = municipalTimelines[key];
     const label = Object.assign(document.createElement('label'), { htmlFor: select.id, textContent: bulletins[key][0].sourceSha256 ? 'Archived municipal bulletin · issue time' : 'Exercise bulletin · 17 February 2026 (JST)' });
     const area = Object.assign(document.createElement('select'), { id: key + '-municipality' });
+    let choices;
     if (groups) {
+      const filter = Object.assign(document.createElement('select'), { id: key + '-change' });
+      const filterLabel = Object.assign(document.createElement('label'), { htmlFor: filter.id, textContent: 'Reported change · matching areas' });
       const areaLabel = Object.assign(document.createElement('label'), { htmlFor: area.id, textContent: 'Municipal forecast area' });
-      for (const place of groups.flatMap(g => g.areas).sort((a, b) => a.code.localeCompare(b.code))) {
-        area.add(new Option(place.name + ' (' + place.code + ')', place.code));
+      const options = new Map();
+      for (const [value, title] of [['all', 'All bulletins'], ['escalation', 'Level rose'],
+                                    ['downgrade', 'Level fell'], ['cancellation', 'Cancelled']]) {
+        const places = municipalChoices(groups, value);
+        options.set(value, places);
+        const item = new Option(title + ' (' + places.length + ')', value);
+        item.disabled = !places.length;
+        filter.add(item);
       }
-      area.value = bulletins[key][0].municipality.code;
-      group.append(areaLabel, area);
+      function fillAreas(preferred) {
+        choices = options.get(filter.value);
+        area.replaceChildren();
+        for (const place of choices) area.add(new Option(place.name + ' (' + place.code + ')', place.code));
+        if (choices.some(place => place.code === preferred)) area.value = preferred;
+      }
+      fillAreas(bulletins[key][0].municipality.code);
+      filter.onchange = () => { fillAreas(area.value); fillBulletins(); selectionChanged(); };
+      group.append(filterLabel, filter, areaLabel, area);
     }
+    const detail = Object.assign(document.createElement('p'), { id: key + '-selection', className: 'small' });
+    detail.setAttribute('aria-live', 'polite');
+    const descriptions = new Map();
     function fillBulletins() {
+      descriptions.clear();
       const previous = select.value;
-      const rows = groups ? groups.find(g => g.areas.some(a => a.code === area.value)).bulletins : bulletins[key];
+      const rows = groups ? choices.find(place => place.code === area.value).rows : bulletins[key];
       select.replaceChildren();
       for (const entry of rows) {
         const state = entry.status === '解除' ? 'Cancelled' : entry.level === null ? 'No warning or advisory' : 'Level ' + entry.level;
-        const change = entry.status === '継続' ? ' (continuing)' :
-          entry.previousLevel === null ? '' : ' (from level ' + entry.previousLevel + ')';
+        const change = Number.isInteger(entry.previousLevel) && entry.previousLevel !== entry.level
+          ? ' (from level ' + entry.previousLevel + ')' : entry.status === '継続' ? ' (continuing)' : '';
         const time = entry.sourceSha256 ? entry.issuedAt : entry.issuedAt.slice(11, 16);
-        select.add(new Option(time + ' · ' + state + change, entry.id));
+        const short = Number.isInteger(entry.previousLevel) && Number.isInteger(entry.level) && entry.previousLevel !== entry.level
+          ? 'Level ' + entry.previousLevel + ' → ' + entry.level : state;
+        select.add(new Option(time + ' · ' + (groups ? short : state + change), entry.id));
+        if (groups) descriptions.set(entry.id, entry.issuedAt + ' · ' + state + change);
       }
       if (rows.some(row => row.id === previous)) select.value = previous;
     }
+    function describeSelection() {
+      if (!groups) return;
+      const place = choices.find(item => item.code === area.value);
+      detail.textContent = place.name + ' (' + place.code + ') · ' + descriptions.get(select.value);
+    }
     fillBulletins();
+    describeSelection();
     function selectionChanged() {
+      describeSelection();
       clearResults();
-      $('status').textContent = 'Select a bulletin and run its replay.';
+      $('status').textContent = groups
+        ? 'Check the selected area and bulletin before replaying. Only reported changes are used for filtering.'
+        : 'Select a bulletin and run its replay.';
     }
     select.onchange = selectionChanged;
     area.onchange = () => { fillBulletins(); selectionChanged(); };
     b.onclick = () => run(key, b, {bulletinId: select.value, ...(groups && {areaCode: area.value})});
-    group.append(label, select, b);
+    group.append(label, select);
+    if (groups) group.append(detail);
+    group.append(b);
     $('scen').append(group);
   } else {
     b.onclick = () => run(key, b);
