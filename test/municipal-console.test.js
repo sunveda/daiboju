@@ -2081,3 +2081,60 @@ test('comparison diagnostics distinguish the two reports and a conflicting resul
   assert.equal(select.value, issued.id);
   assert(calls.every(method => method === 'GET'));
 });
+
+test('a comparison counts strictly intervening omitted reports by precise time without changing replay evidence', async () => {
+  const { get, calls, refresh, setRows, setUnlisted, setQueue, issued, updated, cancelled } = await mountConsole();
+  const context = get('follow-between');
+  const entry = (time, count = 1) => ({ issuedAt: '2026-11-27T' + time + '+09:00', count });
+  setRows([issued, updated, cancelled]);
+  await refresh();
+  get('follow-latest').onclick();
+  const download = get('follow-download').href;
+  assert.equal(context.hidden, true);
+  const omissionTimes = [
+    entry('18:59:59'), entry('19:00:00'), entry('19:00:00.000001', 2), entry('19:29:59.999999'),
+    entry('19:30:00'), entry('19:55:00'), entry('20:00:00'), entry('20:00:01'),
+  ];
+  setUnlisted(9);
+  setQueue({ pendingDownloads: 0, omissionTimes });
+  await refresh();
+  assert.equal(context.hidden, false);
+  assert.match(context.textContent, /1 saved report omitted.*19:55:00 JST/);
+  assert.equal(get('follow-download').href, download);
+  get('follow-previous').onclick();
+  assert.match(context.textContent, /3 saved reports omitted.*2 issue times.*19:00:00.000001 JST.*19:29:59.999999 JST/);
+  assert.match(context.textContent, /does not establish a level change or cancellation/);
+  get('follow-previous').onclick();
+  assert.equal(context.hidden, true);
+  assert.equal(context.textContent, '');
+  get('follow-next').onclick();
+  assert.equal(context.hidden, false);
+  setUnlisted(8);
+  await refresh();
+  assert.equal(context.hidden, true);
+  assert.equal(context.textContent, '');
+  setUnlisted(9);
+  await refresh();
+  assert.equal(context.hidden, false);
+  setRows(null);
+  await refresh();
+  assert.equal(context.textContent, '');
+  assert.equal(context.hidden, true);
+  assert(calls.every(method => method === 'GET'));
+});
+
+test('an inserted saved bulletin splits the interval even if the selection remains', async () => {
+  const { get, refresh, setRows, setUnlisted, setQueue, issued, updated, cancelled } = await mountConsole();
+  const context = get('follow-between');
+  setRows([issued, cancelled]);
+  setUnlisted(1);
+  setQueue({ pendingDownloads: 0, omissionTimes: [{ issuedAt: '2026-11-27T19:10:00+09:00', count: 1 }] });
+  await refresh();
+  get('follow-latest').onclick();
+  assert.equal(context.hidden, false);
+  setRows([issued, updated, cancelled]);
+  await refresh();
+  assert.equal(context.hidden, true);
+  get('follow-previous').onclick();
+  assert.match(context.textContent, /19:10:00 JST/);
+});

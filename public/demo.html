@@ -179,6 +179,7 @@
             <p id="follow-selected-entry"></p>
             <p id="follow-prior-entry"></p>
             <div id="follow-evidence-note"></div>
+            <div id="follow-between" role="status" hidden></div>
             <a id="follow-download" class="btn ghost" download="daiboju-drill.json">Download comparison (JSON)</a>
           </details>
           <button id="follow-next-mismatch" type="button" class="btn ghost" hidden></button>
@@ -358,6 +359,9 @@ function showOmissions(data, choose) {
   const filter = $('follow-unmatched');
   const counts = $('follow-omission-counts');
   const unmatched = [];
+  // A strict interval ends at the next listed bulletin. A report at the
+  // same instant as either endpoint is handled by the matching shortcut.
+  const between = new Map();
   let unmatchedReports = 0;
   const items = [];
   let total = 0;
@@ -410,6 +414,13 @@ function showOmissions(data, choose) {
         shortcut(listed[cursor]?.row, 'later');
         unmatched.push(item);
         unmatchedReports += count;
+        if (cursor > 0 && cursor < listed.length) {
+          const gap = between.get(cursor) ?? { reports: 0, times: 0, first: issuedAt };
+          gap.times++;
+          gap.reports += count;
+          gap.last = issuedAt;
+          between.set(cursor, gap);
+        }
       }
       items.push(item);
     }
@@ -442,6 +453,8 @@ function showOmissions(data, choose) {
       replacement.jump.focus({ preventScroll: true });
     } else $('follow-refresh').focus();
   }
+  // Discard the entire partial index on a malformed or incomplete breakdown.
+  return panel.hidden ? undefined : between;
 }
 
 function issueDay(row) {
@@ -476,7 +489,15 @@ function evidenceEntry(row) {
 
 // Export only the two rows visible to this reader. Never copy request credentials,
 // archive paths, or an inferred level into a drill artifact.
-function showFollowEvidence(rows, index) {
+function showFollowEvidence(rows, index, gap) {
+  const context = $('follow-between');
+  const span = gap && (gap.times === 1 ? exactJst(gap.first)
+    : gap.times + ' issue times from ' + exactJst(gap.first) + ' to ' + exactJst(gap.last));
+  const text = gap ? 'Between these bulletins, ' + gap.reports +
+    (gap.reports === 1 ? ' saved report omitted' : ' saved reports omitted') +
+    ' this municipality at ' + span + '. An omission does not establish a level change or cancellation.' : '';
+  context.hidden = !gap;
+  if (context.textContent !== text) context.textContent = text;
   const panel = $('follow-evidence');
   const selected = $('follow-selected-entry'), prior = $('follow-prior-entry');
   const note = $('follow-evidence-note'), download = $('follow-download');
@@ -1052,7 +1073,7 @@ if (municipalFollow) {
     const current = select.selectedIndex;
     const newer = count - current;
     showMismatch(current);
-    showFollowEvidence(displayed, current - 1);
+    showFollowEvidence(displayed, current - 1, intervals?.get(current - 1));
     previousButton.hidden = current <= 1;
     nextButton.hidden = current < 1 || newer < 1;
     previousChangeButton.hidden = changeIndex(-1) < 1;
@@ -1067,6 +1088,7 @@ if (municipalFollow) {
   }
   let loading = false;
   let displayed = [];
+  let intervals;
   // Retain only the selected row across read failures. Never retain a replay result.
   let interrupted;
   let revision = 0;
@@ -1118,7 +1140,7 @@ if (municipalFollow) {
       }
       displayed = rows;
       comparePreviousLevels();
-      showOmissions(data, match => {
+      intervals = showOmissions(data, match => {
         // A detached shortcut must never select a revised or reordered snapshot.
         if (followExpired || displayed !== rows) return;
         const index = displayed.indexOf(match);
@@ -1149,7 +1171,7 @@ if (municipalFollow) {
       displayed = [];
       comparePreviousLevels();
       showSavedDays();
-      showOmissions();
+      intervals = showOmissions();
       clearFollowComparison();
       select.replaceChildren();
       updatePosition();
@@ -1270,7 +1292,7 @@ if (municipalFollow) {
     displayed = [];
     comparePreviousLevels();
     showSavedDays();
-    showOmissions();
+    intervals = showOmissions();
     clearFollowComparison();
     select.replaceChildren();
     updatePosition();
