@@ -120,6 +120,7 @@
               <select id="volcano-match"></select>
               <button id="volcano-go" type="button" class="btn ghost" disabled>Go to selected match</button>
             </div>
+            <button id="volcano-endpoints" type="button" class="btn ghost" disabled hidden>Set first and last matches for comparison</button>
             <div id="volcano-jumps">
               <button id="volcano-jump" type="button" class="btn ghost" disabled>Go to first matching report</button>
               <button id="volcano-last" type="button" class="btn ghost" disabled hidden>Go to last matching report</button>
@@ -774,6 +775,7 @@ if (volcanoHistory) {
         + (code && sources + others > 0 ? ' A missing entry does not indicate a change in warning status.' : '');
     }
     const matchList = $('volcano-match'), go = $('volcano-go');
+    const endpoints = $('volcano-endpoints');
     let indexedTown;
     function syncMatches(entry) {
       // Keep a pending choice when an inspection finishes. Rebuild on town changes only.
@@ -797,6 +799,9 @@ if (volcanoHistory) {
       syncMatches(entry);
       jump.disabled = indices.length === 0;
       last.hidden = last.disabled = indices.length < 2;
+      endpoints.hidden = endpoints.disabled = indices.length < 2;
+      endpoints.textContent = indices.length < 2 ? 'Set first and last matches for comparison'
+        : 'Set first and last matches for comparison · Reports ' + (indices[0] + 1) + ' and ' + (indices.at(-1) + 1);
       const stamp = i => formatJst(reports[i].issuedAt) + ' JST';
       $('volcano-span').textContent = indices.length > 1
         ? 'First saved match ' + stamp(indices[0]) + ' · Last saved match ' + stamp(indices.at(-1)) + ' · History may have gaps.'
@@ -831,6 +836,12 @@ if (volcanoHistory) {
       if (!matchList.value || !entry || entry !== indexedTown || entry.indices.length < 2) return;
       const position = entry.indices.indexOf(Number(matchList.value));
       if (position >= 0) jumpToMatch(position);
+    };
+    endpoints.onclick = () => {
+      const entry = byTown.get(town.value);
+      if (!entry || entry !== indexedTown || entry.indices.length < 2) return;
+      selectedTown = entry.first;
+      selectPair(entry.indices[0], entry.indices.at(-1));
     };
     jump.onclick = () => jumpToMatch(0);
     last.onclick = () => jumpToMatch(-1);
