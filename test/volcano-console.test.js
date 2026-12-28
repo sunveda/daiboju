@@ -22,6 +22,7 @@ async function openArchive(reports, download) {
   });
   const fields = new Map([...html.matchAll(/ id="([^"]+)"/g)].map(([, id]) => [id, element()]));
   const get = id => fields.get(id);
+  Object.defineProperty(get('volcano-between-file'), 'value', { writable: true, value: '' });
   const volcanoHistory = { archiveId: 'load', volcanoCode: '350', start: '2020-07-31', end: '2020-07-31',
     pendingDownloads: 2, retryPending: 1, reports: reports.map(report => ({ ...report,
       areas: report.areas.map(({code, name, warning, response}) =>
@@ -1293,4 +1294,69 @@ test('a missing digest blocks only downloads that include the damaged index entr
   save.onclick();
   assert.equal(files.length, 1);
   assert.match(get('volcano-between-note').textContent, /1 matching record[.]$/);
+});
+
+test('checks interval bytes locally and forgets stale reads across filters, files and endpoint changes', async () => {
+  const last = { ...normal, source: 'last.xml' };
+  const middle = { ...normal, source: 'middle.xml' };
+  let blob;
+  const { get, compare, lastRequest } = await openArchive([normal, revision, middle, last], {
+    files: [], urls: { createObjectURL(value) { blob = value; return 'blob:local'; }, revokeObjectURL() {} },
+  });
+  const issue = get('volcano-issue'), from = get('volcano-compare-from');
+  issue.selectedIndex = 3;
+  issue.onchange();
+  from.selectedIndex = 1;
+  from.onchange();
+  const reply = report => ({ ...report, volcano: sample.volcano, municipality: town });
+  await compare([reply(last), reply(normal)]);
+  const previous = lastRequest();
+  const picker = get('volcano-between-file'), check = get('volcano-between-check');
+  const filter = get('volcano-between-filter');
+  const select = value => {
+    filter.selectedIndex = filter.children.findIndex(option => option.value === value);
+    filter.onchange();
+  };
+  const read = file => {
+    picker.files = [file];
+    picker.value = 'private-name.json';
+    return picker.onchange();
+  };
+  get('volcano-between-save').onclick();
+  await read(blob);
+  assert.equal(picker.value, '');
+  assert.match(check.textContent, /Exact match/);
+  const changed = new Blob([(await blob.text()).replace('middle', 'diddle')]);
+  assert.equal(changed.size, blob.size);
+  await read(changed);
+  assert.match(check.textContent, /Different/);
+  let opened = false;
+  await read({ size: blob.size + 1, arrayBuffer() { opened = true; } });
+  assert.equal(opened, false);
+  assert.match(check.textContent, /Different/);
+  await read({ size: blob.size, async arrayBuffer() { throw Error('private'); } });
+  assert.match(check.textContent, /^Cannot check/);
+  assert.doesNotMatch(check.textContent, /private/);
+  let release;
+  const slow = () => read({ size: blob.size, arrayBuffer: () => new Promise(done => { release = done; }) });
+  const first = slow();
+  await read(changed);
+  release(await blob.arrayBuffer());
+  await first;
+  assert.match(check.textContent, /Different/);
+  const second = slow();
+  select('other');
+  assert.equal(picker.disabled, true);
+  select('all');
+  release(await blob.arrayBuffer());
+  await second;
+  assert.equal(check.textContent, '');
+  const third = slow();
+  from.onchange();
+  release(await blob.arrayBuffer());
+  await third;
+  assert.equal(check.textContent, '');
+  assert.equal(picker.disabled, true);
+  assert.equal(picker.onchange, null);
+  assert.equal(lastRequest(), previous);
 });
