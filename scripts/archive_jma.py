@@ -312,6 +312,7 @@ def selection_timing(db, new_first, reserved):
 
     first = new_first[0]
     total = counts(selected, first["total"]["pending"])
+    attempted = set()
     products = {}
     by_feed = {feed["feed"]: set() for feed in first["feeds"]}
     if selected:
@@ -322,9 +323,11 @@ def selection_timing(db, new_first, reserved):
             titles = HAZARD_TITLES[feed["feed"]]
             members = {title: set() for title in titles}
             rows = db.execute(f"""
-                SELECT title, url FROM entries WHERE {selected_products(titles)} AND url IN ({slots})
+                SELECT title, url, attempted FROM entries WHERE {selected_products(titles)} AND url IN ({slots})
             """, (feed["feed"], *titles, *selected))
-            for title, url in rows:
+            for title, url, timestamp in rows:
+                if timestamp > 0:
+                    attempted.add(url)
                 members[title].add(url)
                 by_feed[feed["feed"]].add(url)
             for item in feed["backlog"]["products"]:
@@ -340,7 +343,20 @@ def selection_timing(db, new_first, reserved):
         "volcanoOnly": counts(volcano - weather, pending["volcano"] - shared),
         "bothFeeds": counts(weather & volcano, shared),
     }
-    return total, products, coverage
+    # A shared URL may be new to the selecting feed but already attempted
+    # in another. Include unselected reports without loading the full queue.
+    predicates = " OR ".join(f"({selected_products(titles)})" for titles in HAZARD_TITLES.values())
+    params = [value for feed, titles in HAZARD_TITLES.items() for value in (feed, *titles)]
+    attempted_count, = db.execute(f"""
+        SELECT COUNT(DISTINCT e.url) FROM entries e
+        WHERE ({predicates}) AND e.attempted > 0
+          AND NOT EXISTS (SELECT 1 FROM reports r WHERE r.url=e.url)
+    """, params).fetchone()
+    history = {
+        "unattempted": counts(selected - attempted, first["total"]["pending"] - attempted_count),
+        "attempted": counts(attempted, attempted_count),
+    }
+    return total, products, coverage, history
 
 
 def project_hazards(db, args, *, reserve_retry):

@@ -116,7 +116,7 @@ def timing_summary(counts):
 
 def comparison_report(new_first, reserved, limit, product_names, timing):
     """Project only aggregate fields. Archive URLs stay inside the selection check."""
-    total, products, coverage = timing
+    total, products, coverage, history = timing
     pending = new_first[0]["total"]["pending"]
     rounds = []
 
@@ -141,7 +141,7 @@ def comparison_report(new_first, reserved, limit, product_names, timing):
     return {"limitPerFeed": limit, "pending": pending, "selectionTiming": total,
             "clearsByProduct": {title: {policy: clears(title, policy) for policy in ("newFirst", "reserve")}
                                 for title in product_names},
-            "timingByCoverage": coverage,
+            "timingByCoverage": coverage, "timingByAttempt": history,
             "timingByProduct": {title: products[title] if pending else dict(total) for title in product_names},
             "rounds": rounds}
 
@@ -188,6 +188,12 @@ def render_comparison(report, product_names):
     for key, label in (("weatherOnly", "Weather only"), ("volcanoOnly", "Volcano only"),
                        ("bothFeeds", "Both feeds")):
         parts.append(f'<h3>{label}</h3>{timing_summary(report["timingByCoverage"][key])}')
+    parts.append('</details><details><summary>Selection rounds by download history</summary>'
+                 '<p>A report counts once as previously attempted if either feed recorded an attempt '
+                 'for a supported product before the first round. A shared report may still be new '
+                 'to the feed that selects it in the tables below.</p>')
+    for key, label in (("unattempted", "No previous attempt"), ("attempted", "Previously attempted")):
+        parts.append(f'<h3>{label}</h3>{timing_summary(report["timingByAttempt"][key])}')
     parts.append('</details><h2>Round by round</h2>')
     parts.append('<p>Selections differ when either feed picks different reports, regardless of order. '
                  'A finished plan shows zeros while the other continues.</p>')
