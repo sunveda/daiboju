@@ -2,7 +2,7 @@
 // Only subscribers who signed up with "drill" checked receive it, and every message is marked DRILL.
 // Returns the previews (what each language receives) for the stage demo screen.
 import { randomUUID } from 'node:crypto';
-import { checkMunicipalTimeline, sameMunicipalSelection } from '../public/municipal-timeline.js';
+import { checkMunicipalTimeline, sameMunicipalSelection, followedIssue, sameIssue, samePreviousIssue } from '../public/municipal-timeline.js';
 import { baseUrl, checkSecret, json, readJson } from './_lib/http.js';
 import { archivedMunicipalHistory, buildDrill, SCENARIOS } from './_lib/drills.js';
 import { handleEvents } from './_lib/pipeline.js';
@@ -57,8 +57,7 @@ export function configureMunicipalFollow(hazard, areaCode, read) {
           oldestRetryAttemptMs: history.oldestRetryAttemptMs,
           unlistedReports: history.unlistedReports,
           omissionTimes: history.omissionTimes?.map(({ issuedAt, count }) => ({ issuedAt, count })),
-          bulletins: history.bulletins.map(({ id, issuedAt, status, level, previousLevel }) =>
-            ({ id, issuedAt, status, level, previousLevel })) },
+          bulletins: history.bulletins.map(followedIssue) },
       };
     } catch (error) {
       console.error('Municipal archive read failed:', error.message);
@@ -184,17 +183,18 @@ export async function POST(request) {
     return json({ error: 'This scenario has no forecast area selector' }, 400);
   const choices = scenario?.bulletins;
   const code = Object.hasOwn(body, 'areaCode') ? body.areaCode : scenario?.defaultArea;
-  const bulletin = choices?.find(b => b.id === body.bulletinId && b.municipality.code === code);
+  const index = choices?.findIndex(b => b.id === body.bulletinId && b.municipality.code === code) ?? -1;
+  const bulletin = index < 0 ? undefined : choices[index];
   if ((choices || Object.hasOwn(body, 'bulletinId')) && !bulletin) return json({ error: 'Choose a bulletin from this exercise' }, 400);
   if (body.scenario === followedScenario) {
     // The tab may have read an older snapshot. Compare the selection before any drill
     // work. Only the server's archived bulletin is passed to the event builder.
-    const expected = body.expectedIssue;
-    if (!bulletin || !expected || typeof expected !== 'object' || Array.isArray(expected) ||
-        expected.id !== bulletin.id || expected.issuedAt !== bulletin.issuedAt ||
-        expected.status !== bulletin.status || expected.level !== bulletin.level ||
-        expected.previousLevel !== bulletin.previousLevel)
+    if (!sameIssue(body.expectedIssue, bulletin))
       return json({ error: 'Saved bulletin changed. Refresh and select it again.' }, 412);
+    // Legacy requests omit the comparison. An explicit null means this was the first row.
+    if (Object.hasOwn(body, 'expectedPrevious') &&
+        !samePreviousIssue(body.expectedPrevious, choices[index - 1]))
+      return json({ error: 'Preceding saved bulletin changed. Refresh and select it again.' }, 412);
   }
   // Older callers can still select by ID alone. A console selection must agree
   // with the current archive before the builder or delivery pipeline runs.

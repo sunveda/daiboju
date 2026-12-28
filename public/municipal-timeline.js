@@ -24,6 +24,22 @@ export function sameMunicipalSelection(expected, actual) {
       .every(field => expected[field] === actual[field]);
 }
 
+// Follow mode sends just the selected report and its immediate saved neighbor.
+export function followedIssue({ id, issuedAt, status, level, previousLevel }) {
+  return { id, issuedAt, status, level, previousLevel };
+}
+
+export function sameIssue(expected, actual) {
+  if (!expected || typeof expected !== 'object' || Array.isArray(expected) || !actual) return false;
+  return actual.id === expected.id && actual.issuedAt === expected.issuedAt &&
+    actual.status === expected.status && actual.level === expected.level &&
+    actual.previousLevel === expected.previousLevel;
+}
+
+export function samePreviousIssue(expected, actual) {
+  return actual === undefined ? expected === null : sameIssue(expected, actual);
+}
+
 // Match the archive inspector. A gap or an adjacent report cannot establish a change.
 function reportedChange(row) {
   if (!validMunicipalStatus(row)) return null;
