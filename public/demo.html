@@ -15,6 +15,11 @@
   .scen[hidden] { display: none; }
   .bulletin-choice { grid-column: 1 / -1; min-width: 0; overflow-wrap: anywhere; }
   .bulletin-choice select { margin-bottom: 8px; }
+  .scen select[id$="-bulletin"] { padding-inline: 8px; font-size: 1rem; }
+  .source-checksums { margin: 10px 0; padding: 0 10px; border: 1px solid var(--line); border-radius: 10px; }
+  .source-checksums summary { cursor: pointer; padding: 10px 0; min-height: 44px; font-weight: 700; }
+  .source-checksums p { border-top: 1px solid var(--line); padding: 8px 0; white-space: pre-line;
+    font: .875rem/1.45 ui-monospace, monospace; }
   #volcano-archive .bulletin-choice { min-width: 0; margin-bottom: 16px; }
   #volcano-report, #forecast-source, #wind-baseline, #bulletin-detail { overflow-wrap: anywhere; }
   #volcano-report table { table-layout: fixed; }
@@ -320,7 +325,11 @@ let activeFollowedReplay = null;
 // The filtered menu can skip reports, so its option positions are not archive positions.
 let intervalIndices = [];
 let followExpired = false;
-// Optional queue detail, separate from replayable issues and tab comparison history.
+// A bulletin ID alone is not a source checksum.
+function sourceDigest(row) {
+  const digest = row?.sourceSha256;
+  return typeof digest === 'string' && /^[0-9a-f]{64}$/.test(digest) ? digest : null;
+}
 function exactJst(value) {
   const local = new Date(Date.parse(value.replace(/\.[0-9]+/, '')) + 9 * 3600000).toISOString().slice(0, 19);
   const fraction = /\.[0-9]+/.exec(value)?.[0] ?? '';
@@ -1280,6 +1289,23 @@ for (const [key, label] of Object.entries(scenarios)) {
     context.setAttribute('role', 'status');
     select.setAttribute('aria-describedby', detail.id + ' ' + context.id);
     preceding.setAttribute('aria-describedby', detail.id + ' ' + context.id);
+    const sources = Object.assign(document.createElement('details'), {
+      id: key + '-sources', className: 'source-checksums small', hidden: true,
+    });
+    const selectedSource = document.createElement('p');
+    const precedingSource = document.createElement('p');
+    sources.append(Object.assign(document.createElement('summary'), { textContent: 'Source XML checksums' }),
+      selectedSource, precedingSource);
+    function showSources(current, earlier) {
+      const selected = sourceDigest(current), preceding = sourceDigest(earlier);
+      sources.hidden = !selected && !preceding;
+      if (sources.hidden) sources.open = false;
+      selectedSource.textContent = sources.hidden ? '' :
+        'Selected · SHA-256\n' + current.issuedAt + '\n' + (selected ?? 'unavailable');
+      precedingSource.hidden = !earlier || sources.hidden;
+      precedingSource.textContent = precedingSource.hidden ? '' :
+        'Preceding · SHA-256\n' + earlier.issuedAt + '\n' + (preceding ?? 'unavailable');
+    }
     const descriptions = new Map();
     function levelLabel(entry) {
       if (entry.status === '解除') return 'Cancelled';
@@ -1311,6 +1337,7 @@ for (const [key, label] of Object.entries(scenarios)) {
       const current = place?.rows.find(row => row.id === select.value);
       if (!current) {
         detail.textContent = context.textContent = '';
+        showSources(null, null);
         preceding.hidden = true;
         return;
       }
@@ -1319,6 +1346,7 @@ for (const [key, label] of Object.entries(scenarios)) {
       // or the previous matching row to reconstruct a missing level.
       const index = place.timeline.indexOf(current);
       const earlier = place.timeline[index - 1];
+      showSources(current, earlier);
       const position = 'Bulletin ' + (index + 1) + ' of ' + place.timeline.length + ' for this area. ';
       const previous = earlier
         ? 'Preceding bulletin · ' + exactJst(earlier.issuedAt) + ' · ' + levelLabel(earlier) + '.'
@@ -1373,7 +1401,7 @@ for (const [key, label] of Object.entries(scenarios)) {
       } });
     };
     group.append(label, select);
-    group.append(detail, context, preceding, b);
+    group.append(detail, context, sources, preceding, b);
     $('scen').append(group);
   } else {
     b.onclick = () => run(key, b);
@@ -1768,7 +1796,9 @@ async function run(scenario, button, selection = {}, followedReplay = null, prio
         b.sourceSha256 && b.status !== '発表' ? 'Status update only.' :
         r.events.length ? '' : followedReplay ? 'No event stages were returned for this drill.' :
         'This level is below the alert threshold.';
-      $('bulletin-detail').textContent = `[DRILL] ${b.issuedAt} · ${b.municipality.name} (${b.municipality.code}) · ${b.warning ? b.warning + ' · ' : ''}${b.status}. ${outcome}`;
+      const digest = sourceDigest(b);
+      $('bulletin-detail').textContent = `[DRILL] ${b.issuedAt} · ${b.municipality.name} (${b.municipality.code}) · ${b.warning ? b.warning + ' · ' : ''}${b.status}. ${outcome}` +
+        (digest ? ' · SHA-256 ' + digest : '');
       $('bulletin-detail').hidden = false;
     }
     for (const p of r.previews.filter((x) => x.stage === 1)) {
