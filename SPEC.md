@@ -631,6 +631,8 @@ Each supplied or archived report gets an entry. `listed` means it explicitly nam
 
 ### Inspect archived volcanic reports by issue date
 
+To find the three-digit codes available in a saved archive, run `python3 scripts/archive_jma.py volcano-codes .jma-replay/bulletins.sqlite 2020-05-22 2020-07-31`. Omit the second date for a single JST issue day. This read-only index uses the same report selection as `volcano-history`. Each code lists its first and last saved issue times, report count, names found in supported details and number of distinct municipal codes. The `sourceOnly` count includes records such as corrections and cancellations without projected details. A code with only these records still appears with an empty name list. The counts describe saved reports only. They cannot establish current conditions or complete coverage.
+
 Use the [four-product archive](#collect-all-four-hazard-products-in-one-archive) to look up a three-digit volcano code. These examples select the dates of the two bundled fixtures. The command reads only your existing archive. It does not automatically load the fixtures.
 
 ```sh
