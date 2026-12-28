@@ -146,6 +146,7 @@
           <details id="follow-current" class="small" hidden>
             <summary>Show added and revised entries</summary>
             <p>Read the changes in issue order. Opening this list keeps your selection and replay. Selecting a different bulletin clears the preview.</p>
+            <p id="follow-change-plan" role="status" hidden></p>
             <ol id="follow-current-list"></ol>
           </details>
           <details id="follow-absent" class="small" hidden>
@@ -929,7 +930,23 @@ if (municipalFollow) {
   const currentList = $('follow-current-list');
   let entries = [];
   function showCurrentChanges() {
-    const next = Array.from(notes, ([index, note]) => ({ row: displayed[index - 1], note }));
+    const summary = $('follow-change-plan');
+    summary.hidden = !notes.size || plan.hidden;
+    const both = new Set(planned);
+    const count = planned.filter(index => notes.has(index)).length;
+    summary.textContent = summary.hidden ? '' : 'Drill preview for added and revised entries · ' +
+      count + ' with both stages · ' + (notes.size - count) + ' without stages';
+    const next = Array.from(notes, ([index, note]) => {
+      const row = displayed[index - 1];
+      if (summary.hidden) return { row, note };
+      // Match the saved plan by issue time. Backfills can move every list position.
+      const previous = baseline.stages?.get(issueInstant(row.issuedAt));
+      const current = both.has(index);
+      const describe = value => value ? 'stages 1 and 2' : 'no stages';
+      const preview = previous === undefined || previous === current
+        ? describe(current) : describe(previous) + ' → ' + describe(current);
+      return { row, note: note + '\nDrill preview · ' + preview };
+    });
     const focused = entries.find(entry => entry.jump === document.activeElement);
     currentPanel.hidden = !next.length;
     if (!next.length) currentPanel.open = false;
@@ -983,9 +1000,12 @@ if (municipalFollow) {
   function compareList(start, end) {
     notes.clear();
     if (!baseline || baseline.start !== start || baseline.end !== end) {
+      const stageIndices = new Set(planned);
       baseline = {
         start, end, checked: formatJst(Date.now()),
         issues: new Map(displayed.map(row => [issueInstant(row.issuedAt), row])),
+        stages: plan.hidden ? undefined : new Map(displayed.map((row, index) =>
+          [issueInstant(row.issuedAt), stageIndices.has(index + 1)])),
         latest: displayed.length ? issueInstant(displayed.at(-1).issuedAt) : '',
       };
     }
