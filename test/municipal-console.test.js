@@ -170,10 +170,20 @@ for (const hazard of ['rain', 'landslide']) {
     assert.match(issue.options[0].text, /^11-2[78] [0-9]{2}:[0-9]{2} · Cancelled$/);
     const cancellation = rows.find(row => row.status === '解除');
     const previous = get('sample-preceding');
+    const sources = get('sample-sources');
+    const [summary, selected, prior] = sources.children;
+    assert.equal(sources.hidden, false);
+    assert.match(summary.textContent, /Source XML/);
+    assert.ok(selected.textContent.includes(cancellation.sourceSha256));
+    const preceding = rows[rows.indexOf(cancellation) - 1];
+    assert.ok(prior.textContent.includes(preceding.sourceSha256));
+    assert.ok(prior.textContent.includes(preceding.issuedAt));
     assert.equal(previous.hidden, false);
     previous.onclick();
     assert.equal(filter.value, 'all');
     assert.equal(issue.value, rows[rows.indexOf(cancellation) - 1].id);
+    assert.ok(selected.textContent.includes(preceding.sourceSha256));
+    assert.ok(!prior.textContent.includes(cancellation.sourceSha256));
     assert.match(previous.textContent, /^Return to bulletin /);
     previous.onclick();
     assert.equal(filter.value, 'cancellation');
@@ -195,6 +205,7 @@ for (const hazard of ['rain', 'landslide']) {
     setReplay(() => ({ ok: true, ms: 1, bulletin: cancellation, previews: [], events: [], deliveries: [] }));
     await get('sample-preview').onclick();
     assert.match(get('bulletin-detail').textContent, /名護市 .*cancellation/);
+    assert.ok(get('bulletin-detail').textContent.includes(cancellation.sourceSha256));
     const after = calls.length;
     previous.onclick();
     assert.equal(get('bulletin-detail').hidden, true);
@@ -203,6 +214,42 @@ for (const hazard of ['rain', 'landslide']) {
     assert.doesNotMatch(previous.textContent, /Return to bulletin/);
   });
 }
+
+test('source details follow the original area and clear missing or malformed digests', async () => {
+  const area = { code: '1000001', name: 'North' };
+  const row = (id, sourceSha256) => ({ id, issuedAt: '2026-02-17T0' + id + ':00:00+09:00',
+    status: '発表', level: 3, previousLevel: 2, sourceSha256 });
+  const prior = row('1', 'a'.repeat(64));
+  const selected = row('2', 'b'.repeat(64));
+  const { get, calls } = await mountConsole({
+    scenarios: { sample: 'Archived reports' },
+    municipalTimelines: { sample: [
+      { areas: [area], bulletins: [prior, selected] },
+      { areas: [{code: '1000002', name: 'East'}], bulletins: [row('1', '<bad>'), selected] },
+      { areas: [{code: '1000003', name: 'West'}], bulletins: [row('2', 'c'.repeat(63))] },
+    ] },
+    bulletins: {sample: [prior, selected].map(r => ({...r, municipality: area}))},
+  });
+  const count = calls.length;
+  const sources = get('sample-sources');
+  const [, current, previous] = sources.children;
+  assert.equal(previous.hidden, true);
+  assert.ok(current.textContent.includes(prior.sourceSha256));
+  const choose = (field, value) => { const el = get('sample-' + field); el.value = value; el.onchange(); };
+  choose('bulletin', '2');
+  assert.equal(previous.hidden, false);
+  assert.ok(previous.textContent.includes(prior.sourceSha256));
+  choose('municipality', '1000002');
+  assert.ok(current.textContent.includes(selected.sourceSha256));
+  assert.match(previous.textContent, /unavailable/);
+  assert.ok(!previous.textContent.includes(prior.sourceSha256));
+  assert.ok(!previous.textContent.includes('<bad>'));
+  choose('municipality', '1000003');
+  assert.equal(sources.hidden, true);
+  assert.equal(current.textContent, '');
+  assert.equal(previous.textContent, '');
+  assert.equal(calls.length, count);
+});
 
 test('previous-level review counts areas or bulletins without inventing reported changes', async () => {
   const north = { code: '1000001', name: 'North' };
