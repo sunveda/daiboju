@@ -897,6 +897,26 @@ test('a local archive selector binds the bulletin and its drill stages to the se
   t.after(() => { delete SCENARIOS[scenario]; });
   const catalog = await drill.GET().json();
   assert.equal(catalog.municipalTimelines[scenario].length, 2);
+  const selected = { ...bulletin, municipality: first };
+  const guarded = expectedIssue => drill.POST(post('/api/drill', {
+    secret: 'drill-secret', scenario, areaCode: first.code, bulletinId: 'fixture', expectedIssue,
+  }));
+  const build = SCENARIOS[scenario].build;
+  let builds = 0;
+  SCENARIOS[scenario].build = (...args) => { builds++; return build(...args); };
+  for (const stale of [null, [], {}, { ...selected, municipality: second },
+    { ...selected, municipality: { ...first, name: 'Different' } },
+    ...[{ id: 'other' }, { sourceSha256: 'replaced' }, { issuedAt: 'different' }, { previousLevel: 2 },
+        { status: '解除' }, { level: 4 }, { code: 'different' }, { warning: 'revised' }]
+      .map(change => ({ ...selected, ...change }))]) {
+    const reply = await guarded(stale);
+    assert.equal(reply.status, 412);
+    assert.deepEqual(Object.keys(await reply.json()), ['error']);
+  }
+  assert.equal(builds, 0);
+  const verified = await (await guarded({ ...selected, unrelated: 'ignored' })).json();
+  assert.deepEqual(verified.bulletin, selected);
+  assert.equal(builds, 1);
   const run = (areaCode, bulletinId = 'fixture') => drill.POST(post('/api/drill', {
     secret:'drill-secret', scenario, areaCode, bulletinId,
   }));

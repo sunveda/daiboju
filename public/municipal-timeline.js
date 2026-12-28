@@ -14,6 +14,16 @@ function validMunicipalStatus({ status, level, previousLevel }) {
   return !!pair && level === pair[1] && (previousLevel == null || previousLevel === pair[0]);
 }
 
+// A grouped drill can reuse one bulletin ID across municipalities and archive
+// revisions. Compare the chosen area's evidence in both directions of the request.
+export function sameMunicipalSelection(expected, actual) {
+  if (!expected || !actual || !expected.municipality || !actual.municipality) return false;
+  return expected.municipality.code === actual.municipality.code &&
+    expected.municipality.name === actual.municipality.name &&
+    ['id', 'issuedAt', 'status', 'level', 'previousLevel', 'warning', 'code', 'sourceSha256']
+      .every(field => expected[field] === actual[field]);
+}
+
 // Match the archive inspector. A gap or an adjacent report cannot establish a change.
 function reportedChange(row) {
   if (!validMunicipalStatus(row)) return null;

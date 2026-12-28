@@ -120,7 +120,21 @@ test('reported change filters grouped areas and issues without replaying or infe
   let selection;
   setReplay(body => { selection = body; return new Response(null, { status: 401 }); });
   await get('sample-preview').onclick();
-  assert.deepEqual(selection, { scenario: 'sample', areaCode: east.code, bulletinId: '4' });
+  const expectedIssue = { ...second[3], municipality: east };
+  assert.deepEqual(selection, { scenario: 'sample', areaCode: east.code, bulletinId: '4', expectedIssue });
+  for (const stale of [null, { ...expectedIssue, level: 3 }, { ...expectedIssue, municipality: south },
+    { ...expectedIssue, issuedAt: 'changed' }, { ...expectedIssue, sourceSha256: 'changed' }]) {
+    setReplay(() => ({ ok: true, ms: 5, deliveries: [], events: [], bulletin: stale,
+      previews: [{ stage: 1, pref: '00', lang: 'en', text: 'wrong replay' }] }));
+    await get('sample-preview').onclick();
+    assert.match(get('status').textContent, /Reload the drill console/);
+    assert.equal(get('bulletin-detail').hidden, true);
+    assert.equal(get('s1').textContent, '');
+  }
+  setReplay(() => ({ ok: true, ms: 5, deliveries: [], events: [], bulletin: expectedIssue, previews: [] }));
+  await get('sample-preview').onclick();
+  assert.equal(get('bulletin-detail').hidden, false);
+  assert.match(get('bulletin-detail').textContent, /East .*cancellation/);
 });
 
 test('following municipal reports preserves selection and never replays on navigation', async () => {

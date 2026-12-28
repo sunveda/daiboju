@@ -2,7 +2,7 @@
 // Only subscribers who signed up with "drill" checked receive it, and every message is marked DRILL.
 // Returns the previews (what each language receives) for the stage demo screen.
 import { randomUUID } from 'node:crypto';
-import { checkMunicipalTimeline } from '../public/municipal-timeline.js';
+import { checkMunicipalTimeline, sameMunicipalSelection } from '../public/municipal-timeline.js';
 import { baseUrl, checkSecret, json, readJson } from './_lib/http.js';
 import { archivedMunicipalHistory, buildDrill, SCENARIOS } from './_lib/drills.js';
 import { handleEvents } from './_lib/pipeline.js';
@@ -196,6 +196,11 @@ export async function POST(request) {
         expected.previousLevel !== bulletin.previousLevel)
       return json({ error: 'Saved bulletin changed. Refresh and select it again.' }, 412);
   }
+  // Older callers can still select by ID alone. A console selection must agree
+  // with the current archive before the builder or delivery pipeline runs.
+  if (body.scenario !== followedScenario && Object.hasOwn(body, 'expectedIssue') &&
+      (!scenario?.municipalTimelines || !sameMunicipalSelection(body.expectedIssue, bulletin)))
+    return json({ error: 'Selected bulletin changed. Reload the drill console.' }, 412);
   const events = await buildDrill(body.scenario, bulletin, scenario).catch((e) => ({ error: e.message }));
   if (!events || events.error) return json({ error: events?.error || 'Unknown scenario' }, 400);
 

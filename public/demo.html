@@ -252,7 +252,7 @@
 </main>
 
 <script type="module">
-import { checkMunicipalTimeline, issueInstant, municipalChoices } from './municipal-timeline.js';
+import { checkMunicipalTimeline, issueInstant, municipalChoices, sameMunicipalSelection } from './municipal-timeline.js';
 
 const $ = (id) => document.getElementById(id);
 const API = window.DAIBOJU_API || '';
@@ -1288,7 +1288,21 @@ for (const [key, label] of Object.entries(scenarios)) {
     }
     select.onchange = selectionChanged;
     area.onchange = () => { fillBulletins(); selectionChanged(); };
-    b.onclick = () => run(key, b, {bulletinId: select.value, ...(groups && {areaCode: area.value})});
+    b.onclick = () => {
+      if (!groups) return run(key, b, { bulletinId: select.value });
+      const place = choices.find(item => item.code === area.value);
+      const row = place?.rows.find(item => item.id === select.value);
+      if (!row) {
+        clearResults();
+        $('status').textContent = 'Choose a listed municipality and bulletin before replaying.';
+        return;
+      }
+      const { id, issuedAt, status, level, previousLevel, warning, code, sourceSha256 } = row;
+      return run(key, b, { bulletinId: id, areaCode: place.code, expectedIssue: {
+        id, issuedAt, status, level, previousLevel, warning, code, sourceSha256,
+        municipality: { code: place.code, name: place.name },
+      } });
+    };
     group.append(label, select);
     if (groups) group.append(detail);
     group.append(b);
@@ -1632,6 +1646,11 @@ async function run(scenario, button, selection = {}, followedReplay = null, prio
     const r = await res.json();
     if (followedReplay && activeFollowedReplay !== followedReplay) return;
     if (!res.ok) throw new Error(r.error);
+    if (!followedReplay && selection.expectedIssue && (r?.ok !== true || r.forecast || r.forecastNotice ||
+        !sameMunicipalSelection(selection.expectedIssue, r.bulletin))) {
+      $('status').textContent = 'Replay did not match the selected municipality and bulletin. Reload the drill console.';
+      return;
+    }
     if (scenario === volcanoScenario) {
       const current = readVolcano(r, selection);
       if (!prior) return showVolcano(current);
