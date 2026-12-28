@@ -366,6 +366,8 @@ Each round compares new downloads, retries and remaining distinct reports. The p
 
 Open **Selection rounds by product** to compare the first round that would empty each product queue under each plan, assuming every selected download succeeds and no new reports arrive. A shared download can empty several queues together. In JSON, `clearsByProduct` maps each product title to `newFirst` and `reserve`. A positive number is the first such round, zero means empty at the start and `null` means still pending after the projection. These are round numbers only. They give no estimate of elapsed time or live feed status.
 
+Open **Selection rounds by download history** to see how many previously attempted reports each plan reaches sooner and which new downloads move later. The JSON field `timingByAttempt` partitions the starting backlog into `unattempted` and `attempted`. An attempt recorded under any of the four supported products in its matching feed counts, even if the other feed would select that URL as a new download. Round tables still use the selecting feed’s history. Saved reports are excluded. Neither group exposes URLs or attempt times.
+
 Open **Selection rounds by feed coverage** to separate weather-only reports, volcano-only reports and reports listed in both feeds. A report covering several weather products still counts once. A shared report stays in the same group when the plans pick it from different feeds. The three groups add up to each overall timing count, including reports outside the displayed rounds. The JSON field `timingByCoverage` uses `weatherOnly`, `volcanoOnly` and `bothFeeds` for these groups.
 
 For a machine-readable comparison, omit `--html`.

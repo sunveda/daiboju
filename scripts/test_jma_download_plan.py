@@ -140,6 +140,7 @@ class PlanTests(unittest.TestCase):
         page = Page(markup)
         self.assertTrue(set(page.tags).isdisjoint({'a', 'script', 'link', 'form', 'img', 'iframe'}))
         self.assertEqual(page.summaries, ['Selection rounds by product', 'Selection rounds by feed coverage',
+                                          'Selection rounds by download history',
                                           'Round 1 · Different selections',
                                           'Round 2 · Different selections'])
         # The shared report switches feeds in round one. Only the landslide report moves.
@@ -157,7 +158,7 @@ class PlanTests(unittest.TestCase):
         self.assertEqual(page.tables[2][1:], [['New downloads', '0', '1'], ['Retries', '0', '0'],
                                               ['Remaining', '0', '0']])
         short = Page(self.run_command(*flags))
-        self.assertEqual(len(short.summaries), 3)
+        self.assertEqual(len(short.summaries), 4)
         self.assertEqual(short.timings[0]['New first only'], 1)
         self.assertEqual(short.timings[0]['Earlier with New first'], 0)
         self.assertEqual(self.run_command('--limit', '2'), baseline)
@@ -175,6 +176,7 @@ class PlanTests(unittest.TestCase):
         self.assertEqual(markup.count('New first · empty at start<br>Reserve · empty at start'), 3)
         identical = Page(markup)
         self.assertEqual(identical.summaries, ['Selection rounds by product', 'Selection rounds by feed coverage',
+                                          'Selection rounds by download history',
                                                'Round 1 · Same selections'])
         self.assertEqual(identical.timings[0]['Same round'], 1)
         self.assertEqual(sum(identical.timings[0].values()), 1)
@@ -196,7 +198,7 @@ class PlanTests(unittest.TestCase):
         self.assertEqual(short.timings[1]['New first only'], 1)
         self.assertEqual(short.timings[2]['New first only'], 1)
         self.assertEqual(short.timings[3]['Neither plan'], 1)
-        self.assertEqual([sum(counts.values()) for counts in short.timings], [4, 3, 1, 1, 0, 4, 0, 0])
+        self.assertEqual([sum(counts.values()) for counts in short.timings], [4, 3, 1, 1, 0, 4, 0, 0, 3, 1])
         full = Page(self.run_command(*flags, '--rounds', '2'))
         self.assertEqual(full.timings[0], {'Earlier with New first': 1, 'Earlier with Reserve': 1, 'Same round': 2,
                                            'New first only': 0, 'Reserve only': 0, 'Neither plan': 0})
@@ -210,6 +212,7 @@ class PlanTests(unittest.TestCase):
         self.assertEqual(empty['rounds'], [])
         self.assertEqual(list(empty['clearsByProduct'].values()), [{'newFirst': 0, 'reserve': 0}] * 4)
         self.assertEqual(empty['pending'], 0)
+        self.assertEqual([sum(g.values()) for g in empty['timingByAttempt'].values()], [0, 0])
         self.assertEqual(list(empty['timingByCoverage']), ['weatherOnly', 'volcanoOnly', 'bothFeeds'])
         self.assertTrue(all(sum(group.values()) == 0 for group in empty['timingByCoverage'].values()))
         self.assertEqual(len(empty['timingByProduct']), 4)
@@ -285,8 +288,36 @@ class PlanTests(unittest.TestCase):
             self.assertEqual(groups['bothFeeds']['neither'], int(n == 1))
             self.assertEqual(groups['bothFeeds']['reserveOnly' if n == 1 else 'reserveEarlier'], 1)
             page = Page(self.run_command(*args, '--html'))
-            self.assertEqual(page.timings[-1]['Neither plan'], int(n == 1))
+            self.assertEqual(page.timings[7]['Neither plan'], int(n == 1))
+            history = data['timingByAttempt']
+            self.assertEqual([sum(g.values()) for g in history.values()], [5, 1])
+            for key, count in data['selectionTiming'].items():
+                self.assertEqual(sum(g[key] for g in history.values()), count)
+            self.assertEqual(history['attempted']['reserveOnly' if n == 1 else 'reserveEarlier'], 1)
+            self.assertEqual(page.timings[-1]['Reserve only' if n == 1 else 'Earlier with Reserve'], 1)
         self.assertEqual(snapshot, self.path.read_bytes())
+
+    def test_prior_attempts_include_unselected_shared_reports_but_not_other_products_or_saved_rows(self):
+        rain, soil, wind = archive.HAZARD_TITLES['weather']
+        volcano = archive.VOLCANO_TITLE
+        with self.db:
+            self.db.executemany('INSERT INTO entries VALUES(?,?,?,?)', [
+                ('weather', rain, 'private-new', 0), ('weather', soil, 'private-second', 0),
+                ('weather', wind, 'private-oldest', 1), ('weather', soil, 'private-later', 2),
+                ('weather', rain, 'private-later', 2), ('volcano', volcano, 'private-later', 3),
+                ('volcano', volcano, 'private-early', 1), ('volcano', volcano, 'private-newer', 2),
+                ('weather', volcano, 'private-new', 9), ('weather', 'other', 'private-second', 9),
+                ('weather', rain, 'private-saved', 5),
+            ])
+            self.db.execute("INSERT INTO reports VALUES('private-saved', X'00')")
+        output = self.run_command('--compare-retries', '--limit', '2')
+        self.assertNotIn('private-', output)
+        history = json.loads(output)['timingByAttempt']
+        self.assertEqual(sum(history['unattempted'].values()), 2)
+        self.assertEqual(sum(history['attempted'].values()), 4)
+        self.assertEqual(history['attempted']['neither'], 1)
+        self.assertEqual(history['attempted']['reserveOnly'], 1)
+        self.assertEqual(history['unattempted']['newOnly'], 1)
 
     def test_compare_requires_counts_only_and_a_mixed_batch_before_opening(self):
         for flags in [('--limit', '2', '--retry-times'), ('--limit', '2', '--show-products'),
