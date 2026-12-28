@@ -1330,3 +1330,26 @@ test('the local reader preserves distinct issue times in the same millisecond', 
   const data = await response.json();
   assert.deepEqual(data.bulletins.map(row => row.issuedAt), bulletins.map(row => row.issuedAt));
 });
+
+test('municipal replay plans agree with individual dry runs for both Nago histories', async () => {
+  for (const hazard of ['rain', 'landslide']) {
+    const local = await import('../api/drill.js?plan-' + hazard);
+    const { default: source } = await import('../api/_lib/jma-nago-' + hazard + '-history.json', { with: { type: 'json' } });
+    const history = { ...source, pendingDownloads: 0, unlistedReports: 0 };
+    local.configureMunicipalFollow(hazard, history.municipality.code, async () =>
+      ({ start: '2026-11-27', end: '2026-11-28', history }));
+    const { followId, bulletins, replayPlan } = await (await local.GET(get('/api/drill?follow=municipal'))).json();
+    assert.equal(replayPlan.length, history.bulletins.length);
+    assert.equal(replayPlan.filter(row => row.stages.length).length, hazard === 'rain' ? 2 : 1);
+    for (const [i, row] of bulletins.entries()) {
+      const res = await local.POST(post('/api/drill', {
+        scenario: 'jma-follow-municipality', secret: 'drill-secret', followId, bulletinId: row.id,
+        expectedIssue: row, expectedPrevious: bulletins[i - 1] ?? null,
+      }));
+      assert.equal(res.status, 200);
+      const { events, deliveries } = await res.json();
+      assert.deepEqual(replayPlan[i], { id: row.id, stages: events.map(event => event.stage) });
+      assert.deepEqual(deliveries, []);
+    }
+  }
+});

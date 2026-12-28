@@ -50,14 +50,19 @@ export function configureMunicipalFollow(hazard, areaCode, read) {
       checkMunicipalTimeline(history.bulletins);
       if (history.bulletins.length && history.municipality?.code !== areaCode)
         throw new Error('Archive municipality differs from the configured area');
+      const scenario = history.bulletins.length ? archivedMunicipalHistory(history, hazard, true) : null;
+      // Use the same pure builder as individual replays. No pipeline, guidance or delivery.
+      const replayPlan = scenario ? scenario.bulletins.map(row => ({
+        id: row.id, stages: scenario.build(row).map(event => event.stage),
+      })) : [];
       return {
-        scenario: history.bulletins.length ? archivedMunicipalHistory(history, hazard, true) : null,
+        scenario,
         snapshot: { followId, hazard, areaCode, start, end, municipality: history.municipality?.name ?? null,
           pendingDownloads: history.pendingDownloads, retryPending: history.retryPending,
           oldestRetryAttemptMs: history.oldestRetryAttemptMs,
           unlistedReports: history.unlistedReports,
           omissionTimes: history.omissionTimes?.map(({ issuedAt, count }) => ({ issuedAt, count })),
-          bulletins: history.bulletins.map(followedIssue) },
+          replayPlan, bulletins: history.bulletins.map(followedIssue) },
       };
     } catch (error) {
       console.error('Municipal archive read failed:', error.message);

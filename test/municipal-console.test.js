@@ -2138,3 +2138,57 @@ test('an inserted saved bulletin splits the interval even if the selection remai
   get('follow-previous').onclick();
   assert.match(context.textContent, /19:10:00 JST/);
 });
+
+test('the stage plan finds both drill paths and clears stale shortcuts on refresh', async () => {
+  const { get, calls, select, issued, updated, cancelled, refresh, setRows, setQueue, setFollowId } = await mountConsole();
+  const both = get('follow-with-stages');
+  const none = get('follow-without-stages');
+  const note = get('follow-stage-note');
+  const plan = get('follow-plan');
+  assert.equal(plan.hidden, true);
+  const rows = [issued, updated, cancelled];
+  const entries = rows.map(({ id }, i) => ({ id, stages: i ? [] : [1, 2] }));
+  setRows(rows);
+  setQueue({ replayPlan: entries });
+  await refresh();
+  assert.equal(plan.hidden, false);
+  assert.equal(note.hidden, true);
+  assert.equal(get('follow-plan-count').textContent, '3 saved · 1 with both stages\n2 without stages');
+  both.onclick();
+  assert.equal(select.value, issued.id);
+  assert.equal(select.focused, true);
+  assert.match(note.textContent, /stages 1 and 2/);
+  assert.equal(both.hidden, true);
+  get('s1').textContent = 'old preview';
+  none.onclick();
+  assert.equal(select.value, updated.id);
+  assert.equal(get('s1').textContent, '');
+  assert.match(note.textContent, /continuation/);
+  none.onclick();
+  assert.match(note.textContent, /cancellation/);
+  none.onclick();
+  assert.equal(select.value, updated.id);
+  for (const invalid of [undefined, entries.slice(1), entries.slice().reverse(),
+    [{ id: issued.id, stages: [2] }, ...entries.slice(1)],
+    [entries[0], { id: updated.id, stages: [1, 2] }, entries[2]]]) {
+    setQueue({ replayPlan: invalid });
+    await refresh();
+    assert.equal(plan.hidden, true);
+    assert.equal(note.textContent, '');
+    both.onclick();
+    none.onclick();
+    assert.equal(select.value, updated.id);
+  }
+  setRows([issued]);
+  setQueue({ replayPlan: entries.slice(0, 1) });
+  await refresh();
+  assert.equal(none.hidden, true);
+  assert.equal(both.hidden, false);
+  both.onclick();
+  assert.equal(select.value, issued.id);
+  setFollowId('new reader');
+  await refresh();
+  assert.equal(plan.hidden, true);
+  assert.equal(note.textContent, '');
+  assert.ok(calls.every(method => method === 'GET'));
+});
