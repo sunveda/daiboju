@@ -152,11 +152,15 @@ class PlanTests(unittest.TestCase):
         self.assertEqual(page.timings[7]['Same round'], 1)
         self.assertEqual(page.timings[5]['Earlier with New first'], 1)
         self.assertEqual(page.tables[0][1:], [['New downloads', '4', '2'], ['Retries', '0', '1'],
-                                              ['Remaining', '0', '1']])
+                                              ['Remaining', '0', '1'],
+                                              ['Left without a prior attempt', '0', '1'],
+                                              ['Left with a prior attempt', '0', '0']])
         self.assertEqual(page.tables[1][1:], [['Heavy rain', '0', '0'], ['Landslide', '0', '1'],
                                               ['Typhoon wind', '0', '0'], ['Volcano', '0', '0']])
         self.assertEqual(page.tables[2][1:], [['New downloads', '0', '1'], ['Retries', '0', '0'],
-                                              ['Remaining', '0', '0']])
+                                              ['Remaining', '0', '0'],
+                                              ['Left without a prior attempt', '0', '0'],
+                                              ['Left with a prior attempt', '0', '0']])
         short = Page(self.run_command(*flags))
         self.assertEqual(len(short.summaries), 4)
         self.assertEqual(short.timings[0]['New first only'], 1)
@@ -252,9 +256,11 @@ class PlanTests(unittest.TestCase):
         self.assertFalse(first['sameSelections'])
         self.assertEqual(first['reserve'], {
             'newDownloads': 2, 'retries': 1, 'remainingIfSaved': 1,
+            'remainingByAttempt': {'unattempted': 1, 'attempted': 0},
             'remainingByProduct': {rain: 0, soil: 1, wind: 0, volcano: 0}})
         self.assertEqual(second['newFirst'], {
             'newDownloads': 0, 'retries': 0, 'remainingIfSaved': 0,
+            'remainingByAttempt': {'unattempted': 0, 'attempted': 0},
             'remainingByProduct': {rain: 0, soil: 0, wind: 0, volcano: 0}})
         page = Page(self.run_command(*flags, '--html'))
         for step in report['rounds']:
@@ -288,6 +294,16 @@ class PlanTests(unittest.TestCase):
             self.assertEqual(groups['bothFeeds']['neither'], int(n == 1))
             self.assertEqual(groups['bothFeeds']['reserveOnly' if n == 1 else 'reserveEarlier'], 1)
             page = Page(self.run_command(*args, '--html'))
+            first = data['rounds'][0]
+            self.assertEqual(first['newFirst']['remainingByAttempt'], {'unattempted': 1, 'attempted': 1})
+            self.assertEqual(first['reserve']['remainingByAttempt'], {'unattempted': 2, 'attempted': 0})
+            self.assertEqual(page.tables[0][-1], ['Left with a prior attempt', '1', '0'])
+            for step in data['rounds']:
+                for policy in ('newFirst', 'reserve'):
+                    left = step[policy]['remainingByAttempt']
+                    self.assertEqual(sum(left.values()), step[policy]['remainingIfSaved'])
+                    if step['round'] == 2:
+                        self.assertEqual(left, {'unattempted': 0, 'attempted': 0})
             self.assertEqual(page.timings[7]['Neither plan'], int(n == 1))
             history = data['timingByAttempt']
             self.assertEqual([sum(g.values()) for g in history.values()], [5, 1])
@@ -312,6 +328,9 @@ class PlanTests(unittest.TestCase):
             self.db.execute("INSERT INTO reports VALUES('private-saved', X'00')")
         output = self.run_command('--compare-retries', '--limit', '2')
         self.assertNotIn('private-', output)
+        step = json.loads(output)['rounds'][0]
+        self.assertEqual(step['newFirst']['remainingByAttempt'], {'unattempted': 0, 'attempted': 2})
+        self.assertEqual(step['reserve']['remainingByAttempt'], {'unattempted': 1, 'attempted': 1})
         history = json.loads(output)['timingByAttempt']
         self.assertEqual(sum(history['unattempted'].values()), 2)
         self.assertEqual(sum(history['attempted'].values()), 4)
