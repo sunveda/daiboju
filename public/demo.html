@@ -50,7 +50,7 @@
   #follow-position, #follow-difference, #wind-position { white-space: pre-line; overflow-wrap: anywhere; }
   #follow-navigation, #volcano-navigation:not([hidden]), #volcano-jumps, .wind-navigation { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 12rem), 1fr)); gap: 8px; }
   .wind-navigation { margin-bottom: 8px; }
-  .wind-navigation .wind-compare { grid-column: 1 / -1; }
+  .wind-navigation .wind-compare { grid-column: 1 / -1; min-width: 0; }
   .scen .btn.preceding { margin-bottom: 8px; }
   .scen .btn { margin: 0; text-align: left; justify-content: flex-start; }
   .lanes { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; }
@@ -259,7 +259,7 @@
     <p id="forecast-summary"></p>
     <p id="forecast-source" class="small muted"></p>
     <div id="wind-comparison" hidden>
-      <h3>Changes from the preceding saved bulletin</h3>
+      <h3>Changes from the earlier saved bulletin</h3>
       <p id="wind-baseline" class="small muted"></p>
       <p id="wind-origin" hidden><a id="wind-link" target="_blank" rel="noopener noreferrer">Open earlier JMA bulletin (XML)</a></p>
       <label for="wind-day">Comparison start date (JST)</label>
@@ -1450,7 +1450,17 @@ for (const [key, label] of Object.entries(scenarios)) {
       const next = step('Next for this event');
       const compare = step('Compare with previous saved forecast');
       compare.className += ' wind-compare';
-      navigation.append(previous, next, compare);
+      const baseline = Object.assign(document.createElement('select'), { id: 'wind-compare-from' });
+      const baselineLabel = Object.assign(document.createElement('label'), {
+        htmlFor: baseline.id, textContent: 'Earlier saved forecast for this event (JST)',
+      });
+      const field = Object.assign(document.createElement('div'), { className: 'wind-compare', hidden: true });
+      const chosenLabel = Object.assign(document.createElement('p'), {
+        id: 'wind-earlier-label', className: 'small', role: 'status',
+      });
+      baseline.setAttribute('aria-describedby', chosenLabel.id);
+      field.append(baselineLabel, baseline, chosenLabel);
+      navigation.append(previous, next, field, compare);
       function move(report) {
         if (!report) return;
         select.value = report.source;
@@ -1458,8 +1468,6 @@ for (const [key, label] of Object.entries(scenarios)) {
         select.focus();
       }
       select.onchange = () => {
-        clearResults();
-        $('status').textContent = '';
         const archiveIndex = windHistory.reports.findIndex(r => r.source === select.value);
         const current = windHistory.reports[archiveIndex];
         // Preserve archive order, including corrections with the same serial. Keep exercises separate.
@@ -1471,10 +1479,29 @@ for (const [key, label] of Object.entries(scenarios)) {
         next.hidden = index < 0 || index + 1 >= related.length;
         previous.onclick = () => move(related[index - 1]);
         next.onclick = () => move(related[index + 1]);
-        const prior = related[index - 1];
-        compare.hidden = !canCompareWind(prior, current);
+        const candidates = earlierWindForecasts(windHistory.reports, archiveIndex);
+        field.hidden = candidates.length < 2;
+        baseline.replaceChildren(...candidates.map(i =>
+          new Option(select.options[i + 1].text, windHistory.reports[i].source)));
+        baseline.value = windHistory.reports[candidates[0]]?.source ?? '';
+        function chosenEarlier() {
+          const i = candidates.find(i => windHistory.reports[i].source === baseline.value);
+          return i === undefined ? undefined : windHistory.reports[i];
+        }
+        baseline.onchange = () => {
+          clearResults();
+          $('status').textContent = '';
+          const prior = chosenEarlier();
+          chosenLabel.textContent = Array.from(baseline.options).find(o => o.value === baseline.value)?.text ?? '';
+          compare.hidden = !prior;
+          compare.textContent = prior && prior !== related[index - 1]
+            ? 'Compare with chosen earlier forecast' : 'Compare with previous saved forecast';
+        };
+        baseline.onchange();
         compare.onclick = () => {
-          if (!compare.hidden) run(key, compare, {bulletinId: current.source, archiveId: windHistory.archiveId}, null, prior);
+          const prior = chosenEarlier();
+          if (prior && current.source === select.value && !compare.hidden)
+            run(key, compare, {bulletinId: current.source, archiveId: windHistory.archiveId}, null, prior);
         };
         navigation.hidden = previous.hidden && next.hidden;
         position.hidden = !current;
@@ -1927,14 +1954,26 @@ function showForecast(forecast) {
   $('status').textContent = forecast.source ? 'Historical issuance · later bulletins may revise these values · 0 alerts sent' : 'Archived forecast preview · 0 alerts sent';
 }
 
-function canCompareWind(prior, current) {
-  if (!prior || !current || prior.noticeOnly || current.noticeOnly || prior.source === current.source || !current.storm ||
-      current.status !== '通常' || current.infoType !== '発表' || prior.infoType !== '発表' ||
-      prior.storm !== current.storm || !(Date.parse(prior.issuedAt) < Date.parse(current.issuedAt))) return false;
-  // An unidentified intervening notice might belong to this event. Never step past it.
-  const reports = windHistory.reports;
-  return !reports.slice(reports.indexOf(prior) + 1, reports.indexOf(current))
-    .some(r => !r.eventId?.trim() || (r.eventId === current.eventId && !r.status?.trim()));
+function earlierWindForecasts(reports, index) {
+  const current = reports[index];
+  if (!current?.eventId?.trim() || current.noticeOnly || !current.storm ||
+      current.status !== '通常' || current.infoType !== '発表') return [];
+  const candidates = [];
+  let newer = current;
+  // Traverse once in archive order. Every adjacent pair for this event must
+  // pass the same checks, including intervening notices of unknown scope.
+  for (let i = index - 1; i >= 0; i--) {
+    const prior = reports[i];
+    if (!prior.eventId?.trim()) break;
+    if (prior.eventId !== current.eventId) continue;
+    if (!prior.status?.trim()) break;
+    if (prior.status !== current.status) continue;
+    if (prior.noticeOnly || prior.infoType !== '発表' || prior.storm !== current.storm ||
+        prior.source === current.source || !(Date.parse(prior.issuedAt) < Date.parse(newer.issuedAt))) break;
+    candidates.push(i);
+    newer = prior;
+  }
+  return candidates;
 }
 
 function validWindTable(forecast) {
