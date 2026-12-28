@@ -658,9 +658,10 @@ def download_pending(db, feed, titles, limit, request, *, retries_only=False, re
     return {"saved": saved, "pending": remaining, "errors": errors}
 
 
-def run_capture(db, feed, title, limit, watch, *, backfill=False, stop_event=None, reserve_retry=False):
+def run_capture(db, feed, title, limit, watch, *, backfill=False, stop_event=None, reserve_retry=False,
+                show_backlog=False):
     return run_captures(db, {feed: title}, limit, watch, backfill=backfill,
-                        stop_event=stop_event, reserve_retry=reserve_retry)
+                        stop_event=stop_event, reserve_retry=reserve_retry, show_backlog=show_backlog)
 
 
 def captured_backlog(db, feed, titles):
@@ -685,6 +686,27 @@ def captured_backlog(db, feed, titles):
               for title, pending, retries, oldest in rows}
     empty = {"pending": 0, "retryPending": 0, "oldestRetryAttemptJst": None}
     return {**counts[None], "products": [{"title": title, **counts.get(title, empty)} for title in titles]}
+
+
+def archive_busy(exc):
+    # Older Python versions only expose the SQLite error text.
+    code = getattr(exc, "sqlite_errorcode", None)
+    return str(exc) == "database is locked" if code is None else (code & 0xff) == sqlite3.SQLITE_BUSY
+
+
+def add_backlog(db, feed, titles, result):
+    selected = [titles] if isinstance(titles, str) else list(dict.fromkeys(titles))
+    try:
+        backlog = captured_backlog(db, feed, selected)
+    except sqlite3.OperationalError as exc:
+        if not archive_busy(exc):
+            raise
+        # The batch has already committed. Preserve its outcome even if the
+        # optional snapshot cannot be read.
+        result["backlog"] = None
+        result["errors"].append({"message": str(exc)})
+    else:
+        result.update(pending=backlog["pending"], backlog=backlog)
 
 
 def run_captures(db, selections, limit, watch, *, backfill=False, stop_event=None,
@@ -714,16 +736,9 @@ def run_captures(db, selections, limit, watch, *, backfill=False, stop_event=Non
                 if include_history:
                     next_backfill[feed] = started + BACKFILL_SECONDS
                 if show_backlog:
-                    backlog = captured_backlog(db, feed, titles)
-                    result.update(pending=backlog["pending"], backlog=backlog)
+                    add_backlog(db, feed, titles, result)
             except sqlite3.OperationalError as exc:
-                # Older Python versions only expose the SQLite error text.
-                code = getattr(exc, "sqlite_errorcode", None)
-                if code is None:
-                    busy = str(exc) == "database is locked"
-                else:
-                    busy = (code & 0xff) == sqlite3.SQLITE_BUSY
-                if not busy or not (watch or multiple_feeds):
+                if not archive_busy(exc) or not (watch or multiple_feeds):
                     raise
                 # Earlier transactions in this poll may already have committed.
                 if result is None:
@@ -982,8 +997,6 @@ def main():
     poll = commands.add_parser("capture", help="refresh a feed and archive selected reports")
     hazards = commands.add_parser("capture-hazards",
                                   help="archive rain, landslide, typhoon and volcanic reports from both feeds")
-    hazards.add_argument("--show-backlog", action="store_true",
-                         help="report remaining downloads and retries by product after each feed poll")
     for command in (poll, hazards):
         command.add_argument("--watch", action="store_true", help="repeat each feed at most once per minute")
         command.add_argument("--backfill", action="store_true",
@@ -1008,6 +1021,9 @@ def main():
     pending.add_argument("--retries-only", action="store_true", help="preview only earlier failed downloads")
     pending.add_argument("--retry-summary", action="store_true",
                          help="with --min-retry-age, count ready and waiting retries and show the next wait")
+    for command in (poll, hazards, download, retry):
+        command.add_argument("--show-backlog", action="store_true",
+                             help="report remaining downloads and retries by product after each batch")
     for command in (pending, pending_hazards):
         command.add_argument("--retry-times", action="store_true",
                              help="also show each URL's last attempt in Japan time")
@@ -1136,6 +1152,8 @@ def main():
             result = download_pending(db, args.feed, args.title, args.limit, fetch,
                                       retries_only=args.command == "retry", reserve_retry=reserve_retry,
                                       min_retry_age=min_retry_age)
+            if args.show_backlog:
+                add_backlog(db, args.feed, args.title, result)
         print(json.dumps(result, ensure_ascii=False))
         return int(bool(result["errors"]))
     if args.command in ("backup", "verify", "pending", "pending-hazards", "inventory", "read", "list", "municipal-history",
@@ -1266,7 +1284,7 @@ def main():
                                 backfill=args.backfill, reserve_retry=reserve_retry,
                                 show_backlog=args.show_backlog)
         return run_capture(db, args.feed, args.title, args.limit, args.watch,
-                           backfill=args.backfill, reserve_retry=reserve_retry)
+                           backfill=args.backfill, reserve_retry=reserve_retry, show_backlog=args.show_backlog)
 
 
 if __name__ == "__main__":

@@ -312,6 +312,8 @@ The collector polls the feeds in turn, at most once per minute per feed. Each ha
 
 For the actual queue after each feed poll, add `--show-backlog` to `capture-hazards`. Each JSON line includes a `backlog` with `pending`, `retryPending` and `oldestRetryAttemptJst` for that feed and each of its products. The timestamp is null when no retry time is available. A shared URL counts once in the feed total and once under each matching title. Read each line as a snapshot at that feed’s turn. A later volcanic download can clear a shared weather URL before the next poll. If the archive is busy, `backlog` can be null. A failed summary read preserves the capture result and adds an error.
 
+For a targeted batch, add `--show-backlog` to `capture`, `download` or `retry`. Each selected title appears once in command order, including titles with no work left. The counts cover the entire outstanding queue for those titles, including new reports and retries still waiting for `--min-retry-age`. An empty `saved` list can therefore coexist with a nonzero backlog. The summary reads the local archive without another network request.
+
 To inspect the four products together without polling JMA, use the same per-feed limit and retry reservation on an existing archive.
 
 ```sh

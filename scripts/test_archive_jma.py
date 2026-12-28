@@ -136,6 +136,60 @@ class ArchiveTests(unittest.TestCase):
         self.assertEqual(requests.count(R1), 2)
         self.assertEqual(requests.count(R2), 1)
 
+    def test_selected_backlog_tracks_capture_download_and_retry_cooldown(self):
+        def run(command, *options, exit_code=0):
+            output = io.StringIO()
+            with (
+                patch("sys.argv", ["archive_jma.py", command, str(self.path), "weather",
+                                   TITLE, "other", TITLE, "missing", "--show-backlog", *options]),
+                redirect_stdout(output),
+            ):
+                self.assertEqual(main(), exit_code)
+            return json.loads(output.getvalue())
+
+        def fail(url, modified=None):
+            if url == FEEDS["weather"]:
+                return self.feed, "version"
+            raise OSError("fixture error")
+
+        with (
+            patch("archive_jma.time.time", return_value=100),
+            patch("archive_jma.capture", side_effect=lambda *a, **kw: capture(*a, **kw, request=fail)),
+            patch("archive_jma.fetch", side_effect=self.request),
+        ):
+            batch = run("capture", exit_code=1)
+            self.assertEqual(batch["pending"], 2)
+            self.assertEqual(batch["backlog"]["retryPending"], 1)
+            self.assertEqual([(p["title"], p["pending"], p["retryPending"]) for p in batch["backlog"]["products"]],
+                             [(TITLE, 2, 1), ("other", 1, 1), ("missing", 0, 0)])
+            waiting = run("retry", "--min-retry-age", "60")
+            self.assertEqual(waiting["saved"], [])
+            self.assertEqual(waiting["backlog"], batch["backlog"])
+            downloaded = run("download")
+            self.assertEqual(downloaded["saved"], [R2])
+            self.assertEqual(downloaded["pending"], 1)
+            self.assertEqual(downloaded["backlog"]["retryPending"], 1)
+            retried = run("retry")
+            self.assertEqual(retried["saved"], [R1])
+            self.assertEqual(retried["backlog"]["pending"], 0)
+            self.assertTrue(all(p["pending"] == 0 for p in retried["backlog"]["products"]))
+        self.assertEqual(self.downloads, [R2, R1])
+
+    def test_download_snapshot_busy_preserves_committed_batch(self):
+        capture(self.db, "weather", TITLE, request=self.request)
+        output = io.StringIO()
+        with (
+            patch("sys.argv", ["archive_jma.py", "download", str(self.path), "weather", TITLE, "--show-backlog"]),
+            patch("archive_jma.fetch", side_effect=self.request),
+            patch("archive_jma.captured_backlog", side_effect=sqlite3.OperationalError("database is locked")),
+            redirect_stdout(output),
+        ):
+            self.assertEqual(main(), 1)
+        self.assertEqual(json.loads(output.getvalue()), {
+            "saved": [R2], "pending": 0, "backlog": None, "errors": [{"message": "database is locked"}],
+        })
+        self.assertEqual(self.downloads, [R1, R2])
+
     def test_capture_backlog_busy_read_preserves_saved_results_and_next_feed(self):
         output = io.StringIO()
         with (
