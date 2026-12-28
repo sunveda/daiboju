@@ -56,7 +56,7 @@
   #follow-current-list li { white-space: pre-line; word-break: keep-all; margin-top: 10px; }
   #follow-current-list li + li { border-top: 1px solid var(--line); padding-top: 10px; }
   #follow-archive button { max-width: 100%; white-space: normal; }
-  #follow-position, #follow-difference, #wind-position { white-space: pre-line; overflow-wrap: anywhere; }
+  #volcano-pair-detail, #follow-position, #follow-difference, #wind-position { white-space: pre-line; overflow-wrap: anywhere; }
   #follow-navigation, #volcano-navigation:not([hidden]), #volcano-jumps, .wind-navigation { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 12rem), 1fr)); gap: 8px; }
   .wind-navigation { margin-bottom: 8px; }
   .wind-navigation .wind-compare { grid-column: 1 / -1; min-width: 0; }
@@ -144,7 +144,8 @@
             <label for="volcano-compare-from">Earlier report for this town (JST)</label>
             <select id="volcano-compare-from" disabled></select>
           </div>
-          <button id="volcano-compare" type="button" class="btn ghost" hidden disabled>Compare with previous report for this town</button>
+          <p id="volcano-pair-detail" class="small muted" role="status" hidden></p>
+          <button id="volcano-compare" aria-describedby="volcano-pair-detail" type="button" class="btn ghost" hidden disabled>Compare with previous report for this town</button>
           <button id="volcano-restore" type="button" class="btn ghost" hidden>Restore comparison</button>
           <button id="volcano-open" type="button" class="btn">Inspect saved report</button>
         </div>
@@ -685,6 +686,10 @@ if (volcanoHistory) {
       const index = earlierMatches[compareFrom.selectedIndex];
       if (index !== undefined && compareFrom.value === String(index)) return index;
     }
+    function pairLabel(index) {
+      const recorded = reports[index].areas.find(row => row.code === area.value);
+      return reportLabels[index] + ' · ' + recorded.name + ' (' + recorded.code + ') · ' + groupLabel(recorded);
+    }
     function syncComparison() {
       restore.hidden = !originalPair;
       restore.textContent = originalPair
@@ -694,6 +699,14 @@ if (volcanoHistory) {
       $('volcano-compare-field').hidden = compareFrom.disabled = earlierMatches.length < 2;
       compare.hidden = !earlierMatches.length;
       compare.disabled = index === undefined;
+      const detail = $('volcano-pair-detail');
+      detail.hidden = index === undefined;
+      detail.textContent = index === undefined ? '' : [
+        'Pending comparison (JST)',
+        'Earlier · ' + pairLabel(index),
+        'Selected · ' + pairLabel(issue.selectedIndex),
+        'Intervening saved records · ' + (issue.selectedIndex - index - 1),
+      ].join('\n');
       compare.textContent = index === undefined || index === earlierMatches[0]
         ? 'Compare with previous report for this town'
         : 'Compare with report ' + (index + 1) + ' for this town';

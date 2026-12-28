@@ -53,6 +53,37 @@ async function openArchive(reports) {
   } };
 }
 
+test('previews the exact saved pair by code, including renamed towns, without inspecting either report', async () => {
+  const first = { ...normal, source: 'first.xml', areas: [{ ...town, name: 'Early name' }, other] };
+  const prior = { ...normal, source: 'prior.xml' };
+  const absent = { ...normal, source: 'other.xml', areas: [other] };
+  const last = { ...normal, source: 'last.xml', areas: [{ ...town, name: 'Later name', warning: other.warning, response: null }] };
+  const { get, lastRequest } = await openArchive([first, prior, revision, absent, last]);
+  const issue = get('volcano-issue'), from = get('volcano-compare-from'), detail = get('volcano-pair-detail');
+  const choose = i => { issue.selectedIndex = i; issue.onchange(); };
+  choose(4);
+  assert.match(detail.textContent, /Earlier · 2\. .*prior\.xml/);
+  assert.match(detail.textContent, /Selected · 5\. .*last\.xml · Later name .*Warning group only/);
+  assert.match(detail.textContent, /Intervening saved records · 2$/);
+  from.selectedIndex = 1;
+  from.onchange();
+  assert.equal(detail.hidden, false);
+  assert.match(detail.textContent, /Earlier · 1\. .*first\.xml · Early name/);
+  assert.ok(detail.textContent.includes('(' + town.code + ')'));
+  assert.match(detail.textContent, /Intervening saved records · 3$/);
+  from.selectedIndex = -1;
+  from.onchange();
+  assert.equal(detail.textContent, '');
+  choose(1);
+  assert.match(detail.textContent, /Intervening saved records · 0$/);
+  for (const i of [2, 3, 0]) {
+    choose(i);
+    assert.equal(detail.hidden, true);
+    assert.equal(detail.textContent, '');
+  }
+  assert.equal(lastRequest(), undefined);
+});
+
 test('compares the nearest earlier entry by town code and shows the intervening archive gap', async () => {
   const previous = { ...normal, source: 'prior.xml', areas: [other, town] };
   const absent = { ...normal, source: 'other.xml', areas: [other] };
