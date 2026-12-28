@@ -915,6 +915,39 @@ test('municipal group labels follow the exact town across saved reports without 
   assert.equal(lastRequest(), undefined);
 });
 
+test('pending selection shows the recorded name, code and complete label before moving', async () => {
+  const named = { ...town, name: '旧名称町', response: null, warning: other.warning };
+  const first = { ...normal, areas: [named, other] };
+  const later = { ...normal, source: 'a-long-saved-source-name.xml', areas: [other, { ...town, name: '新名称町' }] };
+  const { get, lastRequest, inspect } = await openArchive([first, revision, later]);
+  const picker = get('volcano-town'), list = get('volcano-match'), detail = get('volcano-match-detail');
+  const go = get('volcano-go'), issue = get('volcano-issue');
+  const inspected = await inspect({ ...first, volcano: sample.volcano, municipality: named });
+  picker.selectedIndex = picker.children.findIndex(o => o.value === town.code);
+  picker.onchange();
+  list.selectedIndex = 1;
+  list.onchange();
+  assert.match(detail.textContent, /Pending selection .*1[.] .*fixture.xml .*旧名称町 .*1042100.*Warning group only/);
+  list.selectedIndex = 2;
+  list.onchange();
+  assert.match(detail.textContent, /3[.] .*a-long-saved-source-name.xml .*新名称町 .*1042100/);
+  assert.equal(issue.value, first.source);
+  assert.equal(lastRequest(), inspected);
+  list.children[2].value = '0';
+  list.onchange();
+  assert.equal(go.disabled, true);
+  assert.equal(detail.textContent, '');
+  go.onclick();
+  assert.equal(issue.value, first.source);
+  list.children[2].value = '2';
+  list.onchange();
+  go.onclick();
+  assert.equal(issue.value, later.source);
+  assert.equal(get('volcano-area').value, town.code);
+  assert.equal(detail.textContent, '');
+  assert.equal(lastRequest(), inspected);
+});
+
 test('selecting the middle match follows its town, skips revisions and waits for an explicit jump', async () => {
   const middle = { ...normal, source: 'middle.xml', areas: [other, { ...town, warning: other.warning }] };
   const reports = [normal, revision, middle, { ...normal, source: 'last.xml', areas: [town] }];

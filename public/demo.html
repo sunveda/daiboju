@@ -117,7 +117,8 @@
             <p id="volcano-span" class="small muted" role="status"></p>
             <div id="volcano-matches" hidden>
               <label for="volcano-match">Matching reports for this municipality (JST)</label>
-              <select id="volcano-match"></select>
+              <select id="volcano-match" aria-describedby="volcano-match-detail"></select>
+              <p id="volcano-match-detail" class="small muted" role="status"></p>
               <button id="volcano-go" type="button" class="btn ghost" disabled>Go to selected match</button>
             </div>
             <button id="volcano-endpoints" type="button" class="btn ghost" disabled hidden>Set first and last matches for comparison</button>
@@ -776,7 +777,15 @@ if (volcanoHistory) {
     }
     const matchList = $('volcano-match'), go = $('volcano-go');
     const endpoints = $('volcano-endpoints');
+    const matchDetail = $('volcano-match-detail');
     let indexedTown;
+    function selectedMatch(entry) {
+      if (!entry || entry !== indexedTown || entry.indices.length < 2) return;
+      const index = entry.indices[matchList.selectedIndex - 1];
+      if (index === undefined || String(index) !== matchList.value) return;
+      const recorded = reports[index].areas.find(row => row.code === entry.first.code);
+      if (recorded) return { index, recorded };
+    }
     function syncMatches(entry) {
       // Keep a pending choice when an inspection finishes. Rebuild on town changes only.
       if (indexedTown !== entry) {
@@ -789,7 +798,13 @@ if (volcanoHistory) {
         }
       }
       $('volcano-matches').hidden = matchList.disabled = !entry || entry.indices.length < 2;
-      go.disabled = matchList.disabled || !matchList.value;
+      const chosen = selectedMatch(entry);
+      go.disabled = !chosen;
+      // Native options can truncate the recorded name and source on narrow screens.
+      matchDetail.textContent = chosen
+        ? 'Pending selection · ' + reportLabels[chosen.index] + ' · '
+          + chosen.recorded.name + ' (' + chosen.recorded.code + ') · ' + groupLabel(chosen.recorded)
+        : '';
     }
     matchList.onchange = () => syncMatches(byTown.get(town.value));
     let before, after;
@@ -832,10 +847,10 @@ if (volcanoHistory) {
       move(entry.indices.at(position));
     }
     go.onclick = () => {
-      const entry = byTown.get(town.value);
-      if (!matchList.value || !entry || entry !== indexedTown || entry.indices.length < 2) return;
-      const position = entry.indices.indexOf(Number(matchList.value));
-      if (position >= 0) jumpToMatch(position);
+      const chosen = selectedMatch(byTown.get(town.value));
+      if (!chosen) return;
+      selectedTown = chosen.recorded;
+      move(chosen.index);
     };
     endpoints.onclick = () => {
       const entry = byTown.get(town.value);
