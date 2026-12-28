@@ -830,6 +830,17 @@ python3 scripts/archive_jma.py drill-areas .jma-replay/bulletins.sqlite rain 202
 
 The output includes `issuanceFilter`. A traced change has a non-null `issuanceId`, including when the change is itself an issuance. The search traces all selected reports before filtering. Positions and predecessors refer to the original timelines. A municipality can have changes in both groups, so do not add the two municipality counts. Unresolved evidence can reflect the date window or an incomplete archive. Neither result determines a live warning state.
 
+With `--issuance unresolved`, use `issuanceGap.position` and `issuanceGap.bulletinId` to locate the evidence in the full municipal history, even when the row itself did not match the change filter. The reason identifies where the trace stopped. It does not establish why a report was absent.
+
+| Reason | Record to inspect |
+| --- | --- |
+| `no_initial_issuance` | The first saved row in the selected window when there is no starting issuance |
+| `no_warning` or `after_cancellation` | The no-warning bulletin or preceding cancellation that ended the earlier sequence |
+| `area_omitted` | The first municipal row whose link crosses another report omitting this area, including a tied endpoint |
+| `unknown_previous_level` or `previous_level_mismatch` | The row where adjacent levels could not be compared or disagreed |
+
+A cancellation keeps its own trace. Only subsequent changes use that cancellation as a boundary. A new issuance starts a new trace.
+
 Add `--with-previous` to a change search to inspect the source evidence for each match.
 
 ```sh

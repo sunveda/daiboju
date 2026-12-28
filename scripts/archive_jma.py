@@ -1025,6 +1025,22 @@ def find_previous_mismatches(snapshot):
             "matchingMunicipalities": matched, "matchingTimelines": groups, **drill_queue(snapshot)}
 
 
+def issuance_gaps(trace):
+    """Point unresolved rows to the last boundary or the first broken link after an issuance."""
+    gap = None
+    for position, step in enumerate(trace, 1):
+        if step["issuanceId"] is not None:
+            gap = None
+        elif step["link"] != "no_linked_issuance" or gap is None:
+            reason = "no_initial_issuance" if step["link"] == "no_linked_issuance" else step["link"]
+            gap = {"reason": reason, "position": position, "bulletinId": step["bulletinId"]}
+        yield gap
+        # A cancellation can itself be traced or unresolved. Only later
+        # changes are separated from earlier evidence by this cancellation.
+        if step["reportedChange"] == "cancellation":
+            gap = {"reason": "after_cancellation", "position": position, "bulletinId": step["bulletinId"]}
+
+
 def find_drill_changes(snapshot, wanted, *, with_previous=False, trace_updates=False, issuance=None):
     """Keep the same municipality groups, report identities and product queue snapshot."""
     trace_updates = trace_updates or issuance is not None
@@ -1042,7 +1058,11 @@ def find_drill_changes(snapshot, wanted, *, with_previous=False, trace_updates=F
         rows = timeline["bulletins"]
         if trace_updates:
             trace = trace_municipal_updates(timeline, product_times=times)
+        if issuance == "unresolved":
+            gaps = issuance_gaps(trace)
         for index, row in enumerate(rows):
+            # An unchanged update can be the first broken link.
+            gap = next(gaps) if issuance == "unresolved" else None
             change = reported_change(row)
             if change and wanted in ("any", change):
                 match = {"change": change, "bulletin": row}
@@ -1054,6 +1074,8 @@ def find_drill_changes(snapshot, wanted, *, with_previous=False, trace_updates=F
                         if state != issuance:
                             continue
                     match["updateTrace"] = trace[index]
+                    if gap is not None:
+                        match["issuanceGap"] = gap
                 if with_previous:
                     earlier = rows[index - 1] if index else None
                     match.update(position=index + 1, precedingBulletin=earlier,
