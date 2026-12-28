@@ -28,6 +28,7 @@
   #follow-days { display: grid; gap: 8px; min-width: 0; }
   #follow-pause { margin-top: 8px; }
   #follow-choices, #follow-differences { display: grid; gap: 8px; margin-bottom: 8px; min-width: 0; }
+  #follow-choices > details { min-width: 0; }
   #follow-file { box-sizing: border-box; max-width: 100%; }
   #follow-choices select { margin-bottom: 0; min-width: 0; }
   #follow-position, #follow-difference, #follow-counts { margin: 0; }
@@ -1174,6 +1175,15 @@ if (municipalFollow) {
   }
   // Use the file only to locate a pair. The current reader supplies every
   // displayed field, every replay parameter and the new download.
+  // Name differences without echoing any values or keys from the local file.
+  function changedFields(saved, current) {
+    const fields = {
+      id: 'bulletin ID', issuedAt: 'issue time', status: 'status',
+      level: 'level', previousLevel: 'reported previous level',
+    };
+    return Object.entries(fields).filter(([key]) => saved?.[key] !== current[key])
+      .map(([, label]) => label).join(', ');
+  }
   const input = $('follow-file');
   input.onchange = async () => {
     const file = input.files?.[0];
@@ -1204,14 +1214,28 @@ if (municipalFollow) {
       return;
     }
     const index = displayed.findIndex(row => row.id === saved.bulletin.id);
-    if (index < 0 || !sameIssue(saved.bulletin, evidenceEntry(displayed[index]))) {
-      result.textContent = 'The saved report is missing or revised. Selection unchanged.';
+    if (index < 0) {
+      result.textContent = 'The saved report is absent from the displayed archive. Selection unchanged.';
+      return;
+    }
+    const current = evidenceEntry(displayed[index]);
+    if (!sameIssue(saved.bulletin, current)) {
+      result.textContent = 'Selected report differences: ' + changedFields(saved.bulletin, current) + '. Selection unchanged.';
       return;
     }
     const prior = index > 0 ? evidenceEntry(displayed[index - 1]) : undefined;
-    if (!samePreviousIssue(saved.precedingBulletin, prior) ||
-        saved.previousLevelMismatch !== compareSavedLevel(prior?.level, displayed[index].previousLevel)) {
-      result.textContent = 'The preceding report or level comparison differs. Selection unchanged.';
+    if (!samePreviousIssue(saved.precedingBulletin, prior)) {
+      const reason = !prior ? 'The displayed archive has no preceding report.'
+        : saved.precedingBulletin === null ? 'Only the displayed archive has a preceding report.'
+        : 'The preceding report differs in these fields: ' + changedFields(saved.precedingBulletin, prior) + '.';
+      result.textContent = reason + ' Selection unchanged.';
+      return;
+    }
+    const mismatch = compareSavedLevel(prior?.level, current.previousLevel);
+    if (saved.previousLevelMismatch !== mismatch) {
+      const reading = mismatch === null ? 'cannot be compared' : mismatch ? 'differ' : 'match';
+      result.textContent = 'The file’s comparison result differs. In the displayed archive the previous levels ' +
+        reading + '. Selection unchanged.';
       return;
     }
     if (select.selectedIndex === index + 1) select.focus();
