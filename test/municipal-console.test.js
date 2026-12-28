@@ -4,7 +4,7 @@ import { html, runConsole } from './drill-console.js';
 import { setImmediate } from 'node:timers/promises';
 
 // Exercise the actual console script with a local archive and no network or timers.
-async function mountConsole(catalog = { scenarios: {} }) {
+async function mountConsole(catalog = { scenarios: {} }, download = null) {
   const controls = new Map([...html.matchAll(/ id="([^"]+)"/g)].map(([, id]) =>
     [id, { replaceChildren() { this.textContent = ''; }, removeAttribute(name) { delete this[name]; } }]));
   const get = id => controls.get(id);
@@ -43,7 +43,7 @@ async function mountConsole(catalog = { scenarios: {} }) {
   let refresh, replay;
   const calls = [];
   await runConsole({
-    window: {}, URL, location: { href: 'https://daiboju.test/demo' }, document: { getElementById: get, querySelectorAll: () => [], createElement: tag => tag === 'select' ? {
+    window: {}, URL: download?.urls ?? URL, Blob, setTimeout: download?.schedule, location: { href: 'https://daiboju.test/demo' }, document: { getElementById: get, querySelectorAll: () => [], createElement: tag => tag === 'a' && download ? download.link : tag === 'select' ? {
       setAttribute(name, value) { this[name] = value; },
       options: [],
       replaceChildren() { this.options = []; this.value = ''; },
@@ -660,6 +660,60 @@ test('cycles reported changes by kind without inferring missing levels or replay
   await refresh();
   assert.equal(panel.hidden, true);
   assert.equal(rise.onclick, null);
+  assert.ok(calls.every(method => method === 'GET'));
+});
+
+test('exports only the current reported movements and checks previous levels against the full list', async () => {
+  let blob, clicks = 0, cleanup, revoked;
+  const download = {
+    urls: {
+      createObjectURL(value) { blob = value; return 'blob:local'; },
+      revokeObjectURL(value) { revoked = value; },
+    },
+    link: { click() { clicks++; } },
+    schedule(fn) { cleanup = fn; },
+  };
+  const { get, calls, select, refresh, setRows, issued, updated, cancelled } = await mountConsole(undefined, download);
+  const save = get('follow-save-movements');
+  assert.equal(save.onclick, null);
+  setRows([{ ...issued, previousLevel: 2, archivePath: 'private' }, updated,
+    { ...cancelled, previousLevel: 4, secret: 'private' }]);
+  await refresh();
+  const old = save.onclick;
+  old();
+  assert.equal(clicks, 1);
+  assert.equal(blob.type, 'application/json');
+  assert.equal(download.link.download, 'daiboju-drill-changes-rain-4720900.json');
+  assert.equal(download.link.href, 'blob:local');
+  const text = await blob.text();
+  assert.doesNotMatch(text, /private|archivePath|secret|followId/);
+  assert.deepEqual(JSON.parse(text), {
+    kind: 'municipal-drill-changes', version: 1, hazard: 'rain', areaCode: '4720900', savedBulletins: 3,
+    counts: { escalation: 1, downgrade: 0, cancellation: 1 },
+    changes: [
+      { position: 1, type: 'escalation', bulletin: { ...issued, previousLevel: 2 }, previousLevelMismatch: null },
+      { position: 3, type: 'cancellation', bulletin: { ...cancelled, previousLevel: 4 }, previousLevelMismatch: false },
+    ],
+  });
+  cleanup();
+  assert.equal(revoked, 'blob:local');
+  assert.equal(select.value, '');
+  setRows([{ ...issued, previousLevel: 4 }, cancelled]);
+  await refresh();
+  old();
+  assert.equal(clicks, 1);
+  save.onclick();
+  assert.equal(clicks, 2);
+  const revised = JSON.parse(await blob.text());
+  assert.equal(revised.counts.downgrade, 1);
+  assert.equal(revised.changes[1].bulletin.previousLevel, null);
+  download.urls.createObjectURL = () => { throw Error('private'); };
+  save.onclick();
+  assert.match(get('follow-save-note').textContent, /Could not start/);
+  setRows(null);
+  await refresh();
+  assert.equal(save.onclick, null);
+  assert.equal(get('follow-save-note').textContent, '');
   assert.ok(calls.every(method => method === 'GET'));
 });
 

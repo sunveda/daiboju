@@ -41,7 +41,7 @@ export function samePreviousIssue(expected, actual) {
 }
 
 // Match the archive inspector. A gap or an adjacent report cannot establish a change.
-function reportedChange(row) {
+export function reportedChange(row) {
   if (!validMunicipalStatus(row)) return null;
   if (row.status === '解除') return 'cancellation';
   const { previousLevel, level } = row;
