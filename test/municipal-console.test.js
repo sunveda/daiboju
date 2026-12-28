@@ -2044,3 +2044,40 @@ test('rejects an oversized comparison before opening it', async () => {
   assert.equal(read, false);
   assert.match(get('follow-file-result').textContent, /64 KiB/);
 });
+
+test('comparison diagnostics distinguish the two reports and a conflicting result without echoing file data', async () => {
+  const { get, select, calls, issued, updated, setRows, refresh } = await mountConsole();
+  const input = get('follow-file');
+  const read = () => JSON.parse(decodeURIComponent(get('follow-download').href.split(',')[1]));
+  const check = async (saved, reason) => {
+    const previous = read();
+    input.files = [{ size: 1024, text: async () => JSON.stringify(saved) }];
+    await input.onchange();
+    const message = get('follow-file-result').textContent;
+    assert.match(message, reason);
+    assert.match(message, /Selection unchanged/);
+    assert.doesNotMatch(message, /PRIVATE/);
+    assert.deepEqual(read(), previous);
+  };
+  get('follow-latest').onclick();
+  const first = read();
+  await check({ ...first, precedingBulletin: updated }, /no preceding report/);
+  await check({ ...first, previousLevelMismatch: false }, /cannot be compared/);
+  setRows([issued, { ...updated, previousLevel: 3 }]);
+  await refresh();
+  get('follow-latest').onclick();
+  const pair = read();
+  get('follow-previous').onclick();
+  await check({ ...pair, bulletin: { ...pair.bulletin, id: 'PRIVATE' } }, /absent/);
+  await check({ ...pair, bulletin: { ...pair.bulletin, issuedAt: 'PRIVATE', status: 'PRIVATE', previousLevel: 2 } },
+    /Selected report differences: issue time, status, reported previous level/);
+  await check({ ...pair, precedingBulletin: null }, /Only the displayed archive/);
+  await check({ ...pair, precedingBulletin: { ...pair.precedingBulletin, id: 'PRIVATE', level: 2, PRIVATE: true } },
+    /preceding report differs in these fields: bulletin ID, level/);
+  await check({ ...pair, previousLevelMismatch: true }, /previous levels match/);
+  setRows([issued, { ...updated, previousLevel: 2 }]);
+  await refresh();
+  await check({ ...pair, bulletin: { ...pair.bulletin, previousLevel: 2 } }, /previous levels differ/);
+  assert.equal(select.value, issued.id);
+  assert(calls.every(method => method === 'GET'));
+});
