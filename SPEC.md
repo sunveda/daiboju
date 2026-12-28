@@ -310,6 +310,8 @@ The weather feed shares two download slots across the first three products. The 
 
 The collector polls the feeds in turn, at most once per minute per feed. Each has its own hourly backfill schedule. A slow download can delay the other feed. Each JSON line includes the feed name, saved URLs, pending count and errors. A busy archive can leave the counts unknown. Without `--watch`, the command attempts one cycle and exits with an error if either feed reported a problem. Use `inventory` to inspect the saved products. Collection alone never sends alerts or infers a warning from an archived report.
 
+For the actual queue after each feed poll, add `--show-backlog` to `capture-hazards`. Each JSON line includes a `backlog` with `pending`, `retryPending` and `oldestRetryAttemptJst` for that feed and each of its products. The timestamp is null when no retry time is available. A shared URL counts once in the feed total and once under each matching title. Read each line as a snapshot at that feed’s turn. A later volcanic download can clear a shared weather URL before the next poll. If the archive is busy, `backlog` can be null. A failed summary read preserves the capture result and adds an error.
+
 To inspect the four products together without polling JMA, use the same per-feed limit and retry reservation on an existing archive.
 
 ```sh
