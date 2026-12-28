@@ -236,6 +236,8 @@
             <p id="follow-prior-entry"></p>
             <div id="follow-evidence-note"></div>
             <div id="follow-between" role="status" hidden></div>
+            <p id="follow-origin" role="status" hidden></p>
+            <button id="follow-select-origin" type="button" class="btn ghost" hidden>Select saved issuance</button>
             <a id="follow-download" class="btn ghost" download="daiboju-drill.json">Download comparison (JSON)</a>
           </details>
           <button id="follow-next-mismatch" type="button" class="btn ghost" hidden></button>
@@ -434,6 +436,7 @@ function showOmissions(data, choose) {
   // A strict interval ends at the next listed bulletin. A report at the
   // same instant as either endpoint is handled by the matching shortcut.
   const between = new Map();
+  const ties = new Set();
   let unmatchedReports = 0;
   const items = [];
   let total = 0;
@@ -479,6 +482,7 @@ function showOmissions(data, choose) {
         item.append(jump);
       }
       if (listed[cursor]?.instant === instant) {
+        ties.add(cursor);
         item.textContent += ' · Another saved report lists this area';
         shortcut(listed[cursor].row, 'matching');
       } else {
@@ -526,7 +530,8 @@ function showOmissions(data, choose) {
     } else $('follow-refresh').focus();
   }
   // Discard the entire partial index on a malformed or incomplete breakdown.
-  return panel.hidden ? undefined : between;
+  if (!panel.hidden || (data?.unlistedReports === 0 && Array.isArray(data.omissionTimes) &&
+      data.omissionTimes.length === 0)) return { between, ties };
 }
 
 function issueDay(row) {
@@ -553,6 +558,36 @@ function showSavedDays(rows = []) {
 function compareSavedLevel(earlier, reported) {
   return Number.isInteger(earlier) && Number.isInteger(reported)
     ? previousLevelDiffers(earlier, reported) : null;
+}
+
+// Follow only a continuous run of saved rows for the displayed municipality.
+// A tied omission has no known order relative to the bulletin at that time.
+function savedIssuances(rows, omissions) {
+  let origin = null;
+  return rows.map((row, index) => {
+    if (row.status === '発表') origin = index;
+    else if (origin !== null && (
+      row.status === '発表警報・注意報はなし' || !omissions ||
+      omissions.between.has(index) || omissions.ties.has(index - 1) || omissions.ties.has(index) ||
+      compareSavedLevel(rows[index - 1].level, row.previousLevel) !== false
+    )) origin = null;
+    const linked = origin;
+    if (row.status === '解除') origin = null;
+    return linked;
+  });
+}
+
+function showSavedIssuance(rows, index, origin, choose) {
+  const note = $('follow-origin'), jump = $('follow-select-origin');
+  const row = rows[index];
+  const linked = !!row && Number.isInteger(origin) && origin < index;
+  jump.hidden = !linked;
+  jump.onclick = linked ? () => choose(origin) : null;
+  note.hidden = !row || row.status === '発表' || row.status === '発表警報・注意報はなし';
+  const text = note.hidden ? '' : linked
+    ? 'Linked to the saved issuance at ' + exactJst(rows[origin].issuedAt) + ' · bulletin ' + (origin + 1)
+    : 'No continuous link to a saved issuance could be verified in this window.';
+  if (note.textContent !== text) note.textContent = text;
 }
 
 function evidenceEntry(row) {
@@ -661,6 +696,7 @@ function expireFollow() {
   $('follow-mismatch').textContent = '';
   $('follow-mismatch').hidden = true;
   showFollowEvidence([], -1);
+  showSavedIssuance([], -1);
   $('follow-unavailable').textContent = '';
   $('follow-unavailable').hidden = true;
   $('follow-coverage').textContent = '';
@@ -1417,7 +1453,12 @@ if (municipalFollow) {
     const newer = count - current;
     showMismatch(current);
     showStagePlan(current);
-    showFollowEvidence(displayed, current - 1, intervals?.get(current - 1));
+    showFollowEvidence(displayed, current - 1, intervals?.between.get(current - 1));
+    const snapshot = displayed;
+    showSavedIssuance(snapshot, current - 1, origins[current - 1], index => {
+      if (!followExpired && displayed === snapshot && select.selectedIndex === current)
+        selectSaved(index + 1);
+    });
     previousButton.hidden = current <= 1;
     nextButton.hidden = current < 1 || newer < 1;
     previousChangeButton.hidden = changeIndex(-1) < 1;
@@ -1433,6 +1474,7 @@ if (municipalFollow) {
   let loading = false;
   let displayed = [];
   let intervals;
+  let origins = [];
   // Retain only the selected row across read failures. Never retain a replay result.
   let interrupted;
   let revision = 0;
@@ -1495,6 +1537,7 @@ if (municipalFollow) {
         if (select.selectedIndex === index + 1) select.focus();
         else selectSaved(index + 1);
       });
+      origins = savedIssuances(rows, intervals);
       compareList(data.start, data.end);
       updatePosition();
       $('follow-choices').hidden = !rows.length;

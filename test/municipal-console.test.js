@@ -2397,3 +2397,67 @@ test('compares stages only for current changes and aligns revised entries by iss
   assert.equal(list.items.length, 0);
   assert.ok(calls.every(method => method === 'GET'));
 });
+
+test('inspect a saved issuance only through matching levels and a complete omission breakdown', async () => {
+  const { get, select, calls, refresh, setRows, setUnlisted, setQueue, issued, updated, cancelled } = await mountConsole();
+  const note = get('follow-origin'), jump = get('follow-select-origin');
+  const rows = [issued, { ...updated, previousLevel: 3 }, { ...cancelled, previousLevel: 4 }];
+  const queue = omissionTimes => setQueue({ pendingDownloads: 0, omissionTimes });
+  setRows(rows);
+  queue([]);
+  await refresh();
+  get('follow-latest').onclick();
+  assert.equal(jump.hidden, false);
+  assert.match(note.textContent, /19:00:00 JST.*bulletin 1/);
+  const download = get('follow-download').href;
+  const stale = jump.onclick;
+  const before = calls.length;
+  jump.onclick();
+  assert.equal(select.value, issued.id);
+  assert.equal(select.focused, true);
+  assert.equal(jump.hidden, true);
+  assert.equal(note.hidden, true);
+  assert.equal(calls.length, before);
+  get('follow-latest').onclick();
+  for (const time of ['19:00:00', '19:29:59.999999', '19:30:00', '20:00:00']) {
+    setUnlisted(1);
+    queue([{ issuedAt: '2026-11-27T' + time + '+09:00', count: 1 }]);
+    await refresh();
+    assert.equal(jump.hidden, true);
+    assert.equal(jump.onclick, null);
+    assert.match(note.textContent, /No continuous link/);
+    stale();
+    assert.equal(select.value, cancelled.id);
+    assert.equal(get('follow-download').href, download);
+  }
+  queue([{ issuedAt: '2026-11-27T20:00:00.000001+09:00', count: 1 }]);
+  await refresh();
+  assert.equal(jump.hidden, false);
+  setUnlisted(2);
+  await refresh();
+  assert.equal(jump.hidden, true);
+  queue([]);
+  setUnlisted(0);
+  for (const previousLevel of [null, 2]) {
+    setRows([issued, { ...updated, previousLevel }, rows[2]]);
+    await refresh();
+    assert.equal(jump.hidden, true);
+  }
+  const downgrade = { ...updated, status: '警報から注意報', level: 2, previousLevel: 3 };
+  setRows([issued, downgrade, { ...cancelled, previousLevel: 2 }]);
+  await refresh();
+  get('follow-latest').onclick();
+  assert.match(note.textContent, /bulletin 1/);
+  get('follow-previous').onclick();
+  assert.match(note.textContent, /bulletin 1/);
+  setRows([issued, { ...updated, status: '発表' }, rows[2]]);
+  await refresh();
+  get('follow-latest').onclick();
+  assert.match(note.textContent, /bulletin 2/);
+  assert.equal(jump.hidden, false);
+  setRows(null);
+  await refresh();
+  assert.equal(note.hidden, true);
+  assert.equal(jump.onclick, null);
+  assert.ok(calls.every(method => method === 'GET'));
+});
