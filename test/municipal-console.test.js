@@ -2461,3 +2461,67 @@ test('inspect a saved issuance only through matching levels and a complete omiss
   assert.equal(jump.onclick, null);
   assert.ok(calls.every(method => method === 'GET'));
 });
+
+test('inspect the first unverified update until a fresh issuance or a closed sequence', async () => {
+  const { get, select, calls, refresh, setRows, setUnlisted, setQueue, issued, updated, cancelled } = await mountConsole();
+  const note = get('follow-origin'), inspect = get('follow-select-break');
+  const end = { ...cancelled, previousLevel: 4 };
+  const middle = { ...updated, previousLevel: 3 };
+  const queue = omissionTimes => setQueue({ pendingDownloads: 0, omissionTimes });
+  setRows([issued, { ...updated, previousLevel: 2 }, end]);
+  queue([]);
+  await refresh();
+  get('follow-latest').onclick();
+  assert.match(note.textContent, /bulletin 2.*previous level differs/);
+  assert.equal(inspect.hidden, false);
+  const before = calls.length;
+  inspect.onclick();
+  assert.equal(select.value, updated.id);
+  assert.equal(select.focused, true);
+  assert.equal(inspect.hidden, true);
+  assert.equal(inspect.onclick, null);
+  assert.equal(calls.length, before);
+  get('follow-latest').onclick();
+  setRows([issued, middle, end]);
+  setUnlisted(1);
+  queue([{ issuedAt: '2026-11-27T19:30:00+09:00', count: 1 }]);
+  await refresh();
+  assert.match(note.textContent, /bulletin 2.*shares a time with bulletin 2/);
+  const stale = inspect.onclick;
+  queue([{ issuedAt: '2026-11-27T19:45:00+09:00', count: 1 }]);
+  await refresh();
+  stale();
+  assert.equal(select.value, cancelled.id);
+  assert.match(note.textContent, /bulletin 3.*between bulletins 2 and 3/);
+  assert.equal(inspect.onclick, null);
+  queue([]);
+  await refresh();
+  assert.match(note.textContent, /breakdown is incomplete/);
+  setUnlisted(0);
+  for (const [rows, reason] of [
+    [[issued, updated, end], /bulletin 2.*missing/],
+    [[middle, end], /bulletin 1.*window begins/],
+    [[issued, { ...middle, level: null, status: '解除' }, end], /bulletin 3.*cancellation/],
+    [[issued, { ...updated, previousLevel: null, level: null, status: '発表警報・注意報はなし' }, end], /bulletin 3.*no warnings/],
+  ]) {
+    setRows(rows);
+    await refresh();
+    get('follow-latest').onclick();
+    assert.match(note.textContent, reason);
+    assert.equal(get('follow-select-origin').onclick, null);
+  }
+  setRows([updated, { ...issued, issuedAt: '2026-11-27T10:45:00Z', level: 4 }, end]);
+  await refresh();
+  get('follow-latest').onclick();
+  assert.match(note.textContent, /Linked to.*bulletin 2/);
+  assert.equal(inspect.onclick, null);
+  setRows([updated, end]);
+  await refresh();
+  get('follow-latest').onclick();
+  assert.equal(inspect.hidden, false);
+  setRows(null);
+  await refresh();
+  assert.equal(inspect.onclick, null);
+  assert.equal(note.textContent, '');
+  assert.ok(calls.every(method => method === 'GET'));
+});

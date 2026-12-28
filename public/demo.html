@@ -238,6 +238,7 @@
             <div id="follow-between" role="status" hidden></div>
             <p id="follow-origin" role="status" hidden></p>
             <button id="follow-select-origin" type="button" class="btn ghost" hidden>Select saved issuance</button>
+            <button id="follow-select-break" type="button" class="btn ghost" hidden>Select first unverified update</button>
             <a id="follow-download" class="btn ghost" download="daiboju-drill.json">Download comparison (JSON)</a>
           </details>
           <button id="follow-next-mismatch" type="button" class="btn ghost" hidden></button>
@@ -562,31 +563,50 @@ function compareSavedLevel(earlier, reported) {
 
 // Follow only a continuous run of saved rows for the displayed municipality.
 // A tied omission has no known order relative to the bulletin at that time.
+function interruption(previous, row, index, omissions) {
+  if (!previous) return 'The window begins without a saved issuance.';
+  if (previous.status === '解除') return 'The previous saved bulletin was a cancellation.';
+  if (previous.status === '発表警報・注意報はなし') return 'The previous bulletin listed no warnings or advisories.';
+  if (!omissions) return 'The omission breakdown is incomplete.';
+  if (omissions.ties.has(index - 1) || omissions.ties.has(index)) {
+    const tied = omissions.ties.has(index - 1) ? index : index + 1;
+    return 'An omitted report shares a time with bulletin ' + tied + '.';
+  }
+  if (omissions.between.has(index))
+    return 'A report omitted this area between bulletins ' + index + ' and ' + (index + 1) + '.';
+  const different = compareSavedLevel(previous.level, row.previousLevel);
+  if (different === null) return 'A level needed for comparison is missing.';
+  return different ? 'The reported previous level differs from the preceding saved level.' : null;
+}
+
 function savedIssuances(rows, omissions) {
-  let origin = null;
+  let trace = null;
   return rows.map((row, index) => {
-    if (row.status === '発表') origin = index;
-    else if (origin !== null && (
-      row.status === '発表警報・注意報はなし' || !omissions ||
-      omissions.between.has(index) || omissions.ties.has(index - 1) || omissions.ties.has(index) ||
-      compareSavedLevel(rows[index - 1].level, row.previousLevel) !== false
-    )) origin = null;
-    const linked = origin;
-    if (row.status === '解除') origin = null;
-    return linked;
+    if (row.status === '発表') trace = { origin: index };
+    else if (row.status === '発表警報・注意報はなし') trace = null;
+    else if (!trace?.reason) {
+      const reason = interruption(rows[index - 1], row, index, omissions);
+      if (reason) trace = { reason, index };
+    }
+    const result = trace;
+    if (row.status === '解除') trace = null;
+    return result;
   });
 }
 
-function showSavedIssuance(rows, index, origin, choose) {
-  const note = $('follow-origin'), jump = $('follow-select-origin');
-  const row = rows[index];
-  const linked = !!row && Number.isInteger(origin) && origin < index;
+function showSavedIssuance(rows, index, trace, choose) {
+  const note = $('follow-origin'), jump = $('follow-select-origin'), inspect = $('follow-select-break');
+  const linked = !!rows[index] && trace?.origin < index;
+  const interrupted = !!rows[index] && !!trace?.reason;
   jump.hidden = !linked;
-  jump.onclick = linked ? () => choose(origin) : null;
-  note.hidden = !row || row.status === '発表' || row.status === '発表警報・注意報はなし';
+  jump.onclick = linked ? () => choose(trace.origin) : null;
+  inspect.hidden = !interrupted || trace.index >= index;
+  inspect.onclick = inspect.hidden ? null : () => choose(trace.index);
+  note.hidden = !linked && !interrupted;
   const text = note.hidden ? '' : linked
-    ? 'Linked to the saved issuance at ' + exactJst(rows[origin].issuedAt) + ' · bulletin ' + (origin + 1)
-    : 'No continuous link to a saved issuance could be verified in this window.';
+    ? 'Linked to the saved issuance at ' + exactJst(rows[trace.origin].issuedAt) + ' · bulletin ' + (trace.origin + 1)
+    : 'No continuous link to a saved issuance could be verified in this window. First unverified update · bulletin ' +
+      (trace.index + 1) + '. ' + trace.reason;
   if (note.textContent !== text) note.textContent = text;
 }
 
