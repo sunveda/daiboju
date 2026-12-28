@@ -2192,3 +2192,43 @@ test('the stage plan finds both drill paths and clears stale shortcuts on refres
   assert.equal(note.textContent, '');
   assert.ok(calls.every(method => method === 'GET'));
 });
+
+test('compares stages only for current changes and aligns revised entries by issue time', async () => {
+  const { get, calls, select, issued, updated, cancelled, refresh, setRows, setQueue } = await mountConsole();
+  const list = get('follow-current-list');
+  const summary = get('follow-change-plan');
+  const load = async rows => {
+    setRows(rows);
+    setQueue({ replayPlan: rows.map(({ id, status }) => ({ id, stages: status === '発表' ? [1, 2] : [] })) });
+    await refresh();
+  };
+  await load([issued, updated, cancelled]);
+  get('follow-baseline').onclick();
+  assert.equal(summary.hidden, true);
+  const early = { ...issued, id: 'backfill', issuedAt: '2026-11-27T09:30:00Z' };
+  const revised = { ...updated, id: 'replacement', issuedAt: issued.issuedAt };
+  const escalation = { ...issued, id: 'new', issuedAt: updated.issuedAt };
+  const rows = [early, revised, escalation];
+  await load(rows);
+  assert.equal(summary.hidden, false);
+  assert.match(summary.textContent, /2 with both stages · 1 without stages/);
+  assert.equal(list.items.length, 3);
+  assert.match(list.items[0].textContent, /Drill preview · stages 1 and 2$/);
+  assert.match(list.items[1].textContent, /stages 1 and 2 → no stages/);
+  assert.match(list.items[2].textContent, /no stages → stages 1 and 2/);
+  assert.equal(select.value, '');
+  setQueue({ replayPlan: [{ id: early.id, stages: [1, 2] }] });
+  await refresh();
+  assert.equal(summary.hidden, true);
+  assert.equal(summary.textContent, '');
+  assert.ok(list.items.every(item => !item.textContent.includes('Drill preview')));
+  await load(rows);
+  assert.match(list.items[1].textContent, /stages 1 and 2 → no stages/);
+  get('follow-baseline').onclick();
+  assert.equal(summary.hidden, true);
+  assert.equal(summary.textContent, '');
+  await load([early]);
+  assert.equal(summary.hidden, true);
+  assert.equal(list.items.length, 0);
+  assert.ok(calls.every(method => method === 'GET'));
+});
