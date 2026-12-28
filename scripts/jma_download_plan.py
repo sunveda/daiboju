@@ -21,6 +21,7 @@ table {width:100%; border-collapse:collapse; text-align:right; font-variant-nume
 caption {text-align:left; font-size:.9rem; color:#355953; margin:.8rem 0 .25rem}
 th,td {overflow-wrap:anywhere; padding:.5rem .15rem; border-bottom:1px solid #e1ebe7}
 th:first-child {text-align:left}
+thead th {overflow-wrap:normal}
 thead th,footer {font-size:.875rem; color:#355953}
 tbody th {font-weight:500}
 td:last-child {font-weight:700; color:#0b554c}
@@ -116,13 +117,14 @@ def timing_summary(counts):
 
 def comparison_report(new_first, reserved, limit, product_names, timing):
     """Project only aggregate fields. Archive URLs stay inside the selection check."""
-    total, products, coverage, history = timing
+    total, products, coverage, history, new_left, reserve_left = timing
     pending = new_first[0]["total"]["pending"]
     rounds = []
 
-    def counts(values, remaining):
+    def counts(values, remaining, attempted):
         fresh, retries, left = values
         return {"newDownloads": fresh, "retries": retries, "remainingIfSaved": left,
+                "remainingByAttempt": {"unattempted": left - attempted, "attempted": attempted},
                 "remainingByProduct": {title: remaining.get(title, 0) for title in product_names}}
 
     if pending:
@@ -130,8 +132,8 @@ def comparison_report(new_first, reserved, limit, product_names, timing):
             selected_a, counts_a, products_a = round_counts(a)
             selected_b, counts_b, products_b = round_counts(b)
             rounds.append({"round": number, "sameSelections": selected_a == selected_b,
-                           "newFirst": counts(counts_a, products_a),
-                           "reserve": counts(counts_b, products_b)})
+                           "newFirst": counts(counts_a, products_a, new_left[number - 1] if a else 0),
+                           "reserve": counts(counts_b, products_b, reserve_left[number - 1] if b else 0)})
     def clears(title, policy):
         if not pending or not any(products[title].values()):
             return 0
@@ -196,7 +198,8 @@ def render_comparison(report, product_names):
         parts.append(f'<h3>{label}</h3>{timing_summary(report["timingByAttempt"][key])}')
     parts.append('</details><h2>Round by round</h2>')
     parts.append('<p>Selections differ when either feed picks different reports, regardless of order. '
-                 'A finished plan shows zeros while the other continues.</p>')
+                 'New downloads and retries use the selecting feed’s history. Remaining reports are split '
+                 'by prior attempts across both feeds. A finished plan shows zeros while the other continues.</p>')
     for step in rounds:
         number = step["round"]
         a, b = step["newFirst"], step["reserve"]
@@ -206,7 +209,10 @@ def render_comparison(report, product_names):
         parts.append(table("Distinct reports this round", ("Reports", "New first", "Reserve"),
                            [(name, a[key], b[key]) for name, key in (
                                ("New downloads", "newDownloads"), ("Retries", "retries"),
-                               ("Remaining", "remainingIfSaved"))]))
+                               ("Remaining", "remainingIfSaved"))] + [
+                               (label, a["remainingByAttempt"][key], b["remainingByAttempt"][key])
+                               for key, label in (("unattempted", "Left without a prior attempt"),
+                                                  ("attempted", "Left with a prior attempt"))]))
         parts.append(table("Pending after this round", ("Product", "New first", "Reserve"),
                            [(name, a["remainingByProduct"][title], b["remainingByProduct"][title])
                             for title, name in product_names.items()]))

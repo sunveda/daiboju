@@ -356,7 +356,16 @@ def selection_timing(db, new_first, reserved):
         "unattempted": counts(selected - attempted, first["total"]["pending"] - attempted_count),
         "attempted": counts(attempted, attempted_count),
     }
-    return total, products, coverage, history
+    def remaining_attempts(plan):
+        # Each projected URL is saved once, even across different feeds.
+        left = attempted_count
+        remaining = []
+        for step in plan:
+            left -= sum(row["url"] in attempted for feed in step["feeds"] for row in feed["batch"])
+            remaining.append(left)
+        return remaining
+
+    return total, products, coverage, history, remaining_attempts(new_first), remaining_attempts(reserved)
 
 
 def project_hazards(db, args, *, reserve_retry):
