@@ -253,7 +253,7 @@
 </main>
 
 <script type="module">
-import { checkMunicipalTimeline, issueInstant, municipalChoices, sameMunicipalSelection } from './municipal-timeline.js';
+import { checkMunicipalTimeline, issueInstant, municipalChoices, previousLevelDiffers, sameMunicipalSelection } from './municipal-timeline.js';
 
 const $ = (id) => document.getElementById(id);
 const API = window.DAIBOJU_API || '';
@@ -321,9 +321,6 @@ let activeFollowedReplay = null;
 let intervalIndices = [];
 let followExpired = false;
 // Optional queue detail, separate from replayable issues and tab comparison history.
-function previousLevelDiffers(earlier, reported) {
-  return Number.isInteger(earlier) && Number.isInteger(reported) && earlier !== reported;
-}
 function exactJst(value) {
   const local = new Date(Date.parse(value.replace(/\.[0-9]+/, '')) + 9 * 3600000).toISOString().slice(0, 19);
   const fraction = /\.[0-9]+/.exec(value)?.[0] ?? '';
@@ -1238,14 +1235,19 @@ for (const [key, label] of Object.entries(scenarios)) {
     let choices;
     function addChangeFilter() {
       const filter = Object.assign(document.createElement('select'), { id: key + '-change' });
-      const filterLabel = Object.assign(document.createElement('label'), { htmlFor: filter.id, textContent: fixed ? 'Reported change · matching bulletins' : 'Reported change · matching areas' });
+      const mismatches = municipalChoices(groups, 'mismatch');
+      const title = mismatches.length ? 'Review' : 'Reported change';
+      const filterLabel = Object.assign(document.createElement('label'), { htmlFor: filter.id,
+        textContent: title + (fixed ? ' · matching bulletins' : ' · matching areas') });
       const options = new Map();
-      for (const [value, title] of [['all', 'All bulletins'], ['any', 'Any change'], ['escalation', 'Level rose'],
-                                    ['downgrade', 'Level fell'], ['cancellation', 'Cancelled']]) {
-        const places = municipalChoices(groups, value);
+      const kinds = [['all', 'All bulletins'], ['any', mismatches.length ? 'Reported change' : 'Any change'],
+        ['escalation', 'Level rose'], ['downgrade', 'Level fell'], ['cancellation', 'Cancelled']];
+      if (mismatches.length) kinds.push(['mismatch', 'Level mismatch']);
+      for (const [value, label] of kinds) {
+        const places = value === 'mismatch' ? mismatches : municipalChoices(groups, value);
         options.set(value, places);
         const count = fixed ? (places[0]?.rows.length ?? 0) : places.length;
-        const item = new Option(title + ' (' + count + ')', value);
+        const item = new Option(label + ' (' + count + ')', value);
         item.disabled = !places.length;
         filter.add(item);
       }
@@ -1334,9 +1336,11 @@ for (const [key, label] of Object.entries(scenarios)) {
       origin = restore;
       describeSelection();
       clearResults();
-      $('status').textContent = area
-        ? 'Check the selected area and bulletin before replaying. Only reported changes are used for filtering.'
-        : 'Select a bulletin and run its replay.';
+      $('status').textContent = filter.value === 'mismatch'
+        ? 'Compare both archive entries before replaying. A mismatch alone cannot establish a change.'
+        : area
+          ? 'Check the selected area and bulletin before replaying.'
+          : 'Select a bulletin and run its replay.';
     }
     // A manual edit ends the round trip, even when another area reuses a report ID.
     preceding.onclick = () => {

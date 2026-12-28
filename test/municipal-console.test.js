@@ -204,6 +204,60 @@ for (const hazard of ['rain', 'landslide']) {
   });
 }
 
+test('previous-level review counts areas or bulletins without inventing reported changes', async () => {
+  const north = { code: '1000001', name: 'North' };
+  const south = { code: '1000002', name: 'South' };
+  const east = { code: '1000003', name: 'East' };
+  const row = (id, status, level, previousLevel) => ({
+    id, status, level, previousLevel, issuedAt: '2026-02-17T0' + id + ':00:00+09:00',
+  });
+  const rows = [
+    row('1', '継続', 2, 2),
+    row('2', '継続', 3, 3),
+    row('3', '発表', 4, null),
+    row('4', '解除', null, 3),
+    row('5', '継続', 2, 2),
+    row('6', '継続', 4, 4),
+  ];
+  const fixed = rows.map(entry => ({ ...entry, municipality: north }));
+  const { get, calls } = await mountConsole({
+    scenarios: { grouped: 'Areas', fixed: 'Single' },
+    municipalTimelines: { grouped: [
+      { areas: [south, north], bulletins: rows },
+      { areas: [east], bulletins: [row('1', '発表', 3, null), rows[1]] },
+    ] },
+    bulletins: { grouped: fixed, fixed },
+  });
+  const before = calls.length;
+  const choose = (el, value) => { el.value = value; el.onchange(); };
+  const values = el => Array.from(el.options, o => o.value);
+  for (const [key, count] of [['grouped', 2], ['fixed', 3]]) {
+    const filter = get(key + '-change'), select = get(key + '-bulletin');
+    const jump = get(key + '-preceding');
+    assert.equal(filter.options.at(-1).text, 'Level mismatch (' + count + ')');
+    choose(filter, 'any');
+    assert.deepEqual(values(select), ['4']);
+    choose(filter, 'mismatch');
+    if (key === 'grouped') {
+      const area = get(key + '-municipality');
+      assert.deepEqual(values(area), [north.code, south.code]);
+      choose(area, south.code);
+    }
+    assert.deepEqual(values(select), ['2', '4', '6']);
+    choose(select, '4');
+    assert.match(get(key + '-context').textContent, /4 of 6.*Level 4.*previous level 3/);
+    assert.match(get('status').textContent, /archive/i);
+    jump.onclick();
+    assert.equal(filter.value, 'all');
+    assert.equal(select.value, '3');
+    jump.onclick();
+    assert.equal(filter.value, 'mismatch');
+    assert.equal(select.value, '4');
+    if (key === 'grouped') assert.equal(get(key + '-municipality').value, south.code);
+  }
+  assert.equal(calls.length, before);
+});
+
 test('change context uses the preceding saved row for the selected area even when it is filtered out', async () => {
   const north = { code: '1000001', name: 'North' };
   const east = { code: '1000002', name: 'East' };

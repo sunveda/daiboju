@@ -33,11 +33,16 @@ function reportedChange(row) {
   return level > previousLevel ? 'escalation' : 'downgrade';
 }
 
+export function previousLevelDiffers(earlier, reported) {
+  return Number.isInteger(earlier) && Number.isInteger(reported) && earlier !== reported;
+}
+
 export function municipalChoices(groups, wanted) {
   const choices = [];
   for (const { areas, bulletins } of groups) {
     // Keep the original report IDs and order. Areas sharing a timeline share its filtered rows.
-    const rows = wanted === 'all' ? bulletins : bulletins.filter(row => {
+    const rows = wanted === 'all' ? bulletins : bulletins.filter((row, index) => {
+      if (wanted === 'mismatch') return previousLevelDiffers(bulletins[index - 1]?.level, row.previousLevel);
       const change = reportedChange(row);
       return wanted === 'any' ? change !== null : change === wanted;
     });

@@ -757,6 +757,8 @@ For grouped municipal rain and landslide drills, **Reported change** filters bot
 
 In the fixed Nago rain and landslide histories, **Reported change** counts matching bulletins for the one municipality. There is no area selector. Switching back to **All bulletins** keeps the selected issue. Filtering alone never runs a replay.
 
+If the saved history contains a previous-level disagreement, the menu is labelled **Review**. Choose **Level mismatch** to list the later report in each pair. The number counts areas in a grouped drill and bulletins in a fixed history. Use **Select preceding bulletin** and **Return to bulletin** to compare the two entries without losing this filter. A continuing report can appear here without appearing in **Reported change**. An explicit cancellation can appear in both.
+
 **Any change** combines rises, falls and explicit cancellations in issue order. The position below the menu always refers to the complete history for the selected municipality. The preceding bulletin comes from that history even when the filter hides it. A note flags a disagreement only when both the preceding level and the selected report’s previous level are numeric. A missing level stays unknown. Neither the filter nor the note changes replay eligibility.
 
 Choose **Select preceding bulletin** to inspect the immediately preceding entry for this municipality under **All bulletins**. Use **Return to bulletin** to restore the selected report and change filter. Manually changing the area, filter or bulletin ends that round trip. Both shortcuts clear earlier replay output. Neither runs a drill. There is no preceding shortcut at the first entry unless a return is available.
