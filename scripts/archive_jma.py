@@ -1097,6 +1097,8 @@ def main():
         wind.add_argument("start", type=date.fromisoformat)
         wind.add_argument("end", type=date.fromisoformat, nargs="?")
     town = commands.add_parser("volcano-town", help="trace one municipality across archived volcanoes by JST issue date")
+    town.add_argument("--compare-previous", action="store_true",
+                      help="check reported previous codes against adjacent saved reports for each volcano")
     town.add_argument("database")
     town.add_argument("municipality", help="seven-digit JMA municipality code")
     town.add_argument("start", type=date.fromisoformat)
@@ -1218,7 +1220,8 @@ def main():
                 docs, pending, retries, oldest = product_queue_snapshot(db, "volcano", VOLCANO_TITLE)
                 end = args.end or args.start
                 if args.command == "volcano-town":
-                    result = municipal_volcano_history(docs, args.municipality, args.start, end)
+                    result = municipal_volcano_history(docs, args.municipality, args.start, end,
+                                                       compare_previous=args.compare_previous)
                 elif args.command == "volcano-codes":
                     result = {"volcanoes": volcano_codes(docs, args.start, end)}
                 else:

@@ -637,6 +637,10 @@ If you know the municipality instead, run `python3 scripts/archive_jma.py volcan
 
 The separate `unverifiedScope` list includes all source-only records in the window, even for volcanoes with no matching detail. Their relevance to the municipality is unknown. The `otherReports` count covers supported reports that omit the code. Neither omission nor a missing group implies cancellation. Compare the product-wide pending and retry counts before interpreting the archive. This command makes no live status determination and sends no alerts.
 
+For a sequence of saved bulletins, add `--compare-previous` to `volcano-town`. Each matching town entry gains a `previousCheck`. The comparison uses only the immediately preceding saved report for the same volcano within your JST date range. The report reference includes its original source, issue time and checksum. The volcano, warning and response groups each compare the earlier code with the later report’s previous code as text. Leading zeros matter. A missing group gives a null match.
+
+The first entry for a volcano has no baseline. Tied issue times on either side prevent comparison. A preceding record with unknown scope or an omitted town also interrupts comparison, even if an older saved record lists the town. The result describes adjacent saved records only. A difference cannot establish a change in conditions or prove a bulletin is missing.
+
 Use the [four-product archive](#collect-all-four-hazard-products-in-one-archive) to look up a three-digit volcano code. These examples select the dates of the two bundled fixtures. The command reads only your existing archive. It does not automatically load the fixtures.
 
 ```sh

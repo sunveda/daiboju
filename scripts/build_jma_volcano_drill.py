@@ -6,6 +6,7 @@ import re
 import sys
 import xml.etree.ElementTree as ET
 from datetime import timedelta, timezone
+from itertools import groupby
 from pathlib import Path
 
 from inspect_jma import HEAD, REPORT, inspect_document, parse_xml, report_instant
@@ -152,15 +153,54 @@ def volcano_codes(documents, start, end):
     } for code, group in sorted(groups.items())]
 
 
-def municipal_volcano_history(documents, municipality, start, end):
+def compare_municipal_codes(timelines):
+    """Annotate matched rows only. Never bridge a gap or break an issue-time tie by URL."""
+    for records in timelines.values():
+        prior = []
+        for _, group in groupby(sorted(records, key=lambda item: item[0]), key=lambda item: item[0]):
+            current = [row for _, row in group]
+            for row in current:
+                if "municipality" not in row:
+                    continue
+                if len(current) > 1 or len(prior) > 1:
+                    row["previousCheck"] = {"state": "ambiguous_time"}
+                elif not prior:
+                    row["previousCheck"] = {"state": "first_in_window"}
+                else:
+                    row["previousCheck"] = compare_adjacent(prior[0], row)
+            prior = current
+
+
+def compare_adjacent(earlier, later):
+    detail = {key: earlier[key] for key in ("source", "sourceSha256", "issuedAt")}
+    if "municipality" not in earlier:
+        reason = "unverified_scope" if "projectionNote" in earlier else "town_omitted"
+        return {"state": reason, "precedingReport": detail}
+
+    def compare(before, after):
+        saved = before["code"] if before else None
+        reported = after["previousCode"] if after else None
+        return {"savedCode": saved, "reportedPreviousCode": reported,
+                "matches": None if saved is None or reported is None else saved == reported}
+
+    return {"state": "compared", "precedingReport": detail,
+            "volcano": compare(earlier["volcano"], later["volcano"]),
+            "warning": compare(earlier["municipality"]["warning"], later["municipality"]["warning"]),
+            "response": compare(earlier["municipality"]["response"], later["municipality"]["response"])}
+
+
+def municipal_volcano_history(documents, municipality, start, end, *, compare_previous=False):
     """Trace exact municipal entries across volcanoes, keeping uncertain scope separate."""
     if not re.fullmatch(r"[0-9]{7}", municipality):
         raise ValueError("Expected a seven-digit JMA municipality code")
     matches, unknown = [], []
+    timelines = {}
     omitted = 0
     for instant, source, code, row in _archived_bulletins(documents, start, end):
         towns = row.pop("municipalities")
         row["volcanoCode"] = code
+        if compare_previous:
+            timelines.setdefault(code, []).append((instant, row))
         if "projectionNote" in row:
             # An unsupported revision might concern this town. Never infer its scope.
             unknown.append((instant, source, row))
@@ -171,6 +211,9 @@ def municipal_volcano_history(documents, municipality, start, end):
             continue
         row["municipality"] = town
         matches.append((instant, source, row))
+
+    if compare_previous:
+        compare_municipal_codes(timelines)
 
     def ordered(items):
         return [row for _, _, row in sorted(items, key=lambda item: item[:2])]
