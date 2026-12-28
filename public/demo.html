@@ -271,6 +271,9 @@
         <summary>Browse intervening saved records</summary>
         <label for="volcano-between-filter">Intervening records to show</label>
         <select id="volcano-between-filter"></select>
+        <button id="volcano-between-save" type="button" class="btn ghost" disabled>Save matching records (JSON)</button>
+        <p class="small muted">Includes both endpoints and matching archive entries. Source references are included. Saved history may have gaps.</p>
+        <p id="volcano-between-note" class="small muted" role="status"></p>
         <label for="volcano-between-choice">Report between the two selections (JST)</label>
         <select id="volcano-between-choice" aria-describedby="volcano-between-detail"></select>
         <p id="volcano-between-detail" class="small muted" role="status"></p>
@@ -2008,6 +2011,9 @@ function clearResults() {
   $('volcano-between-earlier').hidden = true;
   $('volcano-between-later').hidden = true;
   intervalIndices = [];
+  $('volcano-between-save').onclick = null;
+  $('volcano-between-save').disabled = true;
+  $('volcano-between-note').textContent = '';
   $('volcano-between-filter').onchange = null;
   $('volcano-between-filter').replaceChildren();
   $('volcano-between-go').disabled = true;
@@ -2154,9 +2160,47 @@ function showVolcanoComparison(current, earlier) {
     if (groups.differentName.length) {
       filter.add(new Option('Same code, different name from selected report (' + groups.differentName.length + ')', 'differentName'));
     }
+    const save = $('volcano-between-save'), note = $('volcano-between-note');
+    function entry(index) {
+      const { source, sourceSha256, issuedAt, infoType, areas } = reports[index];
+      const town = areas.find(area => area.code === current.area.code);
+      if (typeof sourceSha256 !== 'string' || !/^[a-f0-9]{64}$/.test(sourceSha256)) {
+        throw new Error('Missing source digest');
+      }
+      return { position: index + 1, source, sourceSha256, issuedAt, infoType,
+        coverage: town ? 'town' : areas.length ? 'other' : 'source',
+        municipality: town ? { code: town.code, name: town.name,
+          hasWarning: town.hasWarning, hasResponse: town.hasResponse } : null };
+    }
+    function downloadInterval() {
+      if (save.onclick !== downloadInterval || !intervalIndices.length ||
+          groups[filter.value] !== intervalIndices) return;
+      let url;
+      try {
+        const file = { kind: 'volcano-drill-interval', version: 1, volcanoCode: volcanoHistory.volcanoCode,
+          areaCode: current.area.code, filter: filter.value, interveningCount: between.length,
+          earlier: entry(start), selected: entry(end), matchingArchiveEntries: intervalIndices.map(entry) };
+        const blob = new Blob([JSON.stringify(file, null, 2) + '\n'], { type: 'application/json' });
+        url = URL.createObjectURL(blob);
+        const link = document.createElement('a');
+        link.href = url;
+        link.download = 'daiboju-volcano-' + current.area.code + '-' + (start + 1) + '-' + (end + 1) + '-' + filter.value + '.json';
+        link.click();
+        note.textContent = 'Download requested for both endpoints and ' + intervalIndices.length
+          + (intervalIndices.length === 1 ? ' matching record.' : ' matching records.');
+      } catch {
+        note.textContent = 'Could not save these records. Check the archive and try again.';
+      } finally {
+        if (url) setTimeout(() => URL.revokeObjectURL(url), 60000);
+      }
+    }
+    save.onclick = downloadInterval;
     filter.onchange = () => {
+      if (save.onclick !== downloadInterval) return;
       const selected = intervalIndices[choice.selectedIndex];
       intervalIndices = Object.hasOwn(groups, filter.value) ? groups[filter.value] : [];
+      save.disabled = !intervalIndices.length;
+      note.textContent = '';
       choice.replaceChildren();
       for (const index of intervalIndices) {
         choice.add(new Option(options[index].text + (descriptions.get(index) ?? ''), reports[index].source));

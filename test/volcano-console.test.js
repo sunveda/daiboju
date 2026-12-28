@@ -9,10 +9,11 @@ const normal = { source: 'https://www.data.jma.go.jp/developer/xml/data/fixture.
 const revision = { source: 'local.xml', sourceSha256: 'a'.repeat(64), issuedAt: sample.issuedAt,
   infoType: '訂正', areas: [] };
 
-async function openArchive(reports) {
+async function openArchive(reports, download) {
   const element = () => ({
     children: [], selectedIndex: 0,
     focus() { this.focused = true; },
+    click() { download.files.push(this.download); },
     append(...rows) { this.children.push(...rows); },
     add(row) { this.children.push(row); },
     replaceChildren(...rows) { this.children = rows; this.selectedIndex = 0; },
@@ -29,6 +30,7 @@ async function openArchive(reports) {
   let response, request;
   await runConsole({
     window: {}, document: { getElementById: get, querySelectorAll: () => [], createElement: element },
+    Blob, URL: download?.urls, setTimeout: fn => fn(),
     AbortSignal, Option: class { constructor(text, value) { Object.assign(this, { text, value }); } },
     async fetch(url, options) {
       if (options.method !== 'POST') return Response.json({ scenarios: {}, volcanoHistory });
@@ -1207,4 +1209,88 @@ test('coverage counts source-only records without inferring a municipality', asy
   assert.equal(get('volcano-coverage').hidden, false);
   assert.match(get('volcano-coverage').textContent, /^Reports with municipalities: 0 .*Source records only: 2/);
   assert.equal(get('volcano-position').textContent, '');
+});
+
+test('saves only the matching archive entries and both endpoints without fetching or retaining an old comparison', async () => {
+  const first = { ...normal, source: 'start.xml' };
+  const alias = { ...normal, source: 'alias.xml', areas: [{ ...town, name: '別名町', warning: other.warning }] };
+  const gap = { ...normal, source: 'gap.xml', areas: [other] };
+  const last = { ...normal, source: 'end.xml' };
+  const files = [], revoked = [];
+  let blob;
+  const { get, compare, lastRequest } = await openArchive([first, alias, revision, gap, last], {
+    files, urls: {
+      createObjectURL(value) { blob = value; return 'blob:local'; },
+      revokeObjectURL(url) { revoked.push(url); },
+    },
+  });
+  const issue = get('volcano-issue'), from = get('volcano-compare-from');
+  issue.selectedIndex = 4;
+  issue.onchange();
+  from.selectedIndex = 1;
+  from.onchange();
+  const reply = report => ({ ...report, volcano: sample.volcano, municipality: report.areas[0] });
+  await compare([reply(last), reply(first)]);
+  const previous = lastRequest();
+  const save = get('volcano-between-save'), filter = get('volcano-between-filter');
+  const note = get('volcano-between-note');
+  const stale = save.onclick;
+  save.onclick();
+  const all = JSON.parse(await blob.text());
+  assert.equal(all.earlier.source, first.source);
+  assert.equal(all.selected.position, 5);
+  assert.equal(all.areaCode, town.code);
+  assert.deepEqual(all.matchingArchiveEntries.map(row => row.coverage), ['town', 'source', 'other']);
+  assert.equal(all.matchingArchiveEntries[1].municipality, null);
+  assert.equal(all.matchingArchiveEntries[2].municipality, null);
+  filter.selectedIndex = filter.children.findIndex(row => row.value === 'differentGroups');
+  filter.onchange();
+  assert.equal(note.textContent, '');
+  save.onclick();
+  assert.match(note.textContent, /both endpoints and 1 matching record[.]$/);
+  const filtered = JSON.parse(await blob.text());
+  assert.equal(filtered.filter, 'differentGroups');
+  assert.equal(filtered.interveningCount, 3);
+  assert.deepEqual(filtered.matchingArchiveEntries, all.matchingArchiveEntries.slice(0, 1));
+  assert.equal(filtered.matchingArchiveEntries[0].municipality.name, '別名町');
+  assert.equal(filtered.matchingArchiveEntries[0].sourceSha256, sample.sourceSha256);
+  assert.equal(files[1], 'daiboju-volcano-' + town.code + '-1-5-differentGroups.json');
+  assert.deepEqual(revoked, ['blob:local', 'blob:local']);
+  filter.selectedIndex = -1;
+  filter.onchange();
+  assert.equal(save.disabled, true);
+  save.onclick();
+  filter.selectedIndex = 0;
+  filter.onchange();
+  from.onchange();
+  stale();
+  assert.equal(files.length, 2);
+  assert.equal(lastRequest(), previous);
+  assert.equal(note.textContent, '');
+  assert.equal(save.disabled, true);
+});
+
+test('a missing digest blocks only downloads that include the damaged index entry', async () => {
+  const last = { ...normal, source: 'last.xml' };
+  const middle = { ...normal, source: 'middle.xml' };
+  const files = [];
+  const { get, compare } = await openArchive([normal, { ...revision, sourceSha256: '' }, middle, last], {
+    files, urls: { createObjectURL() { return 'blob:local'; }, revokeObjectURL() {} },
+  });
+  const issue = get('volcano-issue'), from = get('volcano-compare-from');
+  issue.selectedIndex = 3;
+  issue.onchange();
+  from.selectedIndex = 1;
+  from.onchange();
+  const reply = report => ({ ...report, volcano: sample.volcano, municipality: town });
+  await compare([reply(last), reply(normal)]);
+  const save = get('volcano-between-save'), filter = get('volcano-between-filter');
+  save.onclick();
+  assert.deepEqual(files, []);
+  assert.match(get('volcano-between-note').textContent, /Could not save/);
+  filter.selectedIndex = filter.children.findIndex(row => row.value === 'town');
+  filter.onchange();
+  save.onclick();
+  assert.equal(files.length, 1);
+  assert.match(get('volcano-between-note').textContent, /1 matching record[.]$/);
 });
