@@ -11,7 +11,7 @@ from contextlib import closing
 from datetime import date
 from pathlib import Path
 
-from archive_jma import (BASE, FEEDS, capture, drill_history, find_drill_changes, open_archive,
+from archive_jma import (BASE, FEEDS, capture, drill_history, find_drill_changes, find_previous_mismatches, open_archive,
                          weather_queue_snapshot)
 from build_jma_rain_drill import PRODUCTS
 
@@ -46,6 +46,70 @@ class ArchiveDrillTests(unittest.TestCase):
             self.assertEqual(result["matchingTimelines"], [
                 {"areas": ["A", "B"], "matches": [{"change": "cancellation", "bulletin": cancelled}]},
             ])
+
+    def test_previous_mismatch_requires_two_adjacent_numeric_levels_in_the_same_group(self):
+        first = {"id": "1", "level": 3, "previousLevel": 2}
+        same = {"id": "2", "level": 4, "previousLevel": 4, "status": "継続"}
+        gap = {"id": "3", "level": None, "previousLevel": None}
+        cancelled = {"id": "4", "level": None, "previousLevel": 2, "status": "解除"}
+        queue = {"pendingDownloads": 2, "retryPending": 1, "oldestRetryAttemptMs": 123}
+        snapshot = {"municipalTimelines": [
+            {"areas": ["A", "B"], "bulletins": [first, same, gap, cancelled]},
+            {"areas": ["C"], "bulletins": [same, {**first, "previousLevel": 4}]},
+            {"areas": ["D"], "bulletins": [gap, first, {**same, "previousLevel": True}]},
+            {"areas": ["E"], "bulletins": [first, cancelled]},
+        ], **queue}
+        before = json.dumps(snapshot)
+        self.assertEqual(find_previous_mismatches(snapshot), {
+            "scannedMunicipalities": 5, "comparableMunicipalities": 4, "matchingMunicipalities": 3,
+            "matchingTimelines": [
+                {"areas": ["A", "B"], "matches": [
+                    {"position": 2, "precedingBulletin": first, "bulletin": same}]},
+                {"areas": ["E"], "matches": [
+                    {"position": 2, "precedingBulletin": first, "bulletin": cancelled}]},
+            ], **queue,
+        })
+        self.assertEqual(json.dumps(snapshot), before)
+
+    def test_scan_detects_a_missing_level_change_and_clears_after_local_recovery(self):
+        for hazard, archive, index in [("rain", "nago-rain-followups.zip", 4),
+                                       ("landslide", "nago-landslide.zip", 3)]:
+            with self.subTest(hazard=hazard), tempfile.TemporaryDirectory() as folder:
+                path = Path(folder) / "saved.sqlite"
+                sample = ROOT / "api/_lib" / f"jma-nago-{hazard}-history.json"
+                rows = json.loads(sample.read_text())["bulletins"][index - 1:index + 2]
+                with zipfile.ZipFile(FIXTURES / archive) as files:
+                    sources = {hashlib.sha256(files.read(n)).hexdigest():
+                               (f"{BASE}/data/{n}", files.read(n)) for n in files.namelist()}
+                records = [sources[row["sourceSha256"]] for row in rows]
+                command = [sys.executable, ROOT / "scripts/archive_jma.py", "drill-areas",
+                           path, hazard, DAY.isoformat(), "2026-11-28", "--find-previous-mismatch"]
+
+                def scan():
+                    saved = path.read_bytes()
+                    report = json.loads(subprocess.check_output(command))
+                    self.assertEqual(path.read_bytes(), saved)
+                    matches = [m for group in report["matchingTimelines"]
+                               if CODE in [a["code"] for a in group["areas"]] for m in group["matches"]]
+                    return report["pendingDownloads"], matches
+
+                with closing(open_archive(path)) as db:
+                    db.executemany("INSERT INTO entries(feed,title,url,attempted) VALUES('weather',?,?,0)",
+                                   [(PRODUCTS[hazard][0], url) for url, _ in records])
+                    db.executemany("INSERT INTO reports VALUES(?,?)", records[::2])
+                    db.commit()
+                    pending, matches = scan()
+                    self.assertEqual(pending, 1)
+                    self.assertEqual(len(matches), 1)
+                    self.assertEqual(matches[0]["position"], 2)
+                    for field, i in [("precedingBulletin", 0), ("bulletin", 2)]:
+                        self.assertEqual(matches[0][field]["sourceSha256"], rows[i]["sourceSha256"])
+                        self.assertEqual(matches[0][field]["sourceUrl"], records[i][0])
+                    db.execute("INSERT INTO reports VALUES(?,?)", records[1])
+                    db.commit()
+                    self.assertEqual(scan(), (0, []))
+                mixed = subprocess.run([*command, "--find-change", "any"], capture_output=True)
+                self.assertEqual((mixed.returncode, mixed.stdout), (2, b""))
 
     def test_retry_totals_and_documents_share_one_product_snapshot(self):
         rain = PRODUCTS["rain"][0]

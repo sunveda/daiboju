@@ -743,6 +743,16 @@ Choose `escalation`, `downgrade`, `cancellation` or `any`. A level change requir
 
 `scannedMunicipalities` and `matchingMunicipalities` count areas individually. Each entry in `matchingTimelines` contains the areas sharing a saved history and the matching bulletins in issue order with their original evidence. Select an area code and use `drill-history` for the full sequence. A valid timeline can have no matches. Pending and retry totals cover the whole product. This command reads a local archive and sends no alerts. Omitting the option preserves the full `drill-areas` response used by the console.
 
+To check for disagreements across all saved municipalities before selecting a drill, run the following offline scan.
+
+```sh
+python3 scripts/archive_jma.py drill-areas .jma-replay/bulletins.sqlite rain 2026-11-27 2026-11-28 --find-previous-mismatch
+```
+
+Use `rain` or `landslide`. This search runs separately from `--find-change`. For each area the scan compares the reported previous level with the level of the immediately preceding saved bulletin in the selected Japan date range. Both values must be numeric. The first bulletin and pairs with missing levels cannot establish a disagreement. The scan includes continuing reports and explicit cancellations.
+
+`comparableMunicipalities` counts areas with at least one comparable pair. `matchingMunicipalities` counts each area with a disagreement once. Each match includes the later bulletin’s one-based `position` in that area’s full timeline, the `precedingBulletin` and the later `bulletin`, with the original evidence for both. A discrepancy can indicate incomplete history. It does not establish a level change or a missing report. Check the source documents and pending downloads before interpreting the result. The scan never changes the archive or sends alerts.
+
 For grouped municipal rain and landslide drills, **Reported change** filters both area and issue menus. The counts show municipalities with at least one matching bulletin. A rise or fall needs two different numeric levels in the same report. Only an explicit cancellation qualifies as cancelled. The current area and bulletin stay selected where possible. Otherwise the first match is shown. Check the area, full issue time and level below the menus before replaying. Filtering clears old results and sends no request. **All bulletins** restores the full history.
 
 In the fixed Nago rain and landslide histories, **Reported change** counts matching bulletins for the one municipality. There is no area selector. Switching back to **All bulletins** keeps the selected issue. Filtering alone never runs a replay.

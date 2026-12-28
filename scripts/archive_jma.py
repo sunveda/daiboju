@@ -847,6 +847,38 @@ def reported_change(row):
     return "escalation" if after > before else "downgrade"
 
 
+def drill_queue(snapshot):
+    return {k: snapshot[k] for k in ("pendingDownloads", "retryPending", "oldestRetryAttemptMs")
+            if k in snapshot}
+
+
+def find_previous_mismatches(snapshot):
+    """Compare explicit levels within each saved timeline without inferring an alert change."""
+    groups = []
+    scanned = comparable = matched = 0
+    for timeline in snapshot["municipalTimelines"]:
+        areas = timeline["areas"]
+        scanned += len(areas)
+        rows = timeline["bulletins"]
+        matches = []
+        has_pair = False
+        for index in range(1, len(rows)):
+            earlier, current = rows[index - 1], rows[index]
+            saved, reported = earlier["level"], current["previousLevel"]
+            if type(saved) is not int or type(reported) is not int:
+                continue
+            has_pair = True
+            if saved != reported:
+                matches.append({"position": index + 1, "precedingBulletin": earlier, "bulletin": current})
+        if has_pair:
+            comparable += len(areas)
+        if matches:
+            matched += len(areas)
+            groups.append({"areas": areas, "matches": matches})
+    return {"scannedMunicipalities": scanned, "comparableMunicipalities": comparable,
+            "matchingMunicipalities": matched, "matchingTimelines": groups, **drill_queue(snapshot)}
+
+
 def find_drill_changes(snapshot, wanted):
     """Keep the same municipality groups, report identities and product queue snapshot."""
     groups = []
@@ -862,10 +894,8 @@ def find_drill_changes(snapshot, wanted):
         if changes:
             matched += len(areas)
             groups.append({"areas": areas, "matches": changes})
-    queue = {k: snapshot[k] for k in ("pendingDownloads", "retryPending", "oldestRetryAttemptMs")
-             if k in snapshot}
     return {"change": wanted, "scannedMunicipalities": scanned, "matchingMunicipalities": matched,
-            "matchingTimelines": groups, **queue}
+            "matchingTimelines": groups, **drill_queue(snapshot)}
 
 
 def drill_history(db, hazard, area_code, start, end, *, allow_empty=False, omission_times=False):
@@ -1019,7 +1049,10 @@ def main():
             drill.add_argument("--allow-empty", action="store_true", help="return an empty timeline while awaiting a matching saved bulletin")
             drill.add_argument("area_code")
         else:
-            drill.add_argument("--find-change", choices=("any", "escalation", "downgrade", "cancellation"),
+            search = drill.add_mutually_exclusive_group()
+            search.add_argument("--find-previous-mismatch", action="store_true",
+                                help="compare each reported previous level with the preceding saved numeric level for that area")
+            search.add_argument("--find-change", choices=("any", "escalation", "downgrade", "cancellation"),
                                help="list only explicitly reported level changes or cancellations for drill selection")
         drill.add_argument("start", type=date.fromisoformat, help="first JST date (YYYY-MM-DD)")
         drill.add_argument("end", type=date.fromisoformat, nargs="?", help="last JST date (inclusive, defaults to first)")
@@ -1131,6 +1164,8 @@ def main():
                                        omission_times=getattr(args, "omission_times", False))
                 if args.command == "drill-areas" and args.find_change:
                     result = find_drill_changes(result, args.find_change)
+                elif args.command == "drill-areas" and args.find_previous_mismatch:
+                    result = find_previous_mismatches(result)
                 print(json.dumps(result, ensure_ascii=False))
                 return 0
             if args.command == "municipal-history":
