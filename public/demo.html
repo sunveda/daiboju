@@ -1225,56 +1225,71 @@ for (const [key, label] of Object.entries(scenarios)) {
     group.setAttribute('role', 'group');
     group.setAttribute('aria-labelledby', b.id);
     const select = Object.assign(document.createElement('select'), { id: key + '-bulletin' });
-    const groups = municipalTimelines[key];
-    const label = Object.assign(document.createElement('label'), { htmlFor: select.id, textContent: bulletins[key][0].sourceSha256 ? 'Archived municipal bulletin · issue time' : 'Exercise bulletin · 17 February 2026 (JST)' });
-    const area = Object.assign(document.createElement('select'), { id: key + '-municipality' });
+    const fixed = !municipalTimelines[key];
+    const groups = municipalTimelines[key] ?? [{ areas: [bulletins[key][0].municipality], bulletins: bulletins[key] }];
+    const label = Object.assign(document.createElement('label'), { htmlFor: select.id, textContent: fixed
+      ? 'Archived bulletin · month-day and time (JST)'
+      : bulletins[key][0].sourceSha256 ? 'Archived municipal bulletin · issue time' : 'Exercise bulletin · 17 February 2026 (JST)' });
+    const area = fixed ? null : Object.assign(document.createElement('select'), { id: key + '-municipality' });
     let choices;
-    if (groups) {
+    function addChangeFilter() {
       const filter = Object.assign(document.createElement('select'), { id: key + '-change' });
-      const filterLabel = Object.assign(document.createElement('label'), { htmlFor: filter.id, textContent: 'Reported change · matching areas' });
-      const areaLabel = Object.assign(document.createElement('label'), { htmlFor: area.id, textContent: 'Municipal forecast area' });
+      const filterLabel = Object.assign(document.createElement('label'), { htmlFor: filter.id, textContent: fixed ? 'Reported change · matching bulletins' : 'Reported change · matching areas' });
       const options = new Map();
       for (const [value, title] of [['all', 'All bulletins'], ['escalation', 'Level rose'],
                                     ['downgrade', 'Level fell'], ['cancellation', 'Cancelled']]) {
         const places = municipalChoices(groups, value);
         options.set(value, places);
-        const item = new Option(title + ' (' + places.length + ')', value);
+        const count = fixed ? (places[0]?.rows.length ?? 0) : places.length;
+        const item = new Option(title + ' (' + count + ')', value);
         item.disabled = !places.length;
         filter.add(item);
       }
       function fillAreas(preferred) {
         choices = options.get(filter.value);
+        if (!area) return;
         area.replaceChildren();
         for (const place of choices) area.add(new Option(place.name + ' (' + place.code + ')', place.code));
         if (choices.some(place => place.code === preferred)) area.value = preferred;
       }
       fillAreas(bulletins[key][0].municipality.code);
-      filter.onchange = () => { fillAreas(area.value); fillBulletins(); selectionChanged(); };
-      group.append(filterLabel, filter, areaLabel, area);
+      filter.onchange = () => { fillAreas(area?.value); fillBulletins(); selectionChanged(); };
+      group.append(filterLabel, filter);
+      if (area) {
+        const areaLabel = Object.assign(document.createElement('label'), { htmlFor: area.id, textContent: 'Municipal forecast area' });
+        group.append(areaLabel, area);
+      }
     }
+    addChangeFilter();
+    // Only shorten timestamps when each issue stays distinguishable in the menu.
+    const compact = fixed && new Set(bulletins[key].map(row => exactJst(row.issuedAt).slice(5, 16))).size === bulletins[key].length;
     const detail = Object.assign(document.createElement('p'), { id: key + '-selection', className: 'small' });
     detail.setAttribute('aria-live', 'polite');
     const descriptions = new Map();
+    function selectedPlace() {
+      return area ? choices.find(place => place.code === area.value) : choices[0];
+    }
     function fillBulletins() {
       descriptions.clear();
       const previous = select.value;
-      const rows = groups ? choices.find(place => place.code === area.value).rows : bulletins[key];
+      const rows = selectedPlace()?.rows ?? [];
       select.replaceChildren();
       for (const entry of rows) {
         const state = entry.status === '解除' ? 'Cancelled' : entry.level === null ? 'No warning or advisory' : 'Level ' + entry.level;
         const change = Number.isInteger(entry.previousLevel) && entry.previousLevel !== entry.level
           ? ' (from level ' + entry.previousLevel + ')' : entry.status === '継続' ? ' (continuing)' : '';
-        const time = entry.sourceSha256 ? entry.issuedAt : entry.issuedAt.slice(11, 16);
+        const time = compact ? exactJst(entry.issuedAt).slice(5, 16)
+          : entry.sourceSha256 ? entry.issuedAt : entry.issuedAt.slice(11, 16);
         const short = Number.isInteger(entry.previousLevel) && Number.isInteger(entry.level) && entry.previousLevel !== entry.level
-          ? 'Level ' + entry.previousLevel + ' → ' + entry.level : state;
-        select.add(new Option(time + ' · ' + (groups ? short : state + change), entry.id));
-        if (groups) descriptions.set(entry.id, entry.issuedAt + ' · ' + state + change);
+          ? (compact ? '' : 'Level ') + entry.previousLevel + ' → ' + entry.level : state;
+        select.add(new Option(time + ' · ' + short, entry.id));
+        descriptions.set(entry.id, entry.issuedAt + ' · ' + state + change);
       }
       if (rows.some(row => row.id === previous)) select.value = previous;
     }
     function describeSelection() {
-      if (!groups) return;
-      const place = choices.find(item => item.code === area.value);
+      const place = selectedPlace();
+      if (!place) { detail.textContent = ''; return; }
       detail.textContent = place.name + ' (' + place.code + ') · ' + descriptions.get(select.value);
     }
     fillBulletins();
@@ -1282,15 +1297,14 @@ for (const [key, label] of Object.entries(scenarios)) {
     function selectionChanged() {
       describeSelection();
       clearResults();
-      $('status').textContent = groups
+      $('status').textContent = area
         ? 'Check the selected area and bulletin before replaying. Only reported changes are used for filtering.'
         : 'Select a bulletin and run its replay.';
     }
     select.onchange = selectionChanged;
-    area.onchange = () => { fillBulletins(); selectionChanged(); };
+    if (area) area.onchange = () => { fillBulletins(); selectionChanged(); };
     b.onclick = () => {
-      if (!groups) return run(key, b, { bulletinId: select.value });
-      const place = choices.find(item => item.code === area.value);
+      const place = selectedPlace();
       const row = place?.rows.find(item => item.id === select.value);
       if (!row) {
         clearResults();
@@ -1298,14 +1312,13 @@ for (const [key, label] of Object.entries(scenarios)) {
         return;
       }
       const { id, issuedAt, status, level, previousLevel, warning, code, sourceSha256 } = row;
-      return run(key, b, { bulletinId: id, areaCode: place.code, expectedIssue: {
+      return run(key, b, { bulletinId: id, ...(area && { areaCode: place.code }), expectedIssue: {
         id, issuedAt, status, level, previousLevel, warning, code, sourceSha256,
         municipality: { code: place.code, name: place.name },
       } });
     };
     group.append(label, select);
-    if (groups) group.append(detail);
-    group.append(b);
+    group.append(detail, b);
     $('scen').append(group);
   } else {
     b.onclick = () => run(key, b);
