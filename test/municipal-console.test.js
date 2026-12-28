@@ -1770,6 +1770,66 @@ test('archive failure and expiry retire saved date shortcuts', async () => {
   assert.deepEqual(calls, Array(6).fill('GET'));
 });
 
+test('follow evidence downloads only the selected pair and refreshes it without replay', async () => {
+  const { get, issued, updated, cancelled, calls, setRows, refresh, select } = await mountConsole();
+  const link = get('follow-download'), panel = get('follow-evidence');
+  const snapshot = () => JSON.parse(decodeURIComponent(link.href.split(',')[1]));
+  assert.equal(panel.hidden, true);
+  assert.equal(link.href, undefined);
+  get('follow-latest').onclick();
+  assert.equal(panel.hidden, false);
+  panel.open = true;
+  assert.match(get('follow-prior-entry').textContent, /No earlier saved/);
+  assert.deepEqual(snapshot(), {
+    kind: 'municipal-drill-comparison', version: 1, hazard: 'rain', areaCode: '4720900', position: 1,
+    precedingBulletin: null, bulletin: { ...issued, previousLevel: null }, previousLevelMismatch: null,
+  });
+  const end = { ...cancelled, previousLevel: 4 };
+  const earlier = { ...issued, id: '先行 #%&', issuedAt: '2026-11-27T10:00:00.123456Z' };
+  setRows([{ ...earlier, secret: 'private' }, { ...end, sourceUrl: 'private' }]);
+  await refresh();
+  get('follow-latest').onclick();
+  assert.match(get('follow-selected-entry').textContent, /解除.*[\s\S]*reported previous level 4/);
+  assert.match(get('follow-prior-entry').textContent, /19:00:00.123456 JST/);
+  assert.equal(link.download, 'daiboju-drill-rain-4720900-2.json');
+  assert.deepEqual(snapshot(), {
+    kind: 'municipal-drill-comparison', version: 1, hazard: 'rain', areaCode: '4720900', position: 2,
+    precedingBulletin: { ...earlier, previousLevel: null }, bulletin: end, previousLevelMismatch: true,
+  });
+  assert.match(get('follow-evidence-note').textContent, /differ/);
+  panel.open = true;
+  setRows([earlier, updated, end]);
+  await refresh();
+  assert.equal(panel.open, true);
+  assert.equal(select.value, end.id);
+  assert.equal(snapshot().position, 3);
+  assert.equal(snapshot().previousLevelMismatch, false);
+  assert.equal(snapshot().precedingBulletin.id, updated.id);
+  assert.match(get('follow-evidence-note').textContent, /matches/);
+  setRows([earlier, { ...cancelled, id: 'middle', issuedAt: updated.issuedAt }, end]);
+  await refresh();
+  assert.equal(snapshot().previousLevelMismatch, null);
+  assert.match(get('follow-evidence-note').textContent, /cannot be compared/);
+  assert(calls.every(method => method === 'GET'));
+});
+
+test('failed or replaced readers discard downloadable evidence and visible IDs', async () => {
+  for (const reason of ['read failure', 'new reader', 'no rows']) {
+    const { get, setRows, setFollowId, refresh } = await mountConsole();
+    get('follow-latest').onclick();
+    const panel = get('follow-evidence');
+    panel.open = true;
+    if (reason === 'new reader') setFollowId('another');
+    else setRows(reason === 'no rows' ? [] : null);
+    await refresh();
+    assert.equal(panel.hidden, true);
+    assert.equal(panel.open, false);
+    assert.equal(get('follow-download').href, undefined);
+    for (const id of ['follow-selected-entry', 'follow-prior-entry', 'follow-evidence-note'])
+      assert.equal(get(id).textContent, '');
+  }
+});
+
 test('compares reported previous levels with adjacent saved evidence without inferring a change', async () => {
   const { get, calls, select, issued, updated, cancelled, setRows, refresh } = await mountConsole();
   const jump = get('follow-next-mismatch');
