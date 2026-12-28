@@ -2668,3 +2668,53 @@ test('visit each interrupted sequence once even when its first update reports no
   assert.equal(next.onclick, null);
   assert.ok(calls.every(method => method === 'GET'));
 });
+
+test('cycle changes only within the selected verified or interrupted sequence', async () => {
+  const { get, select, calls, refresh, setRows, setQueue, setUnlisted, issued, updated, cancelled } = await mountConsole();
+  const move = get('follow-sequence-change'), back = get('follow-return');
+  const rows = [
+    { ...issued, previousLevel: 2 },
+    { ...updated, previousLevel: 3 },
+    { ...updated, id: 'level', issuedAt: '2026-11-27T10:35:00Z', level: 4, previousLevel: 4 },
+    { ...updated, id: 'down', issuedAt: '2026-11-27T10:45:00Z', level: 3, previousLevel: 4 },
+    { ...cancelled, previousLevel: 3 },
+    { ...issued, id: 'new', issuedAt: '2026-11-27T11:05:00Z', previousLevel: 2 },
+  ];
+  setRows(rows);
+  setUnlisted(1);
+  setQueue({ pendingDownloads: 0, omissionTimes: [{ issuedAt: '2026-11-27T19:35:00+09:00', count: 1 }] });
+  await refresh();
+  assert.equal(move.hidden, true);
+  get('follow-rise').onclick();
+  const before = calls.length;
+  for (const n of [2, 1]) {
+    assert.equal(move.textContent, 'Next change in this sequence · bulletin ' + n);
+    move.onclick();
+    assert.equal(select.value, rows[n - 1].id);
+  }
+  back.onclick();
+  assert.equal(select.value, updated.id);
+  get('follow-interruption').onclick();
+  assert.equal(select.value, 'level');
+  for (const id of ['down', cancelled.id, 'down']) {
+    move.onclick();
+    assert.equal(select.value, id);
+    assert.equal(select.focused, true);
+  }
+  const stale = move.onclick;
+  get('follow-latest').onclick();
+  assert.equal(select.value, 'new');
+  assert.equal(move.hidden, true);
+  assert.equal(move.onclick, null);
+  stale();
+  assert.equal(select.value, 'new');
+  assert.equal(calls.length, before);
+  get('follow-interruption').onclick();
+  const old = move.onclick;
+  setRows(null);
+  await refresh();
+  old();
+  assert.equal(move.onclick, null);
+  assert.equal(move.textContent, '');
+  assert.ok(calls.every(method => method === 'GET'));
+});
