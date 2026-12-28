@@ -15,18 +15,24 @@ async function openConsole(reports, queue = {}) {
   const windHistory = { archiveId: 'original', areaCode: '460031', reports,
     pendingDownloads: 0, range: '2020-09-30', ...queue };
   const buttons = [];
-  let select, response, request;
+  let select, baseline, response, request;
   get('scen').append = group => { get('scen').group = group; };
   await runConsole({
     window: {}, document: {
       getElementById: get, querySelectorAll: () => [],
       createElement(tag) {
-        if (tag === 'select') return select = {
-          options: [],
-          add(option) { this.options.push(option); },
-          setAttribute(key, value) { this[key] = value; },
-          focus() { this.focused = true; },
-        };
+        if (tag === 'select') {
+          const field = {
+            options: [],
+            replaceChildren(...items) { this.options = items; },
+            add(option) { this.options.push(option); },
+            setAttribute(key, value) { this[key] = value; },
+            focus() { this.focused = true; },
+          };
+          if (select) baseline = field;
+          else select = field;
+          return field;
+        }
         const element = { append(...children) { this.children = children; } };
         if (tag === 'button') buttons.push(element);
         return element;
@@ -47,10 +53,10 @@ async function openConsole(reports, queue = {}) {
   };
   const compare = async (selected, earlier) => {
     response = [Response.json(selected), Response.json(earlier)];
-    button('Compare with previous saved forecast').onclick();
+    (button('Compare with previous saved forecast') || button('Compare with chosen earlier forecast')).onclick();
     await setImmediate();
   };
-  return { select, get, button, replay, compare, lastRequest: () => request };
+  return { select, baseline, get, button, replay, compare, lastRequest: () => request };
 }
 
 test('empty typhoon periods still distinguish outstanding retries from first downloads', async () => {
@@ -455,4 +461,53 @@ test('limits date choices to the actual overlap when the selected forecast start
   assert.equal(include.checked, false);
   assert.equal(day.children.length, 0);
   assert.equal(get('wind-differences').children.length, 0);
+});
+
+const oldest = { ...previous, source: 'first.xml', issuedAt: '2020-09-30T01:00:00Z',
+  serial: '12', sourceSha256: 'c'.repeat(64) };
+
+test('selects an earlier archived forecast, resets stale results and checks both documents', async () => {
+  const { select, baseline, get, compare, lastRequest } = await openConsole([
+    oldest, { ...previous, source: 'other.xml', eventId: 'B' }, previous, current,
+  ]);
+  select.value = current.source;
+  select.onchange();
+  assert.deepEqual(baseline.options.map(o => o.value), [previous.source, oldest.source]);
+  assert.equal(baseline.value, previous.source);
+  baseline.value = oldest.source;
+  baseline.onchange();
+  assert.equal(lastRequest(), undefined);
+  const latest = forecast(current, '2020-09-30T15:00:00+09:00', Array(40).fill(0));
+  const first = forecast(oldest, '2020-09-30T09:00:00+09:00', Array(40).fill(1));
+  await compare(latest, first);
+  assert.equal(lastRequest().bulletinId, oldest.source);
+  assert.match(get('wind-counts').textContent, /^38 of 38 shared/);
+  assert.ok(get('wind-baseline').textContent.includes(oldest.sourceSha256));
+  baseline.value = previous.source;
+  baseline.onchange();
+  assert.equal(get('wind-comparison').hidden, true);
+  assert.equal(get('wind-baseline').textContent, '');
+  assert.equal(lastRequest().bulletinId, oldest.source);
+  await compare(latest, first);
+  assert.match(get('status').textContent, /did not match/);
+  select.value = previous.source;
+  select.onchange();
+  assert.equal(baseline.value, oldest.source);
+  select.value = current.source;
+  select.onchange();
+  assert.equal(baseline.value, previous.source);
+});
+
+test('earlier choices stop at each intervening notice, storm change or ambiguous time', async () => {
+  for (const barrier of [{ infoType: '訂正' }, { infoType: '取消' }, { eventId: null },
+    { status: null }, { noticeOnly: true }, { storm: 'OTHER' }, { issuedAt: previous.issuedAt }]) {
+    const middle = { ...previous, source: 'middle.xml', issuedAt: '2020-09-30T02:00:00Z', ...barrier };
+    const { select, baseline, button, lastRequest } = await openConsole([oldest, middle, previous, current]);
+    select.value = current.source;
+    select.onchange();
+    assert.deepEqual(baseline.options.map(o => o.value), [previous.source]);
+    baseline.value = oldest.source;
+    button('Compare with previous saved forecast').onclick();
+    assert.equal(lastRequest(), undefined);
+  }
 });
