@@ -158,9 +158,12 @@
             <button id="follow-first" type="button" class="btn ghost" disabled>Select first bulletin on date</button>
           </div>
           <label for="follow-bulletin">Saved municipal bulletin</label>
-          <select id="follow-bulletin" aria-describedby="follow-position follow-difference follow-mismatch"></select>
+          <select id="follow-bulletin" aria-describedby="follow-position follow-difference follow-mismatch follow-unavailable"></select>
           <p id="follow-position" class="small muted" role="status"></p>
           <p id="follow-difference" class="small" hidden></p>
+          <p id="follow-unavailable" class="small" role="status" hidden></p>
+          <p id="follow-coverage" class="small muted" hidden></p>
+          <button id="follow-next-unknown" type="button" class="btn ghost" hidden></button>
           <p id="follow-mismatch" class="small" role="status" hidden></p>
           <details id="follow-evidence" class="source-checksums small" hidden>
             <summary>Compare saved bulletins</summary>
@@ -453,6 +456,11 @@ function showSavedDays(rows = []) {
   }
   $('follow-first').disabled = !multi || !day.value;
 }
+function compareSavedLevel(earlier, reported) {
+  return Number.isInteger(earlier) && Number.isInteger(reported)
+    ? previousLevelDiffers(earlier, reported) : null;
+}
+
 // Export only the two rows visible to this reader. Never copy request credentials,
 // archive paths, or an inferred level into a drill artifact.
 function showFollowEvidence(rows, index) {
@@ -476,8 +484,7 @@ function showFollowEvidence(rows, index) {
   }
   const bulletin = entry(rows[index]);
   const precedingBulletin = index > 0 ? entry(rows[index - 1]) : null;
-  const previousLevelMismatch = Number.isInteger(precedingBulletin?.level) && Number.isInteger(bulletin.previousLevel)
-    ? previousLevelDiffers(precedingBulletin.level, bulletin.previousLevel) : null;
+  const previousLevelMismatch = compareSavedLevel(precedingBulletin?.level, bulletin.previousLevel);
   selected.textContent = 'Selected · ' + describe(bulletin);
   prior.textContent = precedingBulletin ? 'Preceding · ' + describe(precedingBulletin)
     : 'No earlier saved bulletin in this period.';
@@ -506,6 +513,11 @@ function expireFollow() {
   $('follow-mismatch').textContent = '';
   $('follow-mismatch').hidden = true;
   showFollowEvidence([], -1);
+  $('follow-unavailable').textContent = '';
+  $('follow-unavailable').hidden = true;
+  $('follow-coverage').textContent = '';
+  $('follow-coverage').hidden = true;
+  $('follow-next-unknown').hidden = true;
   $('follow-next-mismatch').hidden = true;
   $('follow-choices').hidden = true;
   $('follow-refresh').hidden = true;
@@ -960,19 +972,42 @@ if (municipalFollow) {
 
   const mismatch = $('follow-mismatch');
   const nextMismatch = $('follow-next-mismatch');
+  const coverage = $('follow-coverage');
+  const nextUnknown = $('follow-next-unknown');
+  let unknown = [];
   let differences = [];
   function comparePreviousLevels() {
     differences = [];
+    unknown = [];
     // Only compare two supplied numbers. Never fill a missing previous level
     // from a neighbor, or treat a missing row as a cancellation.
     for (let i = 1; i < displayed.length; i++) {
       const earlier = displayed[i - 1].level;
       const reported = displayed[i].previousLevel;
-      if (previousLevelDiffers(earlier, reported))
-        differences.push(i + 1); // The selector has a placeholder at index zero.
+      const different = compareSavedLevel(earlier, reported);
+      // Index zero is the placeholder. The first report has no pair in this period.
+      if (different === null) unknown.push(i + 1);
+      else if (different) differences.push(i + 1);
     }
+    const pairs = displayed.length - 1;
+    coverage.hidden = pairs < 1;
+    coverage.textContent = pairs < 1 ? '' : 'Previous levels across adjacent saved reports · Matching ' +
+      (pairs - differences.length - unknown.length) + ' · Different ' + differences.length +
+      ' · Cannot compare ' + unknown.length;
   }
+  nextUnknown.onclick = () => {
+    if (followExpired || nextUnknown.hidden) return;
+    selectSaved(unknown.find(index => index > select.selectedIndex) ?? unknown[0]);
+  };
   function showMismatch(current) {
+    const unavailable = $('follow-unavailable');
+    unavailable.hidden = !unknown.includes(current);
+    unavailable.textContent = unavailable.hidden ? '' :
+      'The previous level cannot be checked. One or both reports lack a number for this comparison.';
+    nextUnknown.hidden = !unknown.length || (unknown.length === 1 && unknown[0] === current);
+    nextUnknown.textContent = unknown.length > 1
+      ? 'Next pair with missing level data (' + unknown.length + ' total)'
+      : 'Select pair with missing level data';
     const selected = differences.includes(current);
     mismatch.hidden = !selected;
     mismatch.textContent = selected
@@ -1092,7 +1127,7 @@ if (municipalFollow) {
       forget.hidden = !interrupted;
       invalidateReplay('The previous replay was cleared because the archive could not be read.');
       displayed = [];
-      differences = [];
+      comparePreviousLevels();
       showSavedDays();
       showOmissions();
       clearFollowComparison();
@@ -1141,7 +1176,7 @@ if (municipalFollow) {
     interrupted = undefined;
     forget.hidden = true;
     displayed = [];
-    differences = [];
+    comparePreviousLevels();
     showSavedDays();
     showOmissions();
     clearFollowComparison();

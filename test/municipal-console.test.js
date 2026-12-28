@@ -1892,3 +1892,61 @@ test('an absent previous level, read failure or reader change retires mismatch n
   }
   assert.deepEqual(calls, Array(10).fill('GET'));
 });
+
+test('follow coverage counts adjacent pairs once and visits unknowns without replay', async () => {
+  const { get, calls, select, issued, updated, cancelled, setRows, refresh } = await mountConsole();
+  const coverage = get('follow-coverage'), jump = get('follow-next-unknown');
+  assert.equal(coverage.hidden, true);
+  assert.equal(jump.hidden, true);
+  const rows = [
+    issued, updated, { ...cancelled, previousLevel: 4 },
+    { ...issued, id: 'restart', issuedAt: '2026-11-27T12:00:00Z', previousLevel: 2 },
+    { ...updated, id: 'last', issuedAt: '2026-11-27T13:00:00Z', previousLevel: 5 },
+  ];
+  setRows(rows);
+  await refresh();
+  assert.equal(coverage.hidden, false);
+  assert.match(coverage.textContent, /Matching 1 · Different 1 · Cannot compare 2/);
+  assert.match(jump.textContent, /2 total/);
+  get('s1').textContent = 'old preview';
+  for (const id of ['update', 'restart', 'update']) {
+    jump.onclick();
+    assert.equal(select.value, id);
+    assert.equal(select.focused, true);
+    assert.equal(get('s1').textContent, '');
+    const evidence = JSON.parse(decodeURIComponent(get('follow-download').href.split(',')[1]));
+    assert.match(get('follow-unavailable').textContent, /cannot be checked/);
+    assert.equal(evidence.previousLevelMismatch, null);
+    assert.equal(evidence.bulletin.id, id);
+    assert.equal(get('follow-mismatch').hidden, true);
+  }
+  setRows([issued, { ...updated, previousLevel: 3 }, ...rows.slice(2)]);
+  await refresh();
+  assert.match(coverage.textContent, /Matching 2 · Different 1 · Cannot compare 1/);
+  jump.onclick();
+  assert.equal(select.value, 'restart');
+  assert.equal(jump.hidden, true);
+  get('follow-next-mismatch').onclick();
+  assert.equal(select.value, 'last');
+  assert.equal(get('follow-unavailable').textContent, '');
+  assert.equal(jump.hidden, false);
+  assert(calls.every(method => method === 'GET'));
+});
+
+test('unknown pair navigation and coverage disappear with an invalid or shorter archive', async () => {
+  for (const reason of ['failed', 'expired', 'shorter', 'empty']) {
+    const { get, issued, updated, setRows, setFollowId, refresh } = await mountConsole();
+    setRows([issued, updated]);
+    await refresh();
+    const jump = get('follow-next-unknown');
+    assert.equal(jump.hidden, false);
+    if (reason === 'expired') setFollowId('new-reader');
+    else setRows(reason === 'failed' ? null : reason === 'empty' ? [] : [issued]);
+    await refresh();
+    assert.equal(get('follow-coverage').hidden, true);
+    assert.equal(get('follow-coverage').textContent, '');
+    assert.equal(jump.hidden, true);
+    jump.onclick();
+    assert.equal(get('follow-download').href, undefined);
+  }
+});
