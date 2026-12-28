@@ -162,6 +162,13 @@
           <p id="follow-position" class="small muted" role="status"></p>
           <p id="follow-difference" class="small" hidden></p>
           <p id="follow-mismatch" class="small" role="status" hidden></p>
+          <details id="follow-evidence" class="source-checksums small" hidden>
+            <summary>Compare saved bulletins</summary>
+            <p id="follow-selected-entry"></p>
+            <p id="follow-prior-entry"></p>
+            <div id="follow-evidence-note"></div>
+            <a id="follow-download" class="btn ghost" download="daiboju-drill.json">Download comparison (JSON)</a>
+          </details>
           <button id="follow-next-mismatch" type="button" class="btn ghost" hidden></button>
           <div id="follow-navigation" hidden>
             <button id="follow-previous" type="button" class="btn ghost" hidden>Previous bulletin</button>
@@ -446,6 +453,44 @@ function showSavedDays(rows = []) {
   }
   $('follow-first').disabled = !multi || !day.value;
 }
+// Export only the two rows visible to this reader. Never copy request credentials,
+// archive paths, or an inferred level into a drill artifact.
+function showFollowEvidence(rows, index) {
+  const panel = $('follow-evidence');
+  const selected = $('follow-selected-entry'), prior = $('follow-prior-entry');
+  const note = $('follow-evidence-note'), download = $('follow-download');
+  panel.hidden = !rows[index];
+  if (panel.hidden) {
+    panel.open = false;
+    selected.textContent = prior.textContent = note.textContent = '';
+    download.removeAttribute('href');
+    return;
+  }
+  function entry(row) {
+    return { ...followedIssue(row), previousLevel: row.previousLevel ?? null };
+  }
+  function describe(row) {
+    return exactJst(row.issuedAt) + ' · ' + row.status +
+      '\nLevel ' + (row.level ?? 'unavailable') + ' · reported previous level ' + (row.previousLevel ?? 'unavailable') +
+      '\nBulletin ID ' + row.id;
+  }
+  const bulletin = entry(rows[index]);
+  const precedingBulletin = index > 0 ? entry(rows[index - 1]) : null;
+  const previousLevelMismatch = Number.isInteger(precedingBulletin?.level) && Number.isInteger(bulletin.previousLevel)
+    ? previousLevelDiffers(precedingBulletin.level, bulletin.previousLevel) : null;
+  selected.textContent = 'Selected · ' + describe(bulletin);
+  prior.textContent = precedingBulletin ? 'Preceding · ' + describe(precedingBulletin)
+    : 'No earlier saved bulletin in this period.';
+  note.textContent = previousLevelMismatch === null ? 'Previous levels cannot be compared.'
+    : previousLevelMismatch ? 'Previous levels differ. The archive may be incomplete.'
+      : 'The reported previous level matches the preceding saved level.';
+  const { hazard, areaCode } = municipalFollow;
+  const evidence = { kind: 'municipal-drill-comparison', version: 1, hazard, areaCode, position: index + 1,
+    precedingBulletin, bulletin, previousLevelMismatch };
+  download.download = 'daiboju-drill-' + hazard + '-' + areaCode + '-' + (index + 1) + '.json';
+  download.href = 'data:application/json;charset=utf-8,' + encodeURIComponent(JSON.stringify(evidence, null, 2) + '\n');
+}
+
 let clearFollowComparison;
 function expireFollow() {
   followExpired = true;
@@ -460,6 +505,7 @@ function expireFollow() {
   $('follow-position').textContent = '';
   $('follow-mismatch').textContent = '';
   $('follow-mismatch').hidden = true;
+  showFollowEvidence([], -1);
   $('follow-next-mismatch').hidden = true;
   $('follow-choices').hidden = true;
   $('follow-refresh').hidden = true;
@@ -952,6 +998,7 @@ if (municipalFollow) {
     const current = select.selectedIndex;
     const newer = count - current;
     showMismatch(current);
+    showFollowEvidence(displayed, current - 1);
     previousButton.hidden = current <= 1;
     nextButton.hidden = current < 1 || newer < 1;
     previousChangeButton.hidden = changeIndex(-1) < 1;
