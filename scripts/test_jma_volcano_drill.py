@@ -68,6 +68,50 @@ class MunicipalVolcanoTests(unittest.TestCase):
 
 
 class VolcanoArchiveTests(unittest.TestCase):
+    def test_previous_codes_use_only_adjacent_same_volcano_records_and_preserve_missing_groups(self):
+        day = date(2020, 7, 31)
+        raw = KUSATSU.read_bytes()
+        later = raw.replace(b"T11:03:00+09:00", b"T03:03:00Z").replace(b"<Code>02</Code>", b"<Code>04</Code>")
+        unrelated = XML.read_bytes().replace(b"1438200", b"1042500").replace(
+            b"2020-05-22T13:26:00+09:00", b"2020-07-31T11:30:00+09:00")
+        docs = [("later", later), ("other", unrelated), ("first", raw)]
+        plain = municipal_volcano_history(docs, "1042500", day, day)
+        self.assertNotIn("previousCheck", plain["reports"][0])
+        result = municipal_volcano_history(iter(docs), "1042500", day, day, compare_previous=True)
+        first, other, last = result["reports"]
+        self.assertEqual(first["previousCheck"], {"state": "first_in_window"})
+        self.assertEqual(other["previousCheck"], {"state": "first_in_window"})
+        check = last["previousCheck"]
+        self.assertEqual(check["state"], "compared")
+        self.assertEqual(check["precedingReport"], {k: first[k] for k in ("source", "issuedAt", "sourceSha256")})
+        self.assertEqual(check["warning"], {"savedCode": "04", "reportedPreviousCode": "04", "matches": True})
+        self.assertEqual(check["response"], {"savedCode": "45", "reportedPreviousCode": "43", "matches": False})
+        self.assertFalse(check["volcano"]["matches"])
+        town = municipal_volcano_history(docs, "1042100", day, day, compare_previous=True)
+        check = town["reports"][-1]["previousCheck"]
+        self.assertEqual(check["warning"], {"savedCode": None, "reportedPreviousCode": None, "matches": None})
+        self.assertTrue(check["response"]["matches"])
+
+    def test_previous_codes_do_not_skip_over_omissions_source_only_records_or_ties(self):
+        day = date(2020, 7, 31)
+        raw = KUSATSU.read_bytes()
+        later = raw.replace(b"T11:03:00+09:00", b"T13:03:00+09:00")
+        middle = raw.replace(b"T11:03:00+09:00", b"T12:03:00+09:00")
+        for state, body in (
+            ("town_omitted", middle.replace(b"1042100", b"1042101")),
+            ("unverified_scope", middle.replace("<InfoType>発表".encode(), "<InfoType>訂正".encode())),
+            ("ambiguous_time", raw.replace(b"T11:03:00+09:00", b"T02:03:00Z")),
+        ):
+            with self.subTest(state=state):
+                docs = [("first", raw), ("middle", body), ("later", later)]
+                rows = municipal_volcano_history(docs, "1042100", day, day, compare_previous=True)["reports"]
+                self.assertEqual(rows[-1]["previousCheck"]["state"], state)
+                self.assertNotIn("response", rows[-1]["previousCheck"])
+                if state == "ambiguous_time":
+                    self.assertTrue(all(r["previousCheck"] == {"state": state} for r in rows))
+                else:
+                    self.assertEqual(rows[-1]["previousCheck"]["precedingReport"]["source"], "middle")
+
     def test_town_history_combines_exact_matches_and_separates_source_only_scope(self):
         raw = XML.read_bytes()
         # Simulate a second volcano reporting the same code. Keep source labels as recorded.
@@ -222,6 +266,10 @@ class VolcanoArchiveTests(unittest.TestCase):
             town = json.loads(subprocess.check_output(
                 [*args[:2], "volcano-town", str(path), "1438200", "2020-05-22"]))
             self.assertEqual(town["municipalityCode"], "1438200")
+            checked = json.loads(subprocess.check_output(
+                [*args[:2], "volcano-town", str(path), "1438200", "2020-05-22", "--compare-previous"]))
+            self.assertEqual(checked["reports"][0].pop("previousCheck"), {"state": "first_in_window"})
+            self.assertEqual(checked, town)
             self.assertEqual(town["reports"][0]["municipality"], result["reports"][0]["municipalities"][0])
             self.assertEqual(town["reports"][0]["sourceSha256"], result["reports"][0]["sourceSha256"])
             self.assertEqual(town["reports"][0]["volcanoCode"], "315")
