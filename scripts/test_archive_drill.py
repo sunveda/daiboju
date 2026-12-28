@@ -12,7 +12,7 @@ from datetime import date
 from pathlib import Path
 
 from archive_jma import (BASE, FEEDS, capture, drill_history, find_drill_changes, find_previous_mismatches, open_archive,
-                         weather_queue_snapshot)
+                         trace_municipal_updates, weather_queue_snapshot)
 from build_jma_rain_drill import PRODUCTS
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -23,6 +23,36 @@ DAY = date(2026, 11, 27)
 
 
 class ArchiveDrillTests(unittest.TestCase):
+    def test_update_trace_never_reconnects_across_a_gap_or_terminal_row(self):
+        def row(hour, status, before, level):
+            return {"issuedAt": f"2026-11-27T{hour:02d}:00:00+09:00", "id": str(hour),
+                    "status": status, "previousLevel": before, "level": level}
+
+        rows = [row(1, "継続", 3, 3), row(2, "発表", 3, 4), row(3, "継続", 4, 4),
+                row(4, "危険警報から注意報", 4, 2), row(5, "解除", 2, None),
+                row(6, "継続", 2, 2), row(7, "発表", 2, 3),
+                row(8, "発表警報・注意報はなし", None, None), row(9, "解除", 3, None)]
+        snapshot = {"bulletins": rows, "omissionTimes": []}
+        trace = trace_municipal_updates(snapshot)
+        self.assertEqual([r["issuanceId"] for r in trace], [None, "2", "2", "2", "2", None, "7", None, None])
+        self.assertEqual([r["reportedChange"] for r in trace],
+                         [None, "escalation", None, "downgrade", "cancellation", None, "escalation", None, "cancellation"])
+        for before, reason in ((None, "unknown_previous_level"), (3, "previous_level_mismatch")):
+            changed = [*rows[:2], {**rows[2], "previousLevel": before}, *rows[3:]]
+            trace = trace_municipal_updates({**snapshot, "bulletins": changed})
+            self.assertEqual(trace[2]["link"], reason)
+            self.assertIsNone(trace[2]["issuanceId"])
+            self.assertIsNone(trace[4]["issuanceId"])
+            self.assertEqual(trace[6]["issuanceId"], "7")
+        for utc in ("17:00:00", "17:59:59.999999", "18:00:00"):
+            omissions = [{"issuedAt": f"2026-11-26T{utc}Z", "count": 2}]
+            trace = trace_municipal_updates({**snapshot, "omissionTimes": omissions})
+            self.assertEqual(trace[2]["link"], "area_omitted")
+            self.assertIsNone(trace[4]["issuanceId"])
+            self.assertEqual(trace[4]["reportedChange"], "cancellation")
+        self.assertEqual(trace_municipal_updates({"bulletins": [], "omissionTimes": []}), [])
+
+
     def test_change_search_counts_areas_and_never_infers_changes_from_adjacent_rows(self):
         rows = [
             {"status": "発表", "previousLevel": None, "level": 2},
@@ -196,6 +226,19 @@ class ArchiveDrillTests(unittest.TestCase):
                 output = subprocess.check_output([sys.executable, ROOT / "scripts/archive_jma.py",
                     "drill-history", path, hazard, CODE, DAY.isoformat(), "2026-11-28"])
                 result = json.loads(output)
+                original = path.read_bytes()
+                traced = json.loads(subprocess.check_output([sys.executable, ROOT / "scripts/archive_jma.py",
+                    "drill-history", "--trace-updates", path, hazard, CODE, DAY.isoformat(), "2026-11-28"]))
+                self.assertEqual(path.read_bytes(), original)
+                trace = traced.pop("updateTrace")
+                self.assertEqual(traced.pop("omissionTimes"), [])
+                self.assertEqual(traced, result)
+                rows = result["bulletins"]
+                self.assertEqual([r["bulletinId"] for r in trace], [r["id"] for r in rows])
+                issued = [r["id"] for r in rows if r["status"] == "発表"]
+                self.assertEqual([r["issuanceId"] for r in trace if r["link"] == "issuance"], issued)
+                self.assertEqual(trace[-1], {"bulletinId": rows[-1]["id"], "issuanceId": issued[-1],
+                                             "link": "linked", "reportedChange": "cancellation"})
                 details = json.loads(subprocess.check_output([sys.executable, ROOT / "scripts/archive_jma.py",
                     "drill-history", "--omission-times", "--allow-empty", "--", path, hazard,
                     "0123456", DAY.isoformat(), "2026-11-28"]))

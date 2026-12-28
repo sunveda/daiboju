@@ -840,6 +840,18 @@ Choose **Select preceding bulletin** to inspect the immediately preceding entry 
 
 When replaying from a fixed or grouped municipal selector, the console includes `expectedIssue` with the selected municipality code and name, bulletin ID, issue time, status, current and previous levels, warning label, warning code and source checksum where supplied. If the same ID now has different evidence, the server returns 412 before building a drill. Only the server's bulletin can be replayed. The console also checks the returned bulletin before showing results. Reload and review the selection if it changed. Older API clients that omit `expectedIssue` still select by ID and, for grouped histories, area. Fixed histories reject an area override.
 
+### Trace municipal updates through a saved cancellation
+
+Run the offline inspector for one municipality and inclusive JST issue dates. Replace `rain` with `landslide` for the other product.
+
+```sh
+python3 scripts/archive_jma.py drill-history --trace-updates "$archive" rain 4720900 2026-11-27
+```
+
+The optional `updateTrace` has one row per saved bulletin in issue order. Match `bulletinId` and `issuanceId` to the original entries in `bulletins`. Each 発表 starts a new trace, including an escalation. Later reports can refer to that issuance only when each stated previous level matches the immediately preceding saved numeric level. An omission between or tied with those issue times breaks the link. Check `omissionTimes` for the affected intervals. A missing level or mismatch also ends the chain. An explicit 解除 can carry the last linked ID, then closes the trace. A no-warning entry clears it without implying cancellation.
+
+A null issuance ID leaves the relationship unknown. `reportedChange` still describes the bulletin's own evidence. An archive can be incomplete even with no pending downloads. This comparison of saved records does not establish current warning status, actual recipients or delivery. It never triggers either stage.
+
 ### Replay an archived municipal rain warning through cancellation
 
 In the drill console, choose **Replay archived JMA rain history · 名護市 (4720900)**. The 13 Okinawa Meteorological Observatory reports cover 27 November 2026 from 02:00 to 13:47 JST. Select the 02:00 issuance (level 3), the 02:54 escalation (level 4), the 10:19 downgrade (level 2 advisory), or the 13:47 cancellation. Each entry retains JMA’s exact status, previous level when supplied, issue time and report digest. Only new warnings at levels 3–5 produce stage previews. Continuing reports, downgrades and cancellations display the reported change with zero deliveries. [Initial bulletin](https://www.data.jma.go.jp/developer/xml/data/20261126170037_0_VPWW55_471000.xml) · [Escalation](https://www.data.jma.go.jp/developer/xml/data/20261126175439_0_VPWW55_471000.xml) · [Downgrade](https://www.data.jma.go.jp/developer/xml/data/20261127011929_0_VPWW55_471000.xml) · [Cancellation](https://www.data.jma.go.jp/developer/xml/data/20261127044733_0_VPWW55_471000.xml)
