@@ -37,8 +37,11 @@ export function municipalChoices(groups, wanted) {
   const choices = [];
   for (const { areas, bulletins } of groups) {
     // Keep the original report IDs and order. Areas sharing a timeline share its filtered rows.
-    const rows = wanted === 'all' ? bulletins : bulletins.filter(row => reportedChange(row) === wanted);
-    if (rows.length) for (const { code, name } of areas) choices.push({ code, name, rows });
+    const rows = wanted === 'all' ? bulletins : bulletins.filter(row => {
+      const change = reportedChange(row);
+      return wanted === 'any' ? change !== null : change === wanted;
+    });
+    if (rows.length) for (const { code, name } of areas) choices.push({ code, name, rows, timeline: bulletins });
   }
   return choices.sort((a, b) => a.code.localeCompare(b.code));
 }

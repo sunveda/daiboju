@@ -44,6 +44,7 @@ async function mountConsole(catalog = { scenarios: {} }) {
   const calls = [];
   await runConsole({
     window: {}, URL, location: { href: 'https://daiboju.test/demo' }, document: { getElementById: get, querySelectorAll: () => [], createElement: tag => tag === 'select' ? {
+      setAttribute(name, value) { this[name] = value; },
       options: [],
       replaceChildren() { this.options = []; this.value = ''; },
       add(item) { this.options.push(item); if (this.options.length === 1) this.value = item.value; },
@@ -96,7 +97,7 @@ test('reported change filters grouped areas and issues without replaying or infe
   const choose = (control, value) => { control.value = value; control.onchange(); };
   const values = control => Array.from(control.options, option => option.value);
   assert.equal(area.value, north.code);
-  assert.deepEqual(Array.from(filter.options, o => o.text), ['All bulletins (3)', 'Level rose (2)', 'Level fell (2)', 'Cancelled (2)']);
+  assert.deepEqual(Array.from(filter.options, o => o.text), ['All bulletins (3)', 'Any change (2)', 'Level rose (2)', 'Level fell (2)', 'Cancelled (2)']);
   const initial = calls.length;
   get('s1').textContent = 'previous result';
   choose(filter, 'escalation');
@@ -148,10 +149,10 @@ for (const hazard of ['rain', 'landslide']) {
     assert.equal(get('sample-municipality'), undefined);
     const initial = calls.length;
     const choose = value => { filter.value = value; filter.onchange(); };
-    const counts = hazard === 'rain' ? [13, 2, 1, 1] : [11, 1, 1, 1];
-    assert.deepEqual(Array.from(filter.options, o => o.text), ['All bulletins', 'Level rose', 'Level fell', 'Cancelled']
+    const counts = hazard === 'rain' ? [13, 4, 2, 1, 1] : [11, 3, 1, 1, 1];
+    assert.deepEqual(Array.from(filter.options, o => o.text), ['All bulletins', 'Any change', 'Level rose', 'Level fell', 'Cancelled']
       .map((label, i) => label + ' (' + counts[i] + ')'));
-    for (const [index, kind] of ['all', 'escalation', 'downgrade', 'cancellation'].entries()) {
+    for (const [index, kind] of ['all', 'any', 'escalation', 'downgrade', 'cancellation'].entries()) {
       choose(kind);
       assert.equal(issue.options.length, counts[index]);
     }
@@ -175,6 +176,49 @@ for (const hazard of ['rain', 'landslide']) {
     assert.match(get('bulletin-detail').textContent, /名護市 .*cancellation/);
   });
 }
+
+test('change context uses the preceding saved row for the selected area even when it is filtered out', async () => {
+  const north = { code: '1000001', name: 'North' };
+  const east = { code: '1000002', name: 'East' };
+  const row = (id, status, level, previousLevel) => ({
+    id, status, level, previousLevel, issuedAt: '2026-02-17T0' + id + ':00:00+09:00',
+  });
+  const rows = [
+    row('1', '発表', 3, 2),
+    row('2', '継続', 3, 3),
+    row('3', '警報から注意報', 2, null),
+    row('4', '発表', 4, 3),
+    row('5', '発表警報・注意報はなし', null, null),
+    row('6', '解除', null, 4),
+  ];
+  const { get, calls } = await mountConsole({
+    scenarios: { sample: 'Local exercise' },
+    municipalTimelines: { sample: [
+      { areas: [north], bulletins: rows },
+      { areas: [east], bulletins: [row('1', '継続', 3, null), rows[3]] },
+    ] },
+    bulletins: { sample: rows.map(r => ({ ...r, municipality: north })) },
+  });
+  const before = calls.length;
+  const change = (field, value) => { const el = get('sample-' + field); el.value = value; el.onchange(); };
+  const context = () => get('sample-context').textContent;
+  change('change', 'any');
+  assert.deepEqual(Array.from(get('sample-bulletin').options, o => o.value), ['1', '4', '6']);
+  assert.match(context(), /1 of 6.*No earlier/);
+  change('bulletin', '4');
+  assert.match(context(), /4 of 6.*03:00:00.*Level 2/);
+  assert.match(context(), /previous level 3.*incomplete/);
+  change('municipality', east.code);
+  assert.match(context(), /2 of 2.*01:00:00.*Level 3/);
+  assert.doesNotMatch(context(), /incomplete/);
+  change('municipality', north.code);
+  change('change', 'cancellation');
+  assert.match(context(), /6 of 6.*05:00:00.*No warning or advisory/);
+  assert.doesNotMatch(context(), /incomplete/);
+  change('change', 'all');
+  assert.equal(get('sample-bulletin').value, '6');
+  assert.equal(calls.length, before);
+});
 
 test('fixed issues within one minute keep distinct full timestamps', async () => {
   const rows = ['01', '30'].map(second => ({

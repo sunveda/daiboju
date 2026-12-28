@@ -747,6 +747,8 @@ For grouped municipal rain and landslide drills, **Reported change** filters bot
 
 In the fixed Nago rain and landslide histories, **Reported change** counts matching bulletins for the one municipality. There is no area selector. Switching back to **All bulletins** keeps the selected issue. Filtering alone never runs a replay.
 
+**Any change** combines rises, falls and explicit cancellations in issue order. The position below the menu always refers to the complete history for the selected municipality. The preceding bulletin comes from that history even when the filter hides it. A note flags a disagreement only when both the preceding level and the selected report’s previous level are numeric. A missing level stays unknown. Neither the filter nor the note changes replay eligibility.
+
 When replaying from a fixed or grouped municipal selector, the console includes `expectedIssue` with the selected municipality code and name, bulletin ID, issue time, status, current and previous levels, warning label, warning code and source checksum where supplied. If the same ID now has different evidence, the server returns 412 before building a drill. Only the server's bulletin can be replayed. The console also checks the returned bulletin before showing results. Reload and review the selection if it changed. Older API clients that omit `expectedIssue` still select by ID and, for grouped histories, area. Fixed histories reject an area override.
 
 ### Replay an archived municipal rain warning through cancellation
