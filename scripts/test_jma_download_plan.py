@@ -171,7 +171,9 @@ class PlanTests(unittest.TestCase):
         with self.db:
             self.db.execute('INSERT INTO entries VALUES(?,?,?,?)',
                             ('volcano', archive.VOLCANO_TITLE, 'private-only', 0))
-        identical = Page(self.run_command(*flags))
+        markup = self.run_command(*flags)
+        self.assertEqual(markup.count('New first · empty at start<br>Reserve · empty at start'), 3)
+        identical = Page(markup)
         self.assertEqual(identical.summaries, ['Selection rounds by product', 'Selection rounds by feed coverage',
                                                'Round 1 · Same selections'])
         self.assertEqual(identical.timings[0]['Same round'], 1)
@@ -206,6 +208,7 @@ class PlanTests(unittest.TestCase):
         flags = ['--compare-retries', '--limit', '2', '--rounds', '10']
         empty = json.loads(self.run_command(*flags))
         self.assertEqual(empty['rounds'], [])
+        self.assertEqual(list(empty['clearsByProduct'].values()), [{'newFirst': 0, 'reserve': 0}] * 4)
         self.assertEqual(empty['pending'], 0)
         self.assertEqual(list(empty['timingByCoverage']), ['weatherOnly', 'volcanoOnly', 'bothFeeds'])
         self.assertTrue(all(sum(group.values()) == 0 for group in empty['timingByCoverage'].values()))
@@ -232,6 +235,16 @@ class PlanTests(unittest.TestCase):
             'same': 3, 'newEarlier': 1, 'reserveEarlier': 0, 'newOnly': 0, 'reserveOnly': 0, 'neither': 0})
         self.assertEqual(report['timingByProduct'][volcano]['same'], 2)
         self.assertEqual(report['timingByProduct'][soil]['newEarlier'], 1)
+        self.assertEqual(report['clearsByProduct'], {
+            rain: {'newFirst': 1, 'reserve': 1}, soil: {'newFirst': 1, 'reserve': 2},
+            wind: {'newFirst': 1, 'reserve': 1}, volcano: {'newFirst': 1, 'reserve': 1}})
+        short = [*flags[:-1], '1']
+        self.assertEqual(json.loads(self.run_command(*short))['clearsByProduct'][soil],
+                         {'newFirst': 1, 'reserve': None})
+        html = self.run_command(*short, '--html')
+        self.assertIn('New first · round 1<br>Reserve · still pending', html)
+        self.assertEqual(html.count('New first · round 1<br>Reserve · round 1'), 3)
+        self.assertEqual(self.path.read_bytes(), before)
         first, second = report['rounds']
         self.assertFalse(first['sameSelections'])
         self.assertEqual(first['reserve'], {
@@ -263,6 +276,9 @@ class PlanTests(unittest.TestCase):
             args = [*flags, '--rounds', str(n)]
             data = json.loads(self.run_command(*args))
             groups = data['timingByCoverage']
+            if n == 1:
+                self.assertEqual(data['clearsByProduct'][soil], {'newFirst': None, 'reserve': 1})
+                self.assertEqual(data['clearsByProduct'][wind], {'newFirst': 1, 'reserve': None})
             self.assertEqual([sum(g.values()) for g in groups.values()], [2, 2, 2])
             for key, count in data['selectionTiming'].items():
                 self.assertEqual(sum(g[key] for g in groups.values()), count)

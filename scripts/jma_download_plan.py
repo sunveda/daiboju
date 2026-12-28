@@ -132,10 +132,24 @@ def comparison_report(new_first, reserved, limit, product_names, timing):
             rounds.append({"round": number, "sameSelections": selected_a == selected_b,
                            "newFirst": counts(counts_a, products_a),
                            "reserve": counts(counts_b, products_b)})
+    def clears(title, policy):
+        if not pending or not any(products[title].values()):
+            return 0
+        return next((step["round"] for step in rounds
+                     if step[policy]["remainingByProduct"][title] == 0), None)
+
     return {"limitPerFeed": limit, "pending": pending, "selectionTiming": total,
+            "clearsByProduct": {title: {policy: clears(title, policy) for policy in ("newFirst", "reserve")}
+                                for title in product_names},
             "timingByCoverage": coverage,
             "timingByProduct": {title: products[title] if pending else dict(total) for title in product_names},
             "rounds": rounds}
+
+
+def clearance_label(number):
+    if number is None:
+        return "still pending"
+    return f"round {number}" if number else "empty at start"
 
 
 def render_comparison(report, product_names):
@@ -160,9 +174,15 @@ def render_comparison(report, product_names):
                  'The counts cover the rounds shown. Each report counts once, even if it changes feeds.</p>')
     parts.append(timing_summary(total))
     parts.append('<details><summary>Selection rounds by product</summary>'
-                 '<p>Shared reports count once in each product they cover.</p>')
+                 '<p>Shared reports count once in each product they cover. Each product shows the first '
+                 'round that would empty its queue if every selected download succeeded. '
+                 'Still pending means the queue extends beyond the rounds shown.</p>')
     for title, name in product_names.items():
-        parts.append(f'<h3>{escape(name)}</h3>{timing_summary(products[title])}')
+        clears = report["clearsByProduct"][title]
+        parts.append(f'<h3>{escape(name)}</h3>'
+                     f'<p>New first · {clearance_label(clears["newFirst"])}<br>'
+                     f'Reserve · {clearance_label(clears["reserve"])}</p>'
+                     f'{timing_summary(products[title])}')
     parts.append('</details><details><summary>Selection rounds by feed coverage</summary>'
                  '<p>Each pending report counts once, based on which feeds listed it before the first round.</p>')
     for key, label in (("weatherOnly", "Weather only"), ("volcanoOnly", "Volcano only"),
