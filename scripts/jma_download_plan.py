@@ -116,7 +116,7 @@ def timing_summary(counts):
 
 def comparison_report(new_first, reserved, limit, product_names, timing):
     """Project only aggregate fields. Archive URLs stay inside the selection check."""
-    total, products = timing
+    total, products, coverage = timing
     pending = new_first[0]["total"]["pending"]
     rounds = []
 
@@ -133,6 +133,7 @@ def comparison_report(new_first, reserved, limit, product_names, timing):
                            "newFirst": counts(counts_a, products_a),
                            "reserve": counts(counts_b, products_b)})
     return {"limitPerFeed": limit, "pending": pending, "selectionTiming": total,
+            "timingByCoverage": coverage,
             "timingByProduct": {title: products[title] if pending else dict(total) for title in product_names},
             "rounds": rounds}
 
@@ -162,6 +163,11 @@ def render_comparison(report, product_names):
                  '<p>Shared reports count once in each product they cover.</p>')
     for title, name in product_names.items():
         parts.append(f'<h3>{escape(name)}</h3>{timing_summary(products[title])}')
+    parts.append('</details><details><summary>Selection rounds by feed coverage</summary>'
+                 '<p>Each pending report counts once, based on which feeds listed it before the first round.</p>')
+    for key, label in (("weatherOnly", "Weather only"), ("volcanoOnly", "Volcano only"),
+                       ("bothFeeds", "Both feeds")):
+        parts.append(f'<h3>{label}</h3>{timing_summary(report["timingByCoverage"][key])}')
     parts.append('</details><h2>Round by round</h2>')
     parts.append('<p>Selections differ when either feed picks different reports, regardless of order. '
                  'A finished plan shows zeros while the other continues.</p>')

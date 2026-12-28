@@ -364,6 +364,8 @@ The summary counts each pending URL once across both feeds. If both plans select
 
 Each round compares new downloads, retries and remaining distinct reports. The product counts can overlap. A round is marked different when either feed selects a different set of URLs, even if the counts match. A plan that finishes early shows zeros for subsequent rounds. The comparison requires a limit of at least two. Omit `--reserve-retry` because both policies are already included. This preview does not change collector settings.
 
+Open **Selection rounds by feed coverage** to separate weather-only reports, volcano-only reports and reports listed in both feeds. A report covering several weather products still counts once. A shared report stays in the same group when the plans pick it from different feeds. The three groups add up to each overall timing count, including reports outside the displayed rounds. The JSON field `timingByCoverage` uses `weatherOnly`, `volcanoOnly` and `bothFeeds` for these groups.
+
 For a machine-readable comparison, omit `--html`.
 
 ```sh

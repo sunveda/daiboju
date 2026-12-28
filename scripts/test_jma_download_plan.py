@@ -139,7 +139,8 @@ class PlanTests(unittest.TestCase):
         self.assertIn("default-src 'none'", markup)
         page = Page(markup)
         self.assertTrue(set(page.tags).isdisjoint({'a', 'script', 'link', 'form', 'img', 'iframe'}))
-        self.assertEqual(page.summaries, ['Selection rounds by product', 'Round 1 · Different selections',
+        self.assertEqual(page.summaries, ['Selection rounds by product', 'Selection rounds by feed coverage',
+                                          'Round 1 · Different selections',
                                           'Round 2 · Different selections'])
         # The shared report switches feeds in round one. Only the landslide report moves.
         self.assertEqual(page.timings[0], {'Earlier with New first': 1, 'Earlier with Reserve': 0, 'Same round': 3,
@@ -147,6 +148,8 @@ class PlanTests(unittest.TestCase):
         self.assertEqual(page.timings[2]['Earlier with New first'], 1)
         self.assertEqual(page.timings[3]['Same round'], 1)
         self.assertEqual(page.timings[4]['Same round'], 2)
+        self.assertEqual(page.timings[7]['Same round'], 1)
+        self.assertEqual(page.timings[5]['Earlier with New first'], 1)
         self.assertEqual(page.tables[0][1:], [['New downloads', '4', '2'], ['Retries', '0', '1'],
                                               ['Remaining', '0', '1']])
         self.assertEqual(page.tables[1][1:], [['Heavy rain', '0', '0'], ['Landslide', '0', '1'],
@@ -154,7 +157,7 @@ class PlanTests(unittest.TestCase):
         self.assertEqual(page.tables[2][1:], [['New downloads', '0', '1'], ['Retries', '0', '0'],
                                               ['Remaining', '0', '0']])
         short = Page(self.run_command(*flags))
-        self.assertEqual(len(short.summaries), 2)
+        self.assertEqual(len(short.summaries), 3)
         self.assertEqual(short.timings[0]['New first only'], 1)
         self.assertEqual(short.timings[0]['Earlier with New first'], 0)
         self.assertEqual(self.run_command('--limit', '2'), baseline)
@@ -169,7 +172,8 @@ class PlanTests(unittest.TestCase):
             self.db.execute('INSERT INTO entries VALUES(?,?,?,?)',
                             ('volcano', archive.VOLCANO_TITLE, 'private-only', 0))
         identical = Page(self.run_command(*flags))
-        self.assertEqual(identical.summaries, ['Selection rounds by product', 'Round 1 · Same selections'])
+        self.assertEqual(identical.summaries, ['Selection rounds by product', 'Selection rounds by feed coverage',
+                                               'Round 1 · Same selections'])
         self.assertEqual(identical.timings[0]['Same round'], 1)
         self.assertEqual(sum(identical.timings[0].values()), 1)
 
@@ -190,7 +194,7 @@ class PlanTests(unittest.TestCase):
         self.assertEqual(short.timings[1]['New first only'], 1)
         self.assertEqual(short.timings[2]['New first only'], 1)
         self.assertEqual(short.timings[3]['Neither plan'], 1)
-        self.assertEqual([sum(counts.values()) for counts in short.timings], [4, 3, 1, 1, 0])
+        self.assertEqual([sum(counts.values()) for counts in short.timings], [4, 3, 1, 1, 0, 4, 0, 0])
         full = Page(self.run_command(*flags, '--rounds', '2'))
         self.assertEqual(full.timings[0], {'Earlier with New first': 1, 'Earlier with Reserve': 1, 'Same round': 2,
                                            'New first only': 0, 'Reserve only': 0, 'Neither plan': 0})
@@ -203,6 +207,8 @@ class PlanTests(unittest.TestCase):
         empty = json.loads(self.run_command(*flags))
         self.assertEqual(empty['rounds'], [])
         self.assertEqual(empty['pending'], 0)
+        self.assertEqual(list(empty['timingByCoverage']), ['weatherOnly', 'volcanoOnly', 'bothFeeds'])
+        self.assertTrue(all(sum(group.values()) == 0 for group in empty['timingByCoverage'].values()))
         self.assertEqual(len(empty['timingByProduct']), 4)
         self.assertTrue(all(sum(counts.values()) == 0 for counts in empty['timingByProduct'].values()))
         rain, soil, wind = archive.HAZARD_TITLES['weather']
@@ -239,6 +245,32 @@ class PlanTests(unittest.TestCase):
             rows = page.tables[2 * (step['round'] - 1)][1:]
             for row, key in zip(rows, ['newDownloads', 'retries', 'remainingIfSaved']):
                 self.assertEqual(row[1:], [str(step[policy][key]) for policy in ('newFirst', 'reserve')])
+
+    def test_distinct_coverage_includes_shared_urls_outside_both_plans(self):
+        rain, soil, wind = archive.HAZARD_TITLES['weather']
+        volcano = archive.VOLCANO_TITLE
+        with self.db:
+            self.db.executemany('INSERT INTO entries VALUES(?,?,?,?)', [
+                ('weather', rain, 'private-one', 0), ('weather', soil, 'private-one', 0),
+                ('weather', wind, 'private-two', 0), ('weather', soil, 'private-retry', 4),
+                ('volcano', volcano, 'private-three', 0), ('volcano', volcano, 'private-four', 0),
+                ('volcano', volcano, 'private-retry', 0), ('weather', rain, 'private-later', 0),
+                ('volcano', volcano, 'private-later', 0),
+            ])
+        snapshot = self.path.read_bytes()
+        flags = ['--compare-retries', '--limit', '2']
+        for n in (1, 2):
+            args = [*flags, '--rounds', str(n)]
+            data = json.loads(self.run_command(*args))
+            groups = data['timingByCoverage']
+            self.assertEqual([sum(g.values()) for g in groups.values()], [2, 2, 2])
+            for key, count in data['selectionTiming'].items():
+                self.assertEqual(sum(g[key] for g in groups.values()), count)
+            self.assertEqual(groups['bothFeeds']['neither'], int(n == 1))
+            self.assertEqual(groups['bothFeeds']['reserveOnly' if n == 1 else 'reserveEarlier'], 1)
+            page = Page(self.run_command(*args, '--html'))
+            self.assertEqual(page.timings[-1]['Neither plan'], int(n == 1))
+        self.assertEqual(snapshot, self.path.read_bytes())
 
     def test_compare_requires_counts_only_and_a_mixed_batch_before_opening(self):
         for flags in [('--limit', '2', '--retry-times'), ('--limit', '2', '--show-products'),
