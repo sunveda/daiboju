@@ -21,7 +21,7 @@ from urllib.error import HTTPError
 from urllib.request import HTTPRedirectHandler, Request, build_opener
 
 from build_jma_rain_drill import PRODUCTS, project_histories
-from build_jma_typhoon_drill import TITLE as WIND_TITLE, forecast_areas, forecast_history, forecast_period
+from build_jma_typhoon_drill import TITLE as WIND_TITLE, forecast_areas, forecast_history, forecast_period, forecast_periods
 from build_jma_volcano_drill import (
     PRODUCT as VOLCANO_TITLE, municipal_volcano_history, volcano_codes, volcano_history,
 )
@@ -1095,7 +1095,9 @@ def main():
         wind.add_argument("database")
         if command == "typhoon-history":
             wind.add_argument("area", help="six-digit forecast area code")
-            wind.add_argument("--period-start", help="select one three-hour window by exact ISO start with UTC offset")
+            window = wind.add_mutually_exclusive_group()
+            window.add_argument("--list-periods", action="store_true", help="list three-hour forecast windows for this area")
+            window.add_argument("--period-start", help="select one three-hour window by exact ISO start with UTC offset")
         wind.add_argument("start", type=date.fromisoformat)
         wind.add_argument("end", type=date.fromisoformat, nargs="?")
     town = commands.add_parser("volcano-town", help="trace one municipality across archived volcanoes by JST issue date")
@@ -1241,8 +1243,12 @@ def main():
                     result = forecast_areas(docs, args.start, args.end or args.start)
                 else:
                     reports = forecast_history(docs, args.area, args.start, args.end or args.start)
-                    selection = (forecast_period(reports, args.period_start)
-                                 if args.period_start is not None else {"reports": reports})
+                    if args.list_periods:
+                        selection = forecast_periods(reports)
+                    elif args.period_start is not None:
+                        selection = forecast_period(reports, args.period_start)
+                    else:
+                        selection = {"reports": reports}
                     result = {"areaCode": args.area, **selection}
                 print(json.dumps({**result, "pendingDownloads": pending, "retryPending": retries,
                                   "oldestRetryAttemptJst": retry_time}, ensure_ascii=False))
