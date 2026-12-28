@@ -258,7 +258,7 @@
 </main>
 
 <script type="module">
-import { checkMunicipalTimeline, issueInstant, municipalChoices, previousLevelDiffers, sameMunicipalSelection } from './municipal-timeline.js';
+import { checkMunicipalTimeline, issueInstant, municipalChoices, previousLevelDiffers, sameMunicipalSelection, followedIssue, sameIssue, samePreviousIssue } from './municipal-timeline.js';
 
 const $ = (id) => document.getElementById(id);
 const API = window.DAIBOJU_API || '';
@@ -272,11 +272,6 @@ const { scenarios, bulletins = {}, municipalTimelines = {}, forecastAreas = {}, 
   $('status').textContent = `The Daiboju API is not reachable (${err.message}). Drills need a deployed API.`;
   return { scenarios: {} };
 });
-function sameIssue(expected, actual) {
-  return !!expected && !!actual && actual.id === expected.id && actual.issuedAt === expected.issuedAt &&
-    actual.status === expected.status && actual.level === expected.level &&
-    actual.previousLevel === expected.previousLevel;
-}
 // Local municipal drills have no subscriber audience. Accept a metadata-only
 // response or one complete pair of stages for the same drill before rendering.
 function completeMunicipalReplay({ ms, deliveries, events, previews, bulletin }) {
@@ -1013,8 +1008,11 @@ if (municipalFollow) {
         for (const row of rows) select.add(new Option(issueLabel(row), row.id));
         select.value = selected?.id ?? '';
       }
-      if (activeFollowedReplay && !rows.some(row => sameIssue(activeFollowedReplay.issue, row))) {
-        invalidateReplay('The previously selected bulletin is no longer available to replay.');
+      if (activeFollowedReplay) {
+        const index = rows.findIndex(row => sameIssue(activeFollowedReplay.issue, row));
+        if (index < 0) invalidateReplay('The previously selected bulletin is no longer available to replay.');
+        else if (!samePreviousIssue(activeFollowedReplay.previous, rows[index - 1]))
+          invalidateReplay('The preceding saved bulletin changed. Review the selection before replaying.');
       }
       displayed = rows;
       comparePreviousLevels();
@@ -1108,13 +1106,14 @@ if (municipalFollow) {
     $('status').textContent = message;
   }
   $('follow-replay').onclick = () => {
-    const issue = displayed.find(row => row.id === select.value);
-    if (!issue) { select.focus(); return; }
-    const { id, issuedAt, status, level, previousLevel } = issue;
+    const index = displayed.findIndex(row => row.id === select.value);
+    if (index < 0) { select.focus(); return; }
+    const issue = followedIssue(displayed[index]);
+    const previous = index ? followedIssue(displayed[index - 1]) : null;
     run('jma-follow-municipality', $('follow-replay'), {
-      bulletinId: id, followId: municipalFollow.followId,
-      expectedIssue: { id, issuedAt, status, level, previousLevel },
-    }, { issue, discardReplay });
+      bulletinId: issue.id, followId: municipalFollow.followId,
+      expectedIssue: issue, expectedPrevious: previous,
+    }, { issue, previous, discardReplay });
   };
   refresh();
   let paused = false;

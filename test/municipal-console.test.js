@@ -489,7 +489,7 @@ test('only displays a replay that matches the selected saved bulletin and munici
   }
   assert.equal(requests.length, replies.length);
   for (const body of requests) assert.deepEqual(body, {
-    scenario: 'jma-follow-municipality', bulletinId: 'a', followId: 'original', expectedIssue: issued,
+    scenario: 'jma-follow-municipality', bulletinId: 'a', followId: 'original', expectedIssue: issued, expectedPrevious: null,
   });
   get('follow-latest').onclick();
   setReplay(() => valid);
@@ -503,6 +503,42 @@ test('only displays a replay that matches the selected saved bulletin and munici
   await refresh();
   assert.equal(get('bulletin-detail').hidden, true);
   assert.equal(calls.filter(method => method === 'POST').length, replies.length + 1);
+});
+
+test('a late preceding bulletin retires a pending replay but keeps the current selection', async () => {
+  const { get, select, issued, updated, cancelled, setReplay, refresh, setRows } = await mountConsole();
+  const end = { ...cancelled, previousLevel: 4 };
+  setRows([issued, end]);
+  await refresh();
+  get('follow-latest').onclick();
+  assert.equal(get('follow-mismatch').hidden, false);
+  let resolve, sent;
+  const delayed = new Promise(done => { resolve = done; });
+  setReplay(request => { sent = request; return delayed; });
+  get('follow-replay').onclick();
+  assert.deepEqual(sent.expectedPrevious, issued);
+  setRows([issued, updated, end]);
+  await refresh();
+  assert.equal(select.value, end.id);
+  assert.equal(get('follow-mismatch').hidden, true);
+  const reply = { ok: true, ms: 1, events: [], deliveries: [], previews: [],
+    bulletin: { ...end, municipality: { code: '4720900', name: 'Sample' } } };
+  resolve(reply);
+  await setImmediate();
+  assert.equal(get('bulletin-detail').hidden, true);
+  assert.match(get('status').textContent, /preceding saved bulletin changed/);
+  setReplay(request => { sent = request; return reply; });
+  get('follow-replay').onclick();
+  await setImmediate();
+  assert.deepEqual(sent.expectedPrevious, updated);
+  assert.equal(get('bulletin-detail').hidden, false);
+  // An unrelated earlier addition cannot invalidate the reviewed pair.
+  setRows([{ ...issued, id: 'older', issuedAt: '2026-11-27T09:00:00Z' }, issued, updated, end]);
+  await refresh();
+  assert.equal(get('bulletin-detail').hidden, false);
+  setRows([issued, { ...updated, level: 2 }, end]);
+  await refresh();
+  assert.equal(get('bulletin-detail').hidden, true);
 });
 
 test('a refresh invalidates a pending replay when the issue changes or becomes ambiguous', async () => {

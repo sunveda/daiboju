@@ -1049,6 +1049,38 @@ test('municipal replay requires the selected snapshot fields before building any
 });
 
 for (const hazard of ['rain', 'landslide']) {
+  test(`a followed ${hazard} replay rechecks the immediate predecessor before building a drill`, async t => {
+    const local = await import(`../api/drill.js?late-neighbor-${hazard}`);
+    const { default: history } = await import(`../api/_lib/jma-nago-${hazard}-history.json`, { with: { type: 'json' } });
+    const [first, middle, last] = history.bulletins;
+    let bulletins = [first, last];
+    local.configureMunicipalFollow(hazard, history.municipality.code, async () => ({
+      history: { ...history, bulletins }, start: '2026-11-27', end: '2026-11-28',
+    }));
+    const { followId, bulletins: [prior, expectedIssue] } =
+      await (await local.GET(get('/api/drill?follow=municipal'))).json();
+    const replay = expectedPrevious => local.POST(post('/api/drill', {
+      scenario: 'jma-follow-municipality', secret: 'drill-secret', bulletinId: last.id,
+      followId, expectedIssue, expectedPrevious,
+    }));
+    const writes = t.mock.method(_memoryStore, 'set', async () => { throw Error('Unexpected drill write'); });
+    for (const bad of [null, [], {}, { ...prior, id: 'wrong' }, { ...prior, level: 5 },
+      { ...prior, issuedAt: last.issuedAt }, { ...prior, status: '解除' }, { ...prior, previousLevel: 99 }])
+      assert.equal((await replay(bad)).status, 412);
+    bulletins = [first, middle, last];
+    assert.equal((await replay(prior)).status, 412);
+    bulletins = [last];
+    assert.equal((await replay(prior)).status, 412);
+    assert.equal(writes.mock.callCount(), 0);
+    writes.mock.restore();
+    assert.equal((await replay(null)).status, 200);
+    bulletins = [first, last];
+    assert.equal((await replay(null)).status, 412);
+    const current = await replay(prior);
+    assert.equal(current.status, 200);
+    assert.deepEqual((await current.json()).deliveries, []);
+  });
+
   test(`a fresh ${hazard} replay rejects an ambiguous archive before selecting the first match`, async (t) => {
     const local = await import(`../api/drill.js?municipal-ambiguity-${hazard}`);
     const { default: history } = await import(`../api/_lib/jma-nago-${hazard}-history.json`, { with: { type: 'json' } });
