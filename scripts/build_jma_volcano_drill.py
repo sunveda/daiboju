@@ -152,6 +152,33 @@ def volcano_codes(documents, start, end):
     } for code, group in sorted(groups.items())]
 
 
+def municipal_volcano_history(documents, municipality, start, end):
+    """Trace exact municipal entries across volcanoes, keeping uncertain scope separate."""
+    if not re.fullmatch(r"[0-9]{7}", municipality):
+        raise ValueError("Expected a seven-digit JMA municipality code")
+    matches, unknown = [], []
+    omitted = 0
+    for instant, source, code, row in _archived_bulletins(documents, start, end):
+        towns = row.pop("municipalities")
+        row["volcanoCode"] = code
+        if "projectionNote" in row:
+            # An unsupported revision might concern this town. Never infer its scope.
+            unknown.append((instant, source, row))
+            continue
+        town = next((item for item in towns if item["code"] == municipality), None)
+        if town is None:
+            omitted += 1
+            continue
+        row["municipality"] = town
+        matches.append((instant, source, row))
+
+    def ordered(items):
+        return [row for _, _, row in sorted(items, key=lambda item: item[:2])]
+
+    return {"municipalityCode": municipality, "reports": ordered(matches),
+            "unverifiedScope": ordered(unknown), "otherReports": omitted}
+
+
 def _archived_bulletins(documents, start, end, code=None):
     if end < start:
         raise ValueError("End date precedes start date")
