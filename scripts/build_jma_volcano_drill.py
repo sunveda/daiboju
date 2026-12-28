@@ -123,9 +123,38 @@ def project_municipalities(root, report, digest):
 def volcano_history(documents, code, start, end):
     if not re.fullmatch(r"[0-9]{3}", code):
         raise ValueError("Expected a three-digit JMA volcano code")
+    rows = _archived_bulletins(documents, start, end, code)
+    return [row for _, _, _, row in sorted(rows, key=lambda item: item[:2])]
+
+
+def volcano_codes(documents, start, end):
+    """Index report identities without inferring a current hazard or filling missing details."""
+    groups = {}
+    for instant, source, code, row in _archived_bulletins(documents, start, end):
+        position = (instant, source, row["issuedAt"])
+        group = groups.setdefault(code, {
+            "first": position, "last": position, "names": set(), "towns": set(),
+            "reports": 0, "sourceOnly": 0,
+        })
+        group["reports"] += 1
+        group["first"] = min(group["first"], position)
+        group["last"] = max(group["last"], position)
+        if "volcano" in row:
+            group["names"].add(row["volcano"]["area"])
+            group["towns"].update(item["code"] for item in row["municipalities"])
+        else:
+            group["sourceOnly"] += 1
+    return [{
+        "volcanoCode": code, "names": sorted(group["names"]),
+        "firstIssuedAt": group["first"][2], "lastIssuedAt": group["last"][2],
+        "reports": group["reports"], "sourceOnly": group["sourceOnly"],
+        "distinctMunicipalities": len(group["towns"]),
+    } for code, group in sorted(groups.items())]
+
+
+def _archived_bulletins(documents, start, end, code=None):
     if end < start:
         raise ValueError("End date precedes start date")
-    rows = []
     for source, xml in documents:
         try:
             root = parse_xml(xml)
@@ -143,7 +172,7 @@ def volcano_history(documents, code, start, end):
             volcano_id = head.findtext(HEAD + "EventID") or ""
             if not re.fullmatch(r"[0-9]{3}", volcano_id):
                 raise ValueError("Expected a volcano code in EventID")
-            if volcano_id != code:
+            if code is not None and volcano_id != code:
                 continue
             row = {
                 "source": source, "sourceSha256": hashlib.sha256(xml).hexdigest(),
@@ -160,10 +189,9 @@ def volcano_history(documents, code, start, end):
                     row.update(projection)
             else:
                 row["projectionNote"] = "Source record only for this report type or version."
-            rows.append((instant, source, row))
+            yield instant, source, volcano_id, row
         except (ValueError, OverflowError, ET.ParseError) as exc:
             raise ValueError(f"{source}: {exc}") from exc
-    return [row for _, _, row in sorted(rows, key=lambda item: item[:2])]
 
 
 def build_sample(xml):

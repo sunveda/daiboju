@@ -22,7 +22,7 @@ from urllib.request import HTTPRedirectHandler, Request, build_opener
 
 from build_jma_rain_drill import PRODUCTS, project_histories
 from build_jma_typhoon_drill import TITLE as WIND_TITLE, forecast_areas, forecast_history
-from build_jma_volcano_drill import PRODUCT as VOLCANO_TITLE, volcano_history
+from build_jma_volcano_drill import PRODUCT as VOLCANO_TITLE, volcano_codes, volcano_history
 from jma_download_plan import comparison_report, render_comparison, render_plan
 from jma_exercise_timelines import group_timelines
 from jma_weather_flashes import PRODUCTS as FLASH_PRODUCTS, weather_flash_history
@@ -1094,6 +1094,10 @@ def main():
             wind.add_argument("area", help="six-digit forecast area code")
         wind.add_argument("start", type=date.fromisoformat)
         wind.add_argument("end", type=date.fromisoformat, nargs="?")
+    codes = commands.add_parser("volcano-codes", help="find archived volcano codes by JST issue date")
+    codes.add_argument("database")
+    codes.add_argument("start", type=date.fromisoformat)
+    codes.add_argument("end", type=date.fromisoformat, nargs="?")
     volcano = commands.add_parser("volcano-history", help="inspect volcanic reports by volcano code and JST issue date")
     volcano.add_argument("database")
     volcano.add_argument("volcano_code", help="three-digit JMA volcano code")
@@ -1157,7 +1161,7 @@ def main():
         print(json.dumps(result, ensure_ascii=False))
         return int(bool(result["errors"]))
     if args.command in ("backup", "verify", "pending", "pending-hazards", "inventory", "read", "list", "municipal-history",
-                        "drill-history", "drill-areas", "volcano-history", "weather-flashes", "typhoon-history", "typhoon-areas"):
+                        "drill-history", "drill-areas", "volcano-codes", "volcano-history", "weather-flashes", "typhoon-history", "typhoon-areas"):
         with closing(
             sqlite3.connect(
                 Path(args.database).resolve().as_uri() + "?mode=ro", uri=True
@@ -1203,12 +1207,16 @@ def main():
                 report = archive_inventory(db, feed_versions=args.feed_versions, retry_times=args.retry_times)
                 print(json.dumps(report, ensure_ascii=False, indent=2))
                 return 0
-            if args.command == "volcano-history":
+            if args.command in ("volcano-codes", "volcano-history"):
                 docs, pending, retries, oldest = product_queue_snapshot(db, "volcano", VOLCANO_TITLE)
                 end = args.end or args.start
-                rows = volcano_history(docs, args.volcano_code, args.start, end)
-                print(json.dumps({"volcanoCode": args.volcano_code, "start": args.start.isoformat(),
-                                  "end": end.isoformat(), "reports": rows, "pendingDownloads": pending,
+                if args.command == "volcano-codes":
+                    result = {"volcanoes": volcano_codes(docs, args.start, end)}
+                else:
+                    result = {"volcanoCode": args.volcano_code,
+                              "reports": volcano_history(docs, args.volcano_code, args.start, end)}
+                print(json.dumps({**result, "start": args.start.isoformat(),
+                                  "end": end.isoformat(), "pendingDownloads": pending,
                                   "retryPending": retries, "oldestRetryAttemptJst": history_retry_time(oldest)},
                                  ensure_ascii=False, indent=2))
                 return 0

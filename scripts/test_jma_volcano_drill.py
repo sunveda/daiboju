@@ -9,7 +9,7 @@ from datetime import date
 from pathlib import Path
 
 from archive_jma import open_archive, product_queue_snapshot
-from build_jma_volcano_drill import build_sample, project_bulletin, volcano_history
+from build_jma_volcano_drill import build_sample, project_bulletin, volcano_codes, volcano_history
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -68,6 +68,43 @@ class MunicipalVolcanoTests(unittest.TestCase):
 
 
 class VolcanoArchiveTests(unittest.TestCase):
+    def test_discovery_groups_by_event_id_across_offsets_and_reuses_history_selection(self):
+        raw = XML.read_bytes()
+        midnight = raw.replace(b"2020-05-22T13:26:00+09:00", b"2020-05-21T15:00:00Z")
+        revision = raw.replace("<InfoType>発表".encode(), "<InfoType>訂正".encode())
+        docs = [("later", KUSATSU.read_bytes()), ("a", raw), ("early", midnight),
+                ("b", revision), ("old", midnight.replace(b"T15:00:", b"T14:59:")),
+                ("test", raw.replace("通常".encode(), "訓練".encode()))]
+        start, end = date(2020, 5, 22), date(2020, 7, 31)
+        rows = volcano_codes(iter(docs), start, end)
+        self.assertEqual([row["volcanoCode"] for row in rows], ["315", "350"])
+        self.assertEqual(rows[0], {
+            "volcanoCode": "315", "names": ["箱根山"], "reports": 3, "sourceOnly": 1,
+            "firstIssuedAt": "2020-05-21T15:00:00Z", "lastIssuedAt": "2020-05-22T13:26:00+09:00",
+            "distinctMunicipalities": 1,
+        })
+        self.assertEqual(rows[1]["distinctMunicipalities"], 3)
+        for row in rows:
+            history = volcano_history(docs, row["volcanoCode"], start, end)
+            self.assertEqual(row["reports"], len(history))
+            self.assertEqual(row["lastIssuedAt"], history[-1]["issuedAt"])
+        self.assertEqual(volcano_codes(docs, start, start), rows[:1])
+        self.assertEqual(volcano_codes(docs, date(2020, 6, 1), date(2020, 6, 1)), [])
+
+    def test_discovery_keeps_source_only_codes_and_rejects_ambiguous_identity(self):
+        day = date(2020, 5, 22)
+        raw = XML.read_bytes()
+        cancel = raw.replace("<InfoType>発表".encode(), "<InfoType>取消".encode())
+        other = raw.replace(b"<EventID>315", b"<EventID>007")
+        rows = volcano_codes([("cancel", cancel), ("mismatch", other)], day, day)
+        self.assertEqual([r["volcanoCode"] for r in rows], ["007", "315"])
+        for row in rows:
+            self.assertEqual((row["names"], row["sourceOnly"], row["distinctMunicipalities"]), ([], 1, 0))
+        with self.assertRaisesRegex(ValueError, "bad.xml"):
+            volcano_codes([("ok", raw), ("bad.xml", raw.replace(b"<EventID>315", b"<EventID>"))], day, day)
+        with self.assertRaisesRegex(ValueError, "precedes"):
+            volcano_codes([], day, date(2020, 5, 21))
+
     def test_issue_date_scope_pending_and_source_only_revisions(self):
         raw = XML.read_bytes().replace(b"2020-05-22T13:26:00+09:00", b"2020-05-21T15:00:00Z")
         cancel = raw.replace("<InfoType>発表".encode(), "<InfoType>取消".encode())
@@ -135,6 +172,11 @@ class VolcanoArchiveTests(unittest.TestCase):
             result = json.loads(subprocess.check_output(args))
             self.assertEqual(result["start"], result["end"])
             self.assertEqual(result["volcanoCode"], "315")
+            index = json.loads(subprocess.check_output(
+                [*args[:2], "volcano-codes", str(path), "2020-05-22"]))
+            self.assertEqual([item["volcanoCode"] for item in index["volcanoes"]], ["315"])
+            for field in ("start", "end", "pendingDownloads", "retryPending", "oldestRetryAttemptJst"):
+                self.assertEqual(index[field], result[field])
             self.assertEqual([r["source"] for r in result["reports"]], ["first"])
             self.assertEqual((result["pendingDownloads"], result["retryPending"]), (2, 1))
             self.assertEqual(result["oldestRetryAttemptJst"], "1970-01-01T09:01:00.000+09:00")
