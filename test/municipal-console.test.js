@@ -2580,3 +2580,55 @@ test('return once from an issuance or break without restoring stale comparison e
   assert.equal(back.onclick, null);
   assert.ok(calls.every(method => method === 'GET'));
 });
+
+test('cycle unlinked changes using the full sequence and current omission evidence', async () => {
+  const { get, select, calls, refresh, setRows, setQueue, setUnlisted, issued, updated, cancelled } = await mountConsole();
+  const note = get('follow-trace-counts'), next = get('follow-unlinked');
+  const rows = [
+    { ...issued, previousLevel: 2 },
+    { ...updated, id: 'equal', issuedAt: '2026-11-27T10:15:00Z', previousLevel: 3, level: 3 },
+    { ...updated, previousLevel: 3 },
+    { ...cancelled, previousLevel: 4 },
+  ];
+  setRows(rows);
+  setQueue({ pendingDownloads: 0, omissionTimes: [] });
+  await refresh();
+  assert.match(note.textContent, /saved issuance 3.*verified issuance 0/);
+  assert.equal(next.hidden, true);
+  assert.equal(next.onclick, null);
+  const totals = get('follow-movement-counts').textContent;
+  setUnlisted(1);
+  setQueue({ pendingDownloads: 0, omissionTimes: [{ issuedAt: '2026-11-27T19:10:00+09:00', count: 1 }] });
+  await refresh();
+  assert.equal(next.hidden, false);
+  assert.equal(get('follow-movement-counts').textContent, totals);
+  assert.match(note.textContent, /saved issuance 1.*verified issuance 2/);
+  const before = calls.length;
+  next.onclick();
+  assert.equal(select.value, updated.id);
+  assert.equal(get('follow-evidence').open, true);
+  assert.match(get('follow-origin').textContent, /bulletin 2.*between bulletins 1 and 2/);
+  next.onclick();
+  assert.equal(select.value, cancelled.id);
+  next.onclick();
+  assert.equal(select.value, updated.id);
+  assert.equal(select.focused, true);
+  assert.equal(calls.length, before);
+  const stale = next.onclick;
+  setUnlisted(0);
+  setQueue({ pendingDownloads: 0, omissionTimes: [] });
+  await refresh();
+  stale();
+  assert.equal(select.value, updated.id);
+  assert.equal(next.onclick, null);
+  setRows([rows[1], rows[3]]);
+  await refresh();
+  assert.match(note.textContent, /saved issuance 0.*verified issuance 1/);
+  next.onclick();
+  assert.equal(select.value, cancelled.id);
+  setRows(null);
+  await refresh();
+  assert.equal(next.onclick, null);
+  assert.equal(note.textContent, '');
+  assert.ok(calls.every(method => method === 'GET'));
+});
