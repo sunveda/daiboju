@@ -121,6 +121,7 @@
               <label for="volcano-match">Matching reports for this municipality (JST)</label>
               <select id="volcano-match" aria-describedby="volcano-match-detail"></select>
               <p id="volcano-match-detail" class="small muted" role="status"></p>
+              <button id="volcano-next-group" type="button" class="btn ghost" aria-describedby="volcano-match-detail" disabled hidden>Select next group match</button>
               <button id="volcano-go" type="button" class="btn ghost" disabled>Go to selected match</button>
             </div>
             <button id="volcano-endpoints" type="button" class="btn ghost" disabled hidden>Set first and last matches for comparison</button>
@@ -739,10 +740,10 @@ if (volcanoHistory) {
       }
     }
     const town = $('volcano-town'), jump = $('volcano-jump'), last = $('volcano-last');
+    const groupFilter = $('volcano-groups'), nextGroup = $('volcano-next-group');
     if (reports.length > 1 && byTown.size) {
       $('volcano-index').hidden = false;
       const search = $('volcano-search'), frequency = $('volcano-frequency');
-      const groupFilter = $('volcano-groups');
       groupFilter.replaceChildren(new Option('Any groups', ''), ...groupLabels.map(label => new Option(label, label)));
       const codes = [...byTown.keys()].sort();
       const normalize = value => value.normalize('NFKC').trim().toLowerCase();
@@ -810,6 +811,20 @@ if (volcanoHistory) {
       const recorded = reports[index].areas.find(row => row.code === entry.first.code);
       if (recorded) return { index, recorded };
     }
+    function groupMatches(entry) {
+      if (!groupFilter.value || !entry || entry !== indexedTown || entry.indices.length < 2) return [];
+      return entry.indices.filter(i => entry.groups.get(i) === groupFilter.value);
+    }
+    nextGroup.onclick = () => {
+      const entry = byTown.get(town.value);
+      const matches = groupMatches(entry);
+      if (!matches.length) return;
+      const current = selectedMatch(entry);
+      if (matchList.selectedIndex !== 0 && !current) return;
+      const target = matches.find(i => !current || i > current.index) ?? matches[0];
+      matchList.selectedIndex = entry.indices.indexOf(target) + 1;
+      syncMatches(entry);
+    };
     function syncMatches(entry) {
       // Keep a pending choice when an inspection finishes. Rebuild on town changes only.
       if (indexedTown !== entry) {
@@ -823,12 +838,19 @@ if (volcanoHistory) {
       }
       $('volcano-matches').hidden = matchList.disabled = !entry || entry.indices.length < 2;
       const chosen = selectedMatch(entry);
+      const matches = groupMatches(entry);
+      nextGroup.hidden = nextGroup.disabled = !matches.length;
+      nextGroup.textContent = (matches.length > 1 ? 'Select next group match' : 'Select group match')
+        + (matches.length ? ' · ' + groupFilter.value : '');
       go.disabled = !chosen;
       // Native options can truncate the recorded name and source on narrow screens.
       matchDetail.textContent = chosen
         ? 'Pending selection · ' + reportLabels[chosen.index] + ' · '
           + chosen.recorded.name + ' (' + chosen.recorded.code + ') · ' + groupLabel(chosen.recorded)
         : '';
+      if (chosen && matches.includes(chosen.index)) {
+        matchDetail.textContent += ' · Group match ' + (matches.indexOf(chosen.index) + 1) + ' of ' + matches.length;
+      }
     }
     matchList.onchange = () => syncMatches(byTown.get(town.value));
     let before, after;
