@@ -47,6 +47,45 @@ class ArchiveDrillTests(unittest.TestCase):
                 {"areas": ["A", "B"], "matches": [{"change": "cancellation", "bulletin": cancelled}]},
             ])
 
+    def test_change_context_uses_unfiltered_neighbors_and_resets_at_each_area_group(self):
+        first = {"status": "発表", "previousLevel": 2, "level": 3}
+        same = {"status": "継続", "previousLevel": 4, "level": 4, "sourceSha256": "a" * 64}
+        reduced = {"status": "発表", "previousLevel": 3, "level": 2}
+        cancelled = {"status": "解除", "previousLevel": 2, "level": None}
+        unknown = {"status": "継続", "previousLevel": None, "level": None}
+        snapshot = {"municipalTimelines": [
+            {"areas": ["A", "B"], "bulletins": [first, same, reduced, cancelled, unknown, reduced]},
+            {"areas": ["C"], "bulletins": [cancelled]},
+        ], "pendingDownloads": 5, "retryPending": 2, "oldestRetryAttemptMs": 123}
+        before = json.dumps(snapshot)
+        result = find_drill_changes(snapshot, "any", with_previous=True)
+        a, c = result["matchingTimelines"]
+        self.assertEqual([(m["position"], m["precedingBulletin"], m["previousLevelMismatch"])
+                          for m in a["matches"]], [
+            (1, None, None), (3, same, True), (4, reduced, False), (6, unknown, None),
+        ])
+        self.assertEqual(c["matches"], [{"change": "cancellation", "position": 1,
+                                         "precedingBulletin": None, "bulletin": cancelled,
+                                         "previousLevelMismatch": None}])
+        filtered = find_drill_changes(snapshot, "downgrade", with_previous=True)
+        self.assertEqual(filtered["matchingTimelines"], [
+            {"areas": ["A", "B"], "matches": [a["matches"][1], a["matches"][3]]},
+        ])
+        self.assertEqual(filtered["matchingMunicipalities"], 2)
+        self.assertEqual(filtered["oldestRetryAttemptMs"], 123)
+        self.assertEqual(json.dumps(snapshot), before)
+
+    def test_previous_context_requires_change_search_before_opening_archive(self):
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / "unused.sqlite"
+            for extra in ([], ["--find-previous-mismatch"]):
+                result = subprocess.run([sys.executable, ROOT / "scripts/archive_jma.py", "drill-areas",
+                                         path, "rain", DAY.isoformat(), "--with-previous", *extra],
+                                        capture_output=True, text=True)
+                self.assertEqual(result.returncode, 2)
+                self.assertIn("--with-previous requires --find-change", result.stderr)
+                self.assertFalse(path.exists())
+
     def test_previous_mismatch_requires_two_adjacent_numeric_levels_in_the_same_group(self):
         first = {"id": "1", "level": 3, "previousLevel": 2}
         same = {"id": "2", "level": 4, "previousLevel": 4, "status": "継続"}
@@ -189,7 +228,21 @@ class ArchiveDrillTests(unittest.TestCase):
                     expected_changes = [c for c in expected_changes if wanted in ("any", c)]
                     self.assertEqual([m["change"] for m in found[CODE]], expected_changes)
                     for match in found[CODE]:
+                        self.assertEqual(set(match), {"change", "bulletin"})
                         self.assertIn(match["bulletin"], result["bulletins"])
+                    context = json.loads(subprocess.check_output([
+                        sys.executable, ROOT / "scripts/archive_jma.py", "drill-areas", path, hazard,
+                        DAY.isoformat(), "2026-11-28", "--find-change", wanted, "--with-previous",
+                    ]))
+                    for group in context["matchingTimelines"]:
+                        for match in group["matches"]:
+                            self.assertIn("previousLevelMismatch", match)
+                            rows = next(g["bulletins"] for g in groups if g["areas"] == group["areas"])
+                            index = match.pop("position") - 1
+                            self.assertEqual(match["bulletin"], rows[index])
+                            self.assertEqual(match.pop("precedingBulletin"), rows[index - 1] if index else None)
+                            match.pop("previousLevelMismatch")
+                    self.assertEqual(search, context)
                 if hazard == "landslide":
                     day_one = json.loads(subprocess.check_output([
                         sys.executable, ROOT / "scripts/archive_jma.py", "drill-areas", path, hazard,

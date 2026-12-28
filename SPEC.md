@@ -743,6 +743,14 @@ Choose `escalation`, `downgrade`, `cancellation` or `any`. A level change requir
 
 `scannedMunicipalities` and `matchingMunicipalities` count areas individually. Each entry in `matchingTimelines` contains the areas sharing a saved history and the matching bulletins in issue order with their original evidence. Select an area code and use `drill-history` for the full sequence. A valid timeline can have no matches. Pending and retry totals cover the whole product. This command reads a local archive and sends no alerts. Omitting the option preserves the full `drill-areas` response used by the console.
 
+Add `--with-previous` to a change search to inspect the source evidence for each match.
+
+```sh
+python3 scripts/archive_jma.py drill-areas .jma-replay/bulletins.sqlite rain 2026-11-27 2026-11-28 --find-change downgrade --with-previous
+```
+
+Each match includes its one-based `position` in the full timeline for that group and the immediately preceding saved `precedingBulletin` within the selected dates, even if that bulletin did not match the filter. The first position has no predecessor (`null`). Both records keep their source URLs and checksums. `previousLevelMismatch` is `true` when the preceding saved level differs from the current report’s stated previous level, `false` when they agree, and `null` when either numeric level is unavailable. This comparison leaves the reported change classification intact. A disagreement alone cannot establish why the records differ or whether a bulletin is missing.
+
 To check for disagreements across all saved municipalities before selecting a drill, run the following offline scan.
 
 ```sh
