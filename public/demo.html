@@ -111,6 +111,8 @@
               <option value="multiple">Two or more reports</option>
               <option value="single">One report only</option>
             </select>
+            <label for="volcano-groups">Groups in at least one saved report for this municipality</label>
+            <select id="volcano-groups" aria-describedby="volcano-search-count"></select>
             <div id="volcano-search-count" class="small muted" role="status"></div>
             <label for="volcano-town">Find a municipality across saved reports</label>
             <select id="volcano-town" aria-describedby="volcano-span"></select>
@@ -723,19 +725,25 @@ if (volcanoHistory) {
       if (area.hasResponse) return 'Response group only';
       return 'Groups unavailable';
     }
+    const groupLabels = ['Warning group only', 'Response group only', 'Both groups'];
     for (const [i, report] of reports.entries()) {
       for (const entry of report.areas) {
-        if (!byTown.has(entry.code)) byTown.set(entry.code, { first: entry, names: new Set(), indices: [], groups: new Map() });
+        if (!byTown.has(entry.code)) byTown.set(entry.code, { first: entry, names: new Set(), indices: [], groups: new Map(), counts: new Map() });
         const match = byTown.get(entry.code);
         match.names.add(entry.name);
         match.indices.push(i);
-        match.groups.set(i, groupLabel(entry));
+        const label = groupLabel(entry);
+        match.groups.set(i, label);
+        match.counts.set(label, (match.counts.get(label) ?? 0) + 1);
+        if (!groupLabels.includes(label)) groupLabels.push(label);
       }
     }
     const town = $('volcano-town'), jump = $('volcano-jump'), last = $('volcano-last');
     if (reports.length > 1 && byTown.size) {
       $('volcano-index').hidden = false;
       const search = $('volcano-search'), frequency = $('volcano-frequency');
+      const groupFilter = $('volcano-groups');
+      groupFilter.replaceChildren(new Option('Any groups', ''), ...groupLabels.map(label => new Option(label, label)));
       const codes = [...byTown.keys()].sort();
       const normalize = value => value.normalize('NFKC').trim().toLowerCase();
       function filterTowns() {
@@ -743,9 +751,11 @@ if (volcanoHistory) {
         town.replaceChildren(new Option('Choose a municipality', ''));
         let found = 0;
         for (const code of codes) {
-          const { first, names, indices } = byTown.get(code);
+          const { first, names, indices, counts } = byTown.get(code);
           if (frequency.value === 'multiple' && indices.length < 2) continue;
           if (frequency.value === 'single' && indices.length !== 1) continue;
+          // Both groups must be present together in a single municipal entry.
+          if (groupFilter.value && !counts.has(groupFilter.value)) continue;
           const name = query && !code.includes(query)
             ? [...names].find(value => normalize(value).includes(query)) : first.name;
           if (name === undefined) continue;
@@ -756,10 +766,11 @@ if (volcanoHistory) {
         town.disabled = !found;
         $('volcano-search-count').textContent = found
           ? 'Showing ' + found + ' of ' + codes.length + ' municipalities'
+          : groupFilter.value ? 'No matching municipalities. Change the group or report count, or clear the search.'
           : frequency.value ? 'No matching municipalities. Change the report count or clear the search.'
             : 'No matching municipalities. Clear the search or check the name or code.';
       }
-      search.oninput = frequency.onchange = () => {
+      search.oninput = frequency.onchange = groupFilter.onchange = () => {
         filterTowns();
         syncVolcanoControls();
       };
@@ -837,9 +848,8 @@ if (volcanoHistory) {
       if (entry) {
         // A narrow native select may clip the code and the first recorded name.
         $('volcano-span').textContent = town.children[town.selectedIndex].text + ' · ' + $('volcano-span').textContent;
-        const counts = new Map([['Warning group only', 0], ['Response group only', 0], ['Both groups', 0]]);
-        for (const label of entry.groups.values()) counts.set(label, (counts.get(label) ?? 0) + 1);
-        $('volcano-span').textContent += ' · ' + [...counts].map(([label, n]) => label + ': ' + n).join(' · ');
+        $('volcano-span').textContent += ' · ' + groupLabels
+          .map(label => label + ': ' + (entry.counts.get(label) ?? 0)).join(' · ');
       }
       $('volcano-open').disabled = !!reports[issue.selectedIndex].areas.length && !area.value;
       syncComparison();

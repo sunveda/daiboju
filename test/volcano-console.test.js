@@ -723,6 +723,50 @@ test('filtering the volcanic index searches every name and resets pending jumps 
   assert.equal(lastRequest(), inspected);
 });
 
+test('group coverage requires a match in one saved entry and retains the complete history for that code', async () => {
+  const first = { ...normal, areas: [town, { ...other, response: null }] };
+  const later = { ...normal, source: 'later.xml', areas: [
+    { ...town, name: '別名Ａ町', warning: other.warning, response: null },
+    { ...other, response: town.response },
+  ] };
+  const { get, lastRequest, inspect } = await openArchive([first, revision, later]);
+  const inspected = await inspect({ ...first, volcano: sample.volcano, municipality: town });
+  const group = get('volcano-groups'), picker = get('volcano-town');
+  const codes = () => picker.children.slice(1).map(row => row.value);
+  function filter(value) {
+    group.selectedIndex = group.children.findIndex(item => item.value === value);
+    assert.notEqual(group.selectedIndex, -1);
+    group.onchange();
+  }
+  filter('Both groups');
+  assert.deepEqual(codes(), [other.code]);
+  filter('Warning group only');
+  assert.equal(codes().length, 2);
+  filter('Response group only');
+  assert.deepEqual(codes(), [town.code]);
+  const search = get('volcano-search'), frequency = get('volcano-frequency');
+  Object.defineProperty(search, 'value', { value: '別名a' });
+  search.oninput();
+  assert.deepEqual(codes(), [town.code]);
+  picker.selectedIndex = 1;
+  picker.onchange();
+  assert.match(get('volcano-span').textContent, /2 report/);
+  assert.match(get('volcano-endpoints').textContent, /Reports 1 and 3/);
+  filter('Both groups');
+  assert.equal(picker.disabled, true);
+  assert.match(get('volcano-search-count').textContent, /Change the group/);
+  assert.equal(get('volcano-endpoints').disabled, true);
+  filter('');
+  assert.deepEqual(codes(), [town.code]);
+  Object.defineProperty(frequency, 'value', { value: 'single' });
+  frequency.onchange();
+  filter('Response group only');
+  assert.equal(picker.disabled, true);
+  assert.equal(get('volcano-issue').value, first.source);
+  assert.equal(get('volcano-area').value, town.code);
+  assert.equal(lastRequest(), inspected);
+});
+
 test('report count and alias filters intersect by code and leave the inspected report in place', async () => {
   const first = { ...normal, areas: [town, { ...other, name: town.name }] };
   const renamed = { ...normal, source: 'later.xml', areas: [{ ...other, name: '別名Ａ町' }] };
