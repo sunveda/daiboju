@@ -243,6 +243,7 @@
             <p id="follow-origin" role="status" hidden></p>
             <button id="follow-select-origin" type="button" class="btn ghost" hidden>Select saved issuance</button>
             <button id="follow-select-break" type="button" class="btn ghost" hidden>Select first unverified update</button>
+            <button id="follow-sequence-change" type="button" class="btn ghost" hidden>Next change in this sequence</button>
             <a id="follow-download" class="btn ghost" download="daiboju-drill.json">Download comparison (JSON)</a>
           </details>
           <button id="follow-next-mismatch" type="button" class="btn ghost" hidden></button>
@@ -586,14 +587,14 @@ function interruption(previous, row, index, omissions) {
 function savedIssuances(rows, omissions) {
   let trace = null;
   return rows.map((row, index) => {
-    if (row.status === '発表') trace = { origin: index };
+    if (row.status === '発表') trace = { origin: index, changes: [] };
     else if (row.status === '発表警報・注意報はなし') trace = null;
     else if (!trace?.reason) {
       const reason = interruption(rows[index - 1], row, index, omissions);
-      if (reason) trace = { reason, index, changes: 0 };
+      if (reason) trace = { reason, index, changes: [] };
     }
-    // Every row in this interrupted sequence shares its first unverified update.
-    if (trace?.reason && reportedChange(row)) trace.changes++;
+    // Index changes once per sequence, including a cancellation before closing it.
+    if (trace && reportedChange(row)) trace.changes.push(index);
     const result = trace;
     if (row.status === '解除') trace = null;
     return result;
@@ -604,6 +605,12 @@ function showSavedIssuance(rows, index, trace, choose) {
   const note = $('follow-origin'), jump = $('follow-select-origin'), inspect = $('follow-select-break');
   const linked = !!rows[index] && trace?.origin < index;
   const interrupted = !!rows[index] && !!trace?.reason;
+  const move = $('follow-sequence-change');
+  const changes = trace?.changes ?? [];
+  const next = changes.find(position => position > index) ?? changes[0];
+  move.hidden = !rows[index] || next === undefined || next === index;
+  move.onclick = move.hidden ? null : () => choose(next);
+  move.textContent = move.hidden ? '' : 'Next change in this sequence · bulletin ' + (next + 1);
   jump.hidden = !linked;
   jump.onclick = linked ? () => choose(trace.origin) : null;
   inspect.hidden = !interrupted || trace.index >= index;
@@ -613,7 +620,7 @@ function showSavedIssuance(rows, index, trace, choose) {
     ? 'Linked to the saved issuance at ' + exactJst(rows[trace.origin].issuedAt) + ' · bulletin ' + (trace.origin + 1)
     : 'No continuous link to a saved issuance could be verified in this window. First unverified update · bulletin ' +
       (trace.index + 1) + '. ' + trace.reason +
-      (trace.changes ? ' Reported changes and cancellations in this interrupted sequence · ' + trace.changes + '.' : '');
+      (changes.length ? ' Reported changes and cancellations in this interrupted sequence · ' + changes.length + '.' : '');
   if (note.textContent !== text) note.textContent = text;
 }
 
@@ -1129,7 +1136,7 @@ if (municipalFollow) {
     const changes = [];
     rows.forEach((row, index) => {
       const trace = traces[index];
-      if (trace?.index === index && trace.changes) interruptions.push(index + 1);
+      if (trace?.index === index && trace.changes.length) interruptions.push(index + 1);
       const type = reportedChange(row);
       if (!type) return;
       byType[type].push(index + 1);
