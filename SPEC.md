@@ -749,6 +749,14 @@ python3 scripts/archive_jma.py typhoon-areas "$archive" 2026-11-01 2026-11-07
 npm run dev -- --typhoon-history "$archive" 460031 2026-11-01 2026-11-07
 ```
 
+To follow a single three-hour forecast period across the saved bulletins, add `--period-start` to `typhoon-history`. For example, the bundled sample has an issue date in March 2021 and a forecast start in September 2020. After loading that sample into a local archive, run the following.
+
+```sh
+python3 scripts/archive_jma.py typhoon-history "$archive" 460031 2021-03-19 --period-start 2020-09-30T15:00:00+09:00
+```
+
+The issue dates select reports. The separate timestamp selects a forecast period by exact start, with a required UTC offset or Z. The output gives both endpoints in Japan time and keeps every selected report in order. Only a `reported` row has `probabilityPercent`, including a published zero. A validated table with no exact period has `no_exact_window`. A notice or missing area has `unavailable` and retains its explanation. Check event, storm and area identity before comparing any two saved values. This historical lookup makes no assessment of current conditions.
+
 Use the offline `typhoon-areas` results to choose a code for the console or `typhoon-history`. Omit the end date for a single JST issue day. Each row counts validated reports containing that code, area name and district. A name or district change produces a separate row. The history lookup by code includes both names.
 
 `validatedReports` counts complete tables once each. `metadataOnlyReports` counts notices such as corrections, cancellations and unsupported tables separately. Neither count establishes current conditions. A later cancellation does not remove a historical table. Check the report history for notices. `pendingDownloads` covers all dates for this product.

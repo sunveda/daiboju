@@ -201,6 +201,36 @@ def forecast_history(documents, code, start, end):
     return [row for _, _, row in rows]
 
 
+def forecast_period(reports, period_start):
+    """Select one exact three-hour window from each saved area forecast, without interpolation."""
+    if not re.fullmatch(r"[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}(?::[0-9]{2})?(?:Z|[+-](?:[01][0-9]|2[0-3]):[0-5][0-9])",
+                        period_start):
+        raise ValueError("Use an ISO forecast period start with a time zone, e.g. 2020-09-30T15:00:00+09:00")
+    step = timedelta(hours=3)
+    try:
+        start = instant(period_start).astimezone(timezone(timedelta(hours=9)))
+        end = start + step
+    except (ValueError, OverflowError) as exc:
+        raise ValueError("Invalid forecast period start") from exc
+
+    rows = []
+    for report in reports:
+        row = dict(report)
+        if "area" not in report:
+            row["periodStatus"] = "unavailable"
+        else:
+            area = report["area"]
+            row["area"] = {key: area[key] for key in ("code", "name", "districtCode", "district")}
+            index, remainder = divmod(start - instant(report["forecastStart"]), step)
+            if not remainder and 0 <= index < len(area["threeHourly"]):
+                row["periodStatus"] = "reported"
+                row["probabilityPercent"] = area["threeHourly"][index]
+            else:
+                row["periodStatus"] = "no_exact_window"
+        rows.append(row)
+    return {"periodJst": {"start": start.isoformat(), "end": end.isoformat()}, "reports": rows}
+
+
 def render(sample):
     # One regional record per line keeps changes to individual areas reviewable.
     metadata = {key: value for key, value in sample.items() if key != "areas"}

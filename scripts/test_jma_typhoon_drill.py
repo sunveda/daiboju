@@ -11,7 +11,7 @@ from pathlib import Path
 from xml.etree import ElementTree as ET
 
 from archive_jma import open_archive, weather_snapshot
-from build_jma_typhoon_drill import MEMBER, TITLE, W, build_sample, decode_report, forecast_areas, forecast_history, render
+from build_jma_typhoon_drill import MEMBER, TITLE, W, build_sample, decode_report, forecast_areas, forecast_history, forecast_period, render
 
 ROOT = Path(__file__).resolve().parents[1]
 FIXTURE = ROOT / "test/fixtures/jma/typhoon-vpta50.zip"
@@ -109,6 +109,40 @@ class TyphoonForecastTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "broken.xml"):
             forecast_areas([("broken.xml", b"<")], date.min, date.max)
 
+    def test_one_window_across_shifted_forecasts_notices_and_omissions(self):
+        day = date(2021, 3, 19)
+        valid = forecast_history([("original", self.raw)], "460031", day, day)[0]
+        shifted = dict(valid, forecastStart="2020-09-30T09:00:00Z", source="shifted")
+        shifted["area"] = dict(valid["area"], threeHourly=[0] + [77] * 39)
+        cancellation = self.raw.replace("<InfoType>発表".encode(), "<InfoType>取消".encode())
+        notice = forecast_history([("cancel", cancellation)], "460031", day, day)[0]
+        omitted = forecast_history([("other", self.raw)], "000000", day, day)[0]
+        selected = forecast_period([valid, shifted, notice, omitted], "2020-09-30T09:00Z")
+        self.assertEqual(selected["periodJst"], {"start": "2020-09-30T18:00:00+09:00",
+                                                "end": "2020-09-30T21:00:00+09:00"})
+        first, second, third, last = selected["reports"]
+        self.assertEqual(first["probabilityPercent"], valid["area"]["threeHourly"][1])
+        self.assertEqual(second["probabilityPercent"], 0)
+        self.assertEqual(second["periodStatus"], "reported")
+        self.assertEqual(first["sourceSha256"], valid["sourceSha256"])
+        self.assertNotIn("threeHourly", first["area"])
+        self.assertNotIn("cumulative", first["area"])
+        self.assertEqual(third["infoType"], "取消")
+        for row in (third, last):
+            self.assertEqual(row["periodStatus"], "unavailable")
+            self.assertNotIn("probabilityPercent", row)
+            self.assertIn("notice", row)
+        for value in ("2020-09-30T14:59+09:00", "2020-09-30T16:00+09:00", "2020-10-05T15:00+09:00"):
+            row = forecast_period([valid], value)["reports"][0]
+            self.assertEqual(row["periodStatus"], "no_exact_window")
+            self.assertNotIn("probabilityPercent", row)
+        final = forecast_period([valid], "2020-10-05T12:00+09:00")["reports"][0]
+        self.assertEqual(final["probabilityPercent"], valid["area"]["threeHourly"][39])
+        for invalid in ("2020-09-30", "2020-09-30T15:00", "2020-09-30T15:00+08:60",
+                        "2020-09-30T15:00:00.0000001Z", "9999-12-31T23:59Z"):
+            with self.assertRaises(ValueError):
+                forecast_period([], invalid)
+
     def test_area_command_uses_read_only_product_snapshot_and_single_day(self):
         with tempfile.TemporaryDirectory() as folder:
             path = Path(folder) / "test archive.sqlite"
@@ -132,6 +166,10 @@ class TyphoonForecastTests(unittest.TestCase):
             history = run("typhoon-history", first["code"], "2021-03-19")
             self.assertEqual(history["reports"][0]["area"]["name"], first["name"])
             self.assertEqual(history["pendingDownloads"], 1)
+            single = run("typhoon-history", first["code"], "2021-03-19", "--period-start", "2020-09-30T06:00Z")
+            self.assertEqual(single["pendingDownloads"], 1)
+            self.assertEqual(single["reports"][0]["probabilityPercent"],
+                             history["reports"][0]["area"]["threeHourly"][0])
             self.assertEqual(path.read_bytes(), original)
 
     def test_typhoon_retry_counts_are_product_wide_and_exclude_saved_or_unrelated_entries(self):
