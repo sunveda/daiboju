@@ -735,6 +735,46 @@ test('report count and alias filters intersect by code and leave the inspected r
   assert.equal(lastRequest(), inspected);
 });
 
+test('setting the outer saved pair follows the code across renames and waits for comparison', async () => {
+  const namesake = { ...other, name: town.name };
+  const first = { ...normal, source: 'first.xml', areas: [town, namesake] };
+  const middle = { ...normal, source: 'middle.xml', areas: [other] };
+  const last = { ...normal, source: 'last.xml', areas: [other] };
+  const { get, compare, lastRequest, inspect } = await openArchive([revision, first, middle, last]);
+  const picker = get('volcano-town'), endpoints = get('volcano-endpoints');
+  const issue = get('volcano-issue');
+  issue.selectedIndex = 1;
+  issue.onchange();
+  const inspected = await inspect({ ...first, volcano: sample.volcano, municipality: town });
+  function select(code) {
+    picker.selectedIndex = picker.children.findIndex(item => item.value === code);
+    picker.onchange();
+  }
+  select(town.code);
+  assert.equal(endpoints.hidden, true);
+  endpoints.onclick();
+  assert.equal(issue.selectedIndex, 1);
+  select(other.code);
+  assert.equal(endpoints.disabled, false);
+  assert.match(endpoints.textContent, /Reports 2 and 4/);
+  endpoints.onclick();
+  assert.equal(lastRequest(), inspected);
+  assert.equal(issue.focused, true);
+  assert.equal(issue.value, last.source);
+  assert.equal(get('volcano-area').value, other.code);
+  assert.equal(get('volcano-compare-from').value, '1');
+  assert.equal(get('volcano-report').hidden, true);
+  assert.equal(get('volcano-restore').hidden, true);
+  assert.equal(endpoints.disabled, true);
+  endpoints.onclick();
+  assert.equal(lastRequest(), inspected);
+  const reply = (report, municipality) => ({ ...report, volcano: sample.volcano, municipality });
+  const requests = await compare([reply(last, other), reply(first, namesake)]);
+  assert.deepEqual(requests.map(r => [r.bulletinId, r.areaCode]),
+    [[last.source, other.code], [first.source, other.code]]);
+  assert.equal(get('volcano-report').hidden, false);
+});
+
 test('archive index finds a later namesake by code without inspecting or mixing reports', async () => {
   const namesake = { ...other, name: town.name };
   const early = { ...normal, areas: [town] };
