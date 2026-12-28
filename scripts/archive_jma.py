@@ -663,7 +663,32 @@ def run_capture(db, feed, title, limit, watch, *, backfill=False, stop_event=Non
                         stop_event=stop_event, reserve_retry=reserve_retry)
 
 
-def run_captures(db, selections, limit, watch, *, backfill=False, stop_event=None, reserve_retry=False):
+def captured_backlog(db, feed, titles):
+    """Read feed and product counts together after this feed's download attempts."""
+    # A title can be added to a URL after another title already had a failed
+    # attempt. Count the retry once across the feed and only on attempted rows
+    # within each product. Never include a URL already saved through another feed.
+    rows = db.execute(f"""
+        WITH pending AS (
+            SELECT e.title, e.url,
+                   CASE WHEN typeof(e.attempted) IN ('integer', 'real') AND e.attempted > 0
+                        THEN e.attempted END AS retry
+            {pending_entries(titles)}
+        ), by_url AS (
+            SELECT url, MAX(retry) AS retry FROM pending GROUP BY url
+        )
+        SELECT title, COUNT(*), COUNT(retry), MIN(retry) FROM pending GROUP BY title
+        UNION ALL SELECT NULL, COUNT(*), COUNT(retry), MIN(retry) FROM by_url
+    """, (feed, *titles))
+    counts = {title: {"pending": pending, "retryPending": retries,
+                      "oldestRetryAttemptJst": history_retry_time(oldest)}
+              for title, pending, retries, oldest in rows}
+    empty = {"pending": 0, "retryPending": 0, "oldestRetryAttemptJst": None}
+    return {**counts[None], "products": [{"title": title, **counts.get(title, empty)} for title in titles]}
+
+
+def run_captures(db, selections, limit, watch, *, backfill=False, stop_event=None,
+                 reserve_retry=False, show_backlog=False):
     """Share an archive, with an independent clock and download budget per feed."""
     if not selections:
         raise ValueError("Select at least one feed")
@@ -682,11 +707,15 @@ def run_captures(db, selections, limit, watch, *, backfill=False, stop_event=Non
             started = time.monotonic()
             next_poll[feed] = started + POLL_SECONDS
             include_history = backfill and (feed not in next_backfill or started >= next_backfill[feed])
+            result = None
             try:
                 result = capture(db, feed, titles, limit, backfill=include_history,
                                  reserve_retry=reserve_retry)
                 if include_history:
                     next_backfill[feed] = started + BACKFILL_SECONDS
+                if show_backlog:
+                    backlog = captured_backlog(db, feed, titles)
+                    result.update(pending=backlog["pending"], backlog=backlog)
             except sqlite3.OperationalError as exc:
                 # Older Python versions only expose the SQLite error text.
                 code = getattr(exc, "sqlite_errorcode", None)
@@ -697,7 +726,11 @@ def run_captures(db, selections, limit, watch, *, backfill=False, stop_event=Non
                 if not busy or not (watch or multiple_feeds):
                     raise
                 # Earlier transactions in this poll may already have committed.
-                result = {"saved": None, "pending": None, "errors": [{"message": str(exc)}]}
+                if result is None:
+                    result = {"saved": None, "pending": None, "errors": []}
+                if show_backlog:
+                    result["backlog"] = None
+                result["errors"].append({"message": str(exc)})
             if multiple_feeds:
                 result = {"feed": feed, **result}
             print(json.dumps(result, ensure_ascii=False), flush=True)
@@ -949,6 +982,8 @@ def main():
     poll = commands.add_parser("capture", help="refresh a feed and archive selected reports")
     hazards = commands.add_parser("capture-hazards",
                                   help="archive rain, landslide, typhoon and volcanic reports from both feeds")
+    hazards.add_argument("--show-backlog", action="store_true",
+                         help="report remaining downloads and retries by product after each feed poll")
     for command in (poll, hazards):
         command.add_argument("--watch", action="store_true", help="repeat each feed at most once per minute")
         command.add_argument("--backfill", action="store_true",
@@ -1228,7 +1263,8 @@ def main():
                                backfill=True, stop_event=stopped, reserve_retry=reserve_retry)
         if args.command == "capture-hazards":
             return run_captures(db, HAZARD_TITLES, args.limit, args.watch,
-                                backfill=args.backfill, reserve_retry=reserve_retry)
+                                backfill=args.backfill, reserve_retry=reserve_retry,
+                                show_backlog=args.show_backlog)
         return run_capture(db, args.feed, args.title, args.limit, args.watch,
                            backfill=args.backfill, reserve_retry=reserve_retry)
 

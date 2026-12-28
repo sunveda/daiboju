@@ -90,6 +90,74 @@ class ArchiveTests(unittest.TestCase):
         self.assertCountEqual(entries, [("weather", rain, R1), ("weather", LANDSLIDE, R2),
                                        ("weather", typhoon, r3), ("volcano", volcano, r4)])
 
+    def test_capture_backlog_counts_failed_shared_download_and_clears_on_retry(self):
+        rain, landslide, wind = archive_jma.HAZARD_TITLES["weather"]
+        volcano, = archive_jma.HAZARD_TITLES["volcano"]
+        requests = []
+
+        def request(url, modified=None):
+            requests.append(url)
+            if url == FEEDS["weather"]:
+                return atom([(rain, R1), (landslide, R1), (wind, R2)]), "w"
+            if url == FEEDS["volcano"]:
+                return atom([(volcano, R2)]), "v"
+            if url == R1 and requests.count(R1) == 1:
+                raise OSError("fixture outage")
+            return REPORT, None
+
+        output = io.StringIO()
+        with (
+            patch("sys.argv", ["archive_jma.py", "capture-hazards", str(self.path),
+                               "--show-backlog", "--limit", "1"]),
+            patch("archive_jma.capture", side_effect=lambda *a, **kw: capture(*a, **kw, request=request)),
+            patch("archive_jma.time.time", return_value=1),
+            redirect_stdout(output),
+        ):
+            self.assertEqual(main(), 1)
+            self.assertEqual(main(), 0)
+        weather, volcanic, resumed, final = map(json.loads, output.getvalue().splitlines())
+        self.assertEqual(weather["saved"], [])
+        self.assertEqual(weather["pending"], 2)
+        retry = {"pending": 1, "retryPending": 1, "oldestRetryAttemptJst": "1970-01-01T09:00:01.000+09:00"}
+        empty = {"pending": 0, "retryPending": 0, "oldestRetryAttemptJst": None}
+        self.assertEqual(weather["backlog"], {
+            **retry, "pending": 2,
+            "products": [{"title": rain, **retry}, {"title": landslide, **retry},
+                         {"title": wind, **empty, "pending": 1}],
+        })
+        self.assertEqual(volcanic["saved"], [R2])
+        self.assertEqual(resumed["saved"], [R1])
+        for batch in (volcanic, resumed, final):
+            self.assertEqual(batch["pending"], 0)
+            self.assertEqual(batch["backlog"], {
+                **empty, "products": [{"title": title, **empty}
+                                      for title in archive_jma.HAZARD_TITLES[batch["feed"]]],
+            })
+        self.assertEqual(requests.count(R1), 2)
+        self.assertEqual(requests.count(R2), 1)
+
+    def test_capture_backlog_busy_read_preserves_saved_results_and_next_feed(self):
+        output = io.StringIO()
+        with (
+            patch("archive_jma.capture", side_effect=[
+                {"saved": [R1], "pending": 2, "errors": [{"message": "feed outage"}]},
+                {"saved": [], "pending": 0, "errors": []},
+            ]),
+            patch("archive_jma.captured_backlog", side_effect=[
+                sqlite3.OperationalError("database is locked"), {"pending": 0},
+            ]),
+            redirect_stdout(output),
+        ):
+            self.assertEqual(archive_jma.run_captures(
+                self.db, archive_jma.HAZARD_TITLES, 1, watch=False, show_backlog=True,
+            ), 1)
+        weather, volcanic = map(json.loads, output.getvalue().splitlines())
+        self.assertEqual(weather["saved"], [R1])
+        self.assertEqual(weather["pending"], 2)
+        self.assertIsNone(weather["backlog"])
+        self.assertEqual([e["message"] for e in weather["errors"]], ["feed outage", "database is locked"])
+        self.assertEqual(volcanic["backlog"]["pending"], 0)
+
     def test_combined_capture_finishes_volcanic_work_after_weather_outage(self):
         def request(url, modified=None):
             if url == FEEDS["weather"]:
