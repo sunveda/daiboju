@@ -852,6 +852,16 @@ def drill_queue(snapshot):
             if k in snapshot}
 
 
+def previous_level_mismatch(earlier, current):
+    """None means the two explicit levels cannot be compared."""
+    if earlier is None:
+        return None
+    saved, reported = earlier["level"], current["previousLevel"]
+    if type(saved) is not int or type(reported) is not int:
+        return None
+    return saved != reported
+
+
 def find_previous_mismatches(snapshot):
     """Compare explicit levels within each saved timeline without inferring an alert change."""
     groups = []
@@ -864,11 +874,11 @@ def find_previous_mismatches(snapshot):
         has_pair = False
         for index in range(1, len(rows)):
             earlier, current = rows[index - 1], rows[index]
-            saved, reported = earlier["level"], current["previousLevel"]
-            if type(saved) is not int or type(reported) is not int:
+            mismatch = previous_level_mismatch(earlier, current)
+            if mismatch is None:
                 continue
             has_pair = True
-            if saved != reported:
+            if mismatch:
                 matches.append({"position": index + 1, "precedingBulletin": earlier, "bulletin": current})
         if has_pair:
             comparable += len(areas)
@@ -879,7 +889,7 @@ def find_previous_mismatches(snapshot):
             "matchingMunicipalities": matched, "matchingTimelines": groups, **drill_queue(snapshot)}
 
 
-def find_drill_changes(snapshot, wanted):
+def find_drill_changes(snapshot, wanted, *, with_previous=False):
     """Keep the same municipality groups, report identities and product queue snapshot."""
     groups = []
     scanned = matched = 0
@@ -887,10 +897,16 @@ def find_drill_changes(snapshot, wanted):
         areas = timeline["areas"]
         scanned += len(areas)
         changes = []
-        for row in timeline["bulletins"]:
+        rows = timeline["bulletins"]
+        for index, row in enumerate(rows):
             change = reported_change(row)
             if change and wanted in ("any", change):
-                changes.append({"change": change, "bulletin": row})
+                match = {"change": change, "bulletin": row}
+                if with_previous:
+                    earlier = rows[index - 1] if index else None
+                    match.update(position=index + 1, precedingBulletin=earlier,
+                                 previousLevelMismatch=previous_level_mismatch(earlier, row))
+                changes.append(match)
         if changes:
             matched += len(areas)
             groups.append({"areas": areas, "matches": changes})
@@ -1054,9 +1070,13 @@ def main():
                                 help="compare each reported previous level with the preceding saved numeric level for that area")
             search.add_argument("--find-change", choices=("any", "escalation", "downgrade", "cancellation"),
                                help="list only explicitly reported level changes or cancellations for drill selection")
+            drill.add_argument("--with-previous", action="store_true",
+                               help="include the preceding saved bulletin and level comparison for each --find-change match")
         drill.add_argument("start", type=date.fromisoformat, help="first JST date (YYYY-MM-DD)")
         drill.add_argument("end", type=date.fromisoformat, nargs="?", help="last JST date (inclusive, defaults to first)")
     args = parser.parse_args()
+    if args.command == "drill-areas" and args.with_previous and not args.find_change:
+        parser.error("--with-previous requires --find-change")
     min_retry_age = getattr(args, "min_retry_age", None)
     if args.command == "pending" and args.retry_summary and min_retry_age is None:
         parser.error("--retry-summary requires --retries-only and --min-retry-age")
@@ -1163,7 +1183,7 @@ def main():
                                        allow_empty=getattr(args, "allow_empty", False),
                                        omission_times=getattr(args, "omission_times", False))
                 if args.command == "drill-areas" and args.find_change:
-                    result = find_drill_changes(result, args.find_change)
+                    result = find_drill_changes(result, args.find_change, with_previous=args.with_previous)
                 elif args.command == "drill-areas" and args.find_previous_mismatch:
                     result = find_previous_mismatches(result)
                 print(json.dumps(result, ensure_ascii=False))
