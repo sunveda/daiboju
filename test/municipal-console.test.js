@@ -4,7 +4,7 @@ import { html, runConsole } from './drill-console.js';
 import { setImmediate } from 'node:timers/promises';
 
 // Exercise the actual console script with a local archive and no network or timers.
-async function mountConsole() {
+async function mountConsole(catalog = { scenarios: {} }) {
   const controls = new Map([...html.matchAll(/ id="([^"]+)"/g)].map(([, id]) =>
     [id, { replaceChildren() { this.textContent = ''; }, removeAttribute(name) { delete this[name]; } }]));
   const get = id => controls.get(id);
@@ -18,6 +18,9 @@ async function mountConsole() {
     get value() { return this.options[this.selectedIndex]?.value ?? ''; },
     set value(id) { this.selectedIndex = this.options.findIndex(row => row.value === id); },
     focus() { this.focused = true; },
+  };
+  get('scen').append = function (group) {
+    for (const control of group.children) if (control.id) controls.set(control.id, control);
   };
   controls.set('follow-bulletin', select);
   controls.set('follow-day', {
@@ -40,8 +43,12 @@ async function mountConsole() {
   let refresh, replay;
   const calls = [];
   await runConsole({
-    window: {}, URL, location: { href: 'https://daiboju.test/demo' }, document: { getElementById: get, querySelectorAll: () => [], createElement: tag => ({
-      tag, children: [], append(child) { this.child = child; this.children.push(child); },
+    window: {}, URL, location: { href: 'https://daiboju.test/demo' }, document: { getElementById: get, querySelectorAll: () => [], createElement: tag => tag === 'select' ? {
+      options: [],
+      replaceChildren() { this.options = []; this.value = ''; },
+      add(item) { this.options.push(item); if (this.options.length === 1) this.value = item.value; },
+    } : ({
+      tag, children: [], append(...items) { this.child = items.at(-1); this.children.push(...items); },
       setAttribute(name, value) { this[name] = value; },
     }) }, AbortSignal,
     Option: class { constructor(text, value) { this.text = text; this.value = value; } },
@@ -52,7 +59,7 @@ async function mountConsole() {
         const reply = await replay(JSON.parse(options.body));
         return reply instanceof Response ? reply : Response.json(reply);
       }
-      if (url === '/api/drill') return Response.json({ scenarios: {},
+      if (url === '/api/drill') return Response.json({ ...catalog,
         municipalFollow: { followId, hazard: 'rain', areaCode: '4720900' } });
       if (rows instanceof Response) return rows;
       if (!rows) return new Response(null, { status: 503 });
@@ -69,6 +76,52 @@ async function mountConsole() {
     setReplay(handler) { replay = handler; },
   };
 }
+
+test('reported change filters grouped areas and issues without replaying or inferring changes', async () => {
+  const north = { code: '1000001', name: 'North' };
+  const south = { code: '1000002', name: 'South' };
+  const east = { code: '1000003', name: 'East' };
+  const entry = (id, level, previousLevel, status = '発表') =>
+    ({ id, issuedAt: '2026-02-17T0' + id + ':00:00+09:00', level, previousLevel, status });
+  const first = [entry('1', 2, null), entry('2', 4, null), entry('3', 4, 4, '継続'),
+    entry('4', 3, null, '危険警報から警報'), entry('5', null, null, '発表警報・注意報はなし')];
+  const second = [entry('1', 3, 2), entry('2', 4, 3), entry('3', 2, 4, '危険警報から注意報'),
+    entry('4', null, 2, '解除')];
+  const { get, calls, setReplay } = await mountConsole({
+    scenarios: { sample: 'Replay example' },
+    municipalTimelines: { sample: [{ areas: [north], bulletins: first }, { areas: [east, south], bulletins: second }] },
+    bulletins: { sample: first.map(row => ({ ...row, municipality: north })) },
+  });
+  const filter = get('sample-change'), area = get('sample-municipality'), issue = get('sample-bulletin');
+  const choose = (control, value) => { control.value = value; control.onchange(); };
+  const values = control => Array.from(control.options, option => option.value);
+  assert.equal(area.value, north.code);
+  assert.deepEqual(Array.from(filter.options, o => o.text), ['All bulletins (3)', 'Level rose (2)', 'Level fell (2)', 'Cancelled (2)']);
+  const initial = calls.length;
+  get('s1').textContent = 'previous result';
+  choose(filter, 'escalation');
+  assert.equal(get('s1').textContent, '');
+  assert.deepEqual(values(area), [south.code, east.code]);
+  assert.deepEqual(values(issue), ['1', '2']);
+  choose(area, east.code);
+  choose(issue, '2');
+  choose(filter, 'all');
+  assert.equal(issue.value, '2');
+  assert.equal(area.value, east.code);
+  assert.deepEqual(values(issue), ['1', '2', '3', '4']);
+  choose(filter, 'downgrade');
+  assert.deepEqual(values(issue), ['3']);
+  assert.match(get('sample-selection').textContent, /East .*03:00:00.*Level 2 \(from level 4\)/);
+  choose(filter, 'cancellation');
+  assert.match(get('sample-selection').textContent, /East .*04:00:00.*Cancelled/);
+  assert.deepEqual(values(area), [south.code, east.code]);
+  assert.deepEqual(values(issue), ['4']);
+  assert.equal(calls.length, initial);
+  let selection;
+  setReplay(body => { selection = body; return new Response(null, { status: 401 }); });
+  await get('sample-preview').onclick();
+  assert.deepEqual(selection, { scenario: 'sample', areaCode: east.code, bulletinId: '4' });
+});
 
 test('following municipal reports preserves selection and never replays on navigation', async () => {
   const { get, calls, select, issued, updated, cancelled, refresh, setRows, setFollowId } = await mountConsole();
