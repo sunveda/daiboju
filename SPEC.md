@@ -905,6 +905,14 @@ Run the offline inspector for one municipality and inclusive JST issue dates. Re
 python3 scripts/archive_jma.py drill-history --trace-updates "$archive" rain 4720900 2026-11-27
 ```
 
+For the starting bulletin alongside every row, including unchanged updates, run the same command with `--with-issuance`. This includes the trace and omission times automatically.
+
+```sh
+python3 scripts/archive_jma.py drill-history --with-issuance "$archive" rain 4720900 2026-11-27 2026-11-28
+```
+
+Each trace row gains `issuanceEvidence` with the starting bulletin for this municipality, its one-based position, elapsed seconds and the number of saved municipal bulletins strictly between them. An issuance references itself with zero elapsed seconds. When no link survives, evidence is null and `issuanceGap` points to the first break or boundary. These intervals describe the saved reports only.
+
 The optional `updateTrace` has one row per saved bulletin in issue order. Match `bulletinId` and `issuanceId` to the original entries in `bulletins`. Each 発表 starts a new trace, including an escalation. Later reports can refer to that issuance only when each stated previous level matches the immediately preceding saved numeric level. An omission between or tied with those issue times breaks the link. Check `omissionTimes` for the affected intervals. A missing level or mismatch also ends the chain. An explicit 解除 can carry the last linked ID, then closes the trace. A no-warning entry clears it without implying cancellation.
 
 A null issuance ID leaves the relationship unknown. `reportedChange` still describes the bulletin's own evidence. An archive can be incomplete even with no pending downloads. This comparison of saved records does not establish current warning status, actual recipients or delivery. It never triggers either stage.
