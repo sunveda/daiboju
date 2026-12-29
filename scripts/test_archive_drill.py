@@ -23,6 +23,21 @@ DAY = date(2026, 11, 27)
 
 
 class ArchiveDrillTests(unittest.TestCase):
+    def test_history_evidence_preserves_unchanged_updates_and_first_omission(self):
+        rows = [{"id": str(i), "issuedAt": f"2026-11-27T0{i}:30:00+09:00", "status": status,
+                 "level": None if status == "解除" else 3, "previousLevel": 3}
+                for i, status in enumerate(("発表", "継続", "継続", "解除", "継続", "発表"))]
+        snapshot = {"bulletins": rows, "omissionTimes": [{"issuedAt": "2026-11-27T02:00:00+09:00", "count": 1}]}
+        trace = trace_municipal_updates(snapshot, with_issuance=True)
+        self.assertEqual(trace[1]["issuanceEvidence"], {"bulletin": rows[0], "position": 1,
+                                                        "elapsedSeconds": 3600, "interveningBulletins": 0})
+        for step in trace[2:4]:
+            self.assertIsNone(step["issuanceEvidence"])
+            self.assertEqual(step["issuanceGap"], {"position": 3, "bulletinId": "2", "reason": "area_omitted"})
+        self.assertEqual(trace[4]["issuanceGap"]["reason"], "after_cancellation")
+        self.assertEqual(trace[5]["issuanceEvidence"]["position"], 6)
+        self.assertNotIn("issuanceGap", trace[5])
+
     def test_update_trace_never_reconnects_across_a_gap_or_terminal_row(self):
         def row(hour, status, before, level):
             return {"issuedAt": f"2026-11-27T{hour:02d}:00:00+09:00", "id": str(hour),
@@ -408,6 +423,19 @@ class ArchiveDrillTests(unittest.TestCase):
                 traced = json.loads(subprocess.check_output([sys.executable, ROOT / "scripts/archive_jma.py",
                     "drill-history", "--trace-updates", path, hazard, CODE, DAY.isoformat(), "2026-11-28"]))
                 self.assertEqual(path.read_bytes(), original)
+                expanded = json.loads(subprocess.check_output([sys.executable, ROOT / "scripts/archive_jma.py",
+                    "drill-history", "--with-issuance", path, hazard, CODE, DAY.isoformat(), "2026-11-28"]))
+                self.assertEqual(path.read_bytes(), original)
+                for index, step in enumerate(expanded["updateTrace"]):
+                    evidence = step.pop("issuanceEvidence")
+                    if evidence is not None:
+                        origin = result["bulletins"][evidence["position"] - 1]
+                        self.assertEqual(origin, evidence["bulletin"])
+                        self.assertEqual(origin["id"], step["issuanceId"])
+                        self.assertEqual(evidence["interveningBulletins"], max(0, index - evidence["position"]))
+                    else:
+                        self.assertIn("reason", step.pop("issuanceGap"))
+                self.assertEqual(expanded, traced)
                 trace = traced.pop("updateTrace")
                 self.assertEqual(traced.pop("omissionTimes"), [])
                 self.assertEqual(traced, result)

@@ -954,7 +954,7 @@ def bulletin_instant(row):
     return datetime.fromisoformat(row["issuedAt"].replace("Z", "+00:00"))
 
 
-def trace_municipal_updates(snapshot, *, product_times=None):
+def trace_municipal_updates(snapshot, *, product_times=None, with_issuance=False):
     """Link only adjacent, validated municipal rows back to a saved issuance."""
     if product_times is None:
         times = sorted(bulletin_instant(row) for row in snapshot["omissionTimes"])
@@ -995,6 +995,14 @@ def trace_municipal_updates(snapshot, *, product_times=None):
         if status == "解除":
             issuance = None
         previous = row
+    if with_issuance:
+        rows = snapshot["bulletins"]
+        positions = {row["id"]: i for i, row in enumerate(rows)}
+        for index, gap in enumerate(issuance_gaps(trace)):
+            step = trace[index]
+            step["issuanceEvidence"] = issuance_evidence(rows, positions, index, step["issuanceId"])
+            if gap is not None:
+                step["issuanceGap"] = gap
     return trace
 
 
@@ -1023,6 +1031,17 @@ def find_previous_mismatches(snapshot):
             groups.append({"areas": areas, "matches": matches})
     return {"scannedMunicipalities": scanned, "comparableMunicipalities": comparable,
             "matchingMunicipalities": matched, "matchingTimelines": groups, **drill_queue(snapshot)}
+
+
+def issuance_evidence(rows, positions, index, linked):
+    """Resolve the origin within this municipality, including unchanged updates."""
+    if linked is None:
+        return None
+    origin = positions[linked]
+    start = rows[origin]
+    elapsed = bulletin_instant(rows[index]) - bulletin_instant(start)
+    return {"position": origin + 1, "bulletin": start, "elapsedSeconds": elapsed.total_seconds(),
+            "interveningBulletins": max(0, index - origin - 1)}
 
 
 def issuance_gaps(trace):
@@ -1088,17 +1107,7 @@ def find_drill_changes(snapshot, wanted, *, with_previous=False, trace_updates=F
                     if gap is not None:
                         match["issuanceGap"] = gap
                     if with_issuance:
-                        linked = trace[index]["issuanceId"]
-                        match["issuanceEvidence"] = None
-                        if linked is not None:
-                            origin = positions[linked]
-                            start = rows[origin]
-                            elapsed = bulletin_instant(row) - bulletin_instant(start)
-                            match["issuanceEvidence"] = {
-                                "position": origin + 1, "bulletin": start,
-                                "elapsedSeconds": elapsed.total_seconds(),
-                                "interveningBulletins": max(0, index - origin - 1),
-                            }
+                        match["issuanceEvidence"] = issuance_evidence(rows, positions, index, trace[index]["issuanceId"])
                 if with_previous:
                     earlier = rows[index - 1] if index else None
                     match.update(position=index + 1, precedingBulletin=earlier,
@@ -1277,6 +1286,8 @@ def main():
         drill = commands.add_parser(command, help=help_text)
         drill.add_argument("database")
         drill.add_argument("hazard", choices=PRODUCTS)
+        drill.add_argument("--with-issuance", action="store_true",
+                           help="include the linked municipal issuance and elapsed time, or the trace gap")
         if command == "drill-history":
             drill.add_argument("--trace-updates", action="store_true",
                                help="trace saved updates and cancellations to a municipal issuance, including omission times")
@@ -1298,8 +1309,6 @@ def main():
                                help="filter changes by saved issuance evidence and include the update trace")
             drill.add_argument("--issuance-id", action="append", metavar="ID",
                                help="follow changes traced to one exact saved issuance ID across municipalities")
-            drill.add_argument("--with-issuance", action="store_true",
-                               help="include the linked municipal issuance and elapsed time, or the trace gap")
             drill.add_argument("--with-previous", action="store_true",
                                help="include the preceding saved bulletin and level comparison for each --find-change match")
         drill.add_argument("start", type=date.fromisoformat, help="first JST date (YYYY-MM-DD)")
@@ -1444,12 +1453,13 @@ def main():
                 print(json.dumps({"reports": reports, "pendingDownloadsByProduct": pending}, ensure_ascii=False, indent=2))
                 return 0
             if args.command in ("drill-history", "drill-areas"):
+                trace_history = args.command == "drill-history" and (args.trace_updates or args.with_issuance)
                 result = drill_history(db, args.hazard, getattr(args, "area_code", None), args.start, args.end or args.start,
                                        allow_empty=getattr(args, "allow_empty", False),
                                        omission_times=args.command == "drill-history" and
-                                       (args.omission_times or args.trace_updates))
-                if args.command == "drill-history" and args.trace_updates:
-                    result["updateTrace"] = trace_municipal_updates(result)
+                                       (args.omission_times or trace_history))
+                if trace_history:
+                    result["updateTrace"] = trace_municipal_updates(result, with_issuance=args.with_issuance)
                 if args.command == "drill-areas" and args.find_change:
                     result = find_drill_changes(result, args.find_change, with_previous=args.with_previous,
                                                 trace_updates=args.trace_updates, issuance=args.issuance,
