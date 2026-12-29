@@ -566,6 +566,65 @@ test('finds ties for the largest change in either direction per JST date and exc
   assert.equal(include.disabled, false);
 });
 
+test('filters shared increases and decreases by an inclusive minimum without changing the baseline', async () => {
+  const { select, get, compare, lastRequest } = await openConsole([previous, current]);
+  select.value = current.source;
+  select.onchange();
+  const early = forecast(previous, '2020-12-31T18:00:00+09:00', [100, 0, 10, 3, ...Array(36).fill(5)]);
+  const late = forecast(current, '2020-12-31T12:00:00Z', [10, 0, 4, ...Array(35).fill(5), 4, 100]);
+  await compare(late, early);
+  const request = lastRequest();
+  const minimum = get('wind-minimum');
+  const day = get('wind-day');
+  const include = get('wind-unchanged');
+  const largest = get('wind-largest');
+  const rows = () => get('wind-differences').children;
+  const enter = value => { minimum.value = value; minimum.oninput(); };
+  include.checked = true;
+  include.onchange();
+  enter('10');
+  assert.equal(include.disabled, true);
+  assert.match(get('wind-counts').textContent, /4 of 39 shared periods changed.*Showing 2/);
+  assert.match(get('wind-caption').textContent, /^Changed/);
+  assert.deepEqual(rows().map(row => row.children.slice(1).map(c => c.textContent)), [['0%', '10%'], ['10%', '0%']]);
+  enter('1');
+  assert.equal(rows().length, 4);
+  largest.checked = true;
+  largest.onchange();
+  assert.equal(rows().length, 2);
+  enter('100');
+  assert.equal(rows().length, 0);
+  assert.equal(get('wind-changes').hidden, true);
+  assert.match(get('wind-counts').textContent, /Showing 0/);
+  day.value = day.children[2].value;
+  day.onchange();
+  assert.equal(rows().length, 0);
+  enter('10');
+  assert.equal(rows().length, 1);
+  for (const value of ['0', '-1', '1.5', '101', 'bad']) {
+    enter(value);
+    assert.equal(rows().length, 0);
+    assert.equal(minimum.ariaInvalid, 'true');
+    assert.match(get('wind-counts').textContent, /whole number from 1 to 100/);
+  }
+  minimum.validity = { badInput: true };
+  enter('');
+  assert.equal(rows().length, 0);
+  minimum.validity.badInput = false;
+  enter('');
+  assert.equal(rows().length, 1);
+  assert.equal(include.disabled, true);
+  largest.checked = false;
+  largest.onchange();
+  assert.equal(include.disabled, false);
+  assert.equal(rows().length, 8);
+  assert.equal(lastRequest(), request);
+  enter('2');
+  select.onchange();
+  assert.equal(minimum.oninput, null);
+  assert.equal(minimum.value, '');
+});
+
 test('limits date choices to the actual overlap when the selected forecast starts earlier', async () => {
   const { select, get, compare } = await openConsole([previous, current]);
   select.value = current.source;

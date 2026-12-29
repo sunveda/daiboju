@@ -85,7 +85,7 @@ svg.i { width: 1.25em; height: 1.25em; flex: none; display: block; }
 .field > label, .field > .label { font-weight: 700; display: flex; align-items: center; gap: 8px; }
 .field > :not(.num):not(label):not(.label) { grid-column: 1 / -1; }
 label { display: block; font-weight: 700; }
-select, input[type="email"], input[type="tel"], input[type="password"], input[type="text"] {
+select, input[type="email"], input[type="tel"], input[type="password"], input[type="text"], input[type="number"] {
   width: 100%; font: inherit; font-weight: 500; padding: 12px 14px; border-radius: 10px; border: 1.5px solid var(--line); background: var(--paper); color: var(--ink);
 }
 select:focus, input:focus, button:focus-visible, a:focus-visible { outline: 3px solid color-mix(in srgb, var(--safe) 55%, transparent); outline-offset: 2px; }
