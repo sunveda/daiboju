@@ -1041,9 +1041,10 @@ def issuance_gaps(trace):
             gap = {"reason": "after_cancellation", "position": position, "bulletinId": step["bulletinId"]}
 
 
-def find_drill_changes(snapshot, wanted, *, with_previous=False, trace_updates=False, issuance=None, match_from=None):
+def find_drill_changes(snapshot, wanted, *, with_previous=False, trace_updates=False, issuance=None,
+                       match_from=None, with_issuance=False):
     """Keep the same municipality groups, report identities and product queue snapshot."""
-    trace_updates = trace_updates or issuance is not None
+    trace_updates = trace_updates or issuance is not None or with_issuance
     cutoff = (datetime.combine(match_from, datetime.min.time(), timezone(timedelta(hours=9)))
               if match_from is not None else None)
     if trace_updates:
@@ -1060,11 +1061,14 @@ def find_drill_changes(snapshot, wanted, *, with_previous=False, trace_updates=F
         rows = timeline["bulletins"]
         if trace_updates:
             trace = trace_municipal_updates(timeline, product_times=times)
-        if issuance == "unresolved":
+        if issuance == "unresolved" or with_issuance:
             gaps = issuance_gaps(trace)
+        if with_issuance:
+            # A shared XML report can describe different levels in different areas.
+            positions = {entry["id"]: i for i, entry in enumerate(rows)}
         for index, row in enumerate(rows):
             # An unchanged update can be the first broken link.
-            gap = next(gaps) if issuance == "unresolved" else None
+            gap = next(gaps) if issuance == "unresolved" or with_issuance else None
             # Advance the full gap history before narrowing displayed matches.
             if cutoff is not None and bulletin_instant(row) < cutoff:
                 continue
@@ -1081,6 +1085,18 @@ def find_drill_changes(snapshot, wanted, *, with_previous=False, trace_updates=F
                     match["updateTrace"] = trace[index]
                     if gap is not None:
                         match["issuanceGap"] = gap
+                    if with_issuance:
+                        linked = trace[index]["issuanceId"]
+                        match["issuanceEvidence"] = None
+                        if linked is not None:
+                            origin = positions[linked]
+                            start = rows[origin]
+                            elapsed = bulletin_instant(row) - bulletin_instant(start)
+                            match["issuanceEvidence"] = {
+                                "position": origin + 1, "bulletin": start,
+                                "elapsedSeconds": elapsed.total_seconds(),
+                                "interveningBulletins": max(0, index - origin - 1),
+                            }
                 if with_previous:
                     earlier = rows[index - 1] if index else None
                     match.update(position=index + 1, precedingBulletin=earlier,
@@ -1277,11 +1293,15 @@ def main():
                                help="first JST change date to return, retaining earlier reports for context")
             drill.add_argument("--issuance", choices=("traced", "unresolved"),
                                help="filter changes by saved issuance evidence and include the update trace")
+            drill.add_argument("--with-issuance", action="store_true",
+                               help="include the linked municipal issuance and elapsed time, or the trace gap")
             drill.add_argument("--with-previous", action="store_true",
                                help="include the preceding saved bulletin and level comparison for each --find-change match")
         drill.add_argument("start", type=date.fromisoformat, help="first JST date (YYYY-MM-DD)")
         drill.add_argument("end", type=date.fromisoformat, nargs="?", help="last JST date (inclusive, defaults to first)")
     args = parser.parse_args()
+    if args.command == "drill-areas" and args.with_issuance and not args.find_change:
+        parser.error("--with-issuance requires --find-change")
     if args.command == "drill-areas" and args.with_previous and not args.find_change:
         parser.error("--with-previous requires --find-change")
     if args.command == "drill-areas" and args.match_from is not None:
@@ -1421,7 +1441,7 @@ def main():
                 if args.command == "drill-areas" and args.find_change:
                     result = find_drill_changes(result, args.find_change, with_previous=args.with_previous,
                                                 trace_updates=args.trace_updates, issuance=args.issuance,
-                                                match_from=args.match_from)
+                                                match_from=args.match_from, with_issuance=args.with_issuance)
                 elif args.command == "drill-areas" and args.find_previous_mismatch:
                     result = find_previous_mismatches(result)
                 print(json.dumps(result, ensure_ascii=False))
