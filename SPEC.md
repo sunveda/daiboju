@@ -780,6 +780,14 @@ python3 scripts/archive_jma.py typhoon-history "$archive" 460031 2021-03-19 --pe
 
 The issue dates select reports. The separate timestamp selects a forecast period by exact start, with a required UTC offset or Z. The output gives both endpoints in Japan time and keeps every selected report in order. Only a `reported` row has `probabilityPercent`, including a published zero. A validated table with no exact period has `no_exact_window`. A notice or missing area has `unavailable` and retains its explanation. Check event, storm and area identity before comparing any two saved values. This historical lookup makes no assessment of current conditions.
 
+Add `--compare-previous` to `--period-start` to compare the same three-hour window in successive saved routine issuances. For example:
+
+```sh
+python3 scripts/archive_jma.py typhoon-history "$archive" 460031 2021-03-19 --period-start 2020-09-30T06:00Z --compare-previous --by-event
+```
+
+Each `comparison` gives the one-based `previousArchivePosition` in the ungrouped selection and signed `changePoints` (current minus earlier in percentage points), or a `reason` alone. A published zero and an unchanged value are valid. The comparison skips other identified events and exercises. Missing event IDs reset all baselines. Unknown status resets that event. Notices, missing windows, different storm or area identity, repeated sources and tied issue times prevent comparison with the immediately preceding routine entry for that event. Grouping happens afterwards. The archive may have gaps. This is an offline comparison of saved reports only.
+
 Use the offline `typhoon-areas` results to choose a code for the console or `typhoon-history`. Omit the end date for a single JST issue day. Each row counts validated reports containing that code, area name and district. A name or district change produces a separate row. The history lookup by code includes both names.
 
 `validatedReports` counts complete tables once each. `metadataOnlyReports` counts notices such as corrections, cancellations and unsupported tables separately. Neither count establishes current conditions. A later cancellation does not remove a historical table. Check the report history for notices. `pendingDownloads` covers all dates for this product.

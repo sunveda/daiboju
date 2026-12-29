@@ -167,6 +167,39 @@ class TyphoonForecastTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 forecast_period([], invalid)
 
+    def test_exact_period_deltas_preserve_archive_positions_and_do_not_bridge_notices(self):
+        day = date(2021, 3, 19)
+        row = forecast_history([("one", self.raw)], "460031", day, day)[0]
+        start = "2020-09-30T06:00Z"
+
+        def sample(i, probability):
+            area = dict(row["area"], threeHourly=[probability] * 40)
+            return dict(row, source=str(i), issuedAt=f"2021-03-19T10:0{i}:00Z", area=area)
+
+        a, b, c, d = sample(1, 0), sample(2, 25), sample(3, 25), sample(4, 0)
+        reports = [a, dict(a, eventId="another"), dict(a, status="試験"), b, c, d]
+        groups = forecast_selection(reports, period_start=start, by_event=True, compare_previous=True)["eventGroups"]
+        self.assertEqual([r["comparison"] for r in groups[0]["reports"]], [
+            {"reason": "no_baseline"}, {"previousArchivePosition": 1, "changePoints": 25},
+            {"previousArchivePosition": 4, "changePoints": 0}, {"previousArchivePosition": 5, "changePoints": -25}])
+        self.assertEqual(groups[2]["reports"][0]["comparison"], {"reason": "non_routine"})
+        self.assertNotIn("comparison", a)
+        notice = {k: v for k, v in b.items() if k != "area"}
+        for barrier, reason in (
+                (dict(notice, eventId=" "), "no_baseline"), (dict(notice, status=None), "no_baseline"),
+                (dict(notice, infoType="取消"), "previous_unreported"),
+                (dict(b, forecastStart="2020-09-30T07:00Z"), "previous_unreported"),
+                (dict(b, storm="other"), "identity_changed"),
+                (dict(b, area=dict(b["area"], district="other")), "identity_changed"),
+                (dict(b, issuedAt="2021-03-19T19:03:00+09:00"), "not_distinct_issuances"),
+                (dict(b, source=c["source"]), "not_distinct_issuances")):
+            with self.subTest(reason=reason):
+                rows = forecast_selection([a, barrier, c, d], period_start=start, compare_previous=True)["reports"]
+                self.assertEqual(rows[2]["comparison"], {"reason": reason})
+                self.assertEqual(rows[3]["comparison"], {"previousArchivePosition": 3, "changePoints": -25})
+        with self.assertRaisesRegex(ValueError, "requires --period-start"):
+            forecast_selection([], compare_previous=True)
+
     def test_grouped_windows_isolate_events_statuses_and_unidentified_notices(self):
         day = date(2021, 3, 19)
         row = forecast_history([("one", self.raw)], "460031", day, day)[0]
@@ -231,6 +264,15 @@ class TyphoonForecastTests(unittest.TestCase):
             self.assertIn(b"--list-periods", error.exception.stderr)
             single = run("typhoon-history", first["code"], "2021-03-19", "--period-start", start)
             self.assertEqual(single["pendingDownloads"], 1)
+            self.assertNotIn("comparison", single["reports"][0])
+            compared = run("typhoon-history", first["code"], "2021-03-19", "--period-start", start, "--compare-previous")
+            self.assertEqual(compared["reports"][0].pop("comparison"), {"reason": "no_baseline"})
+            self.assertEqual(compared, single)
+            with self.assertRaises(subprocess.CalledProcessError) as error:
+                subprocess.check_output([sys.executable, str(ROOT / "scripts/archive_jma.py"), "typhoon-history",
+                                         str(path), first["code"], "2021-03-19", "--compare-previous"], stderr=subprocess.PIPE)
+            self.assertEqual(error.exception.returncode, 2)
+            self.assertIn(b"requires --period-start", error.exception.stderr)
             for flags, baseline in (([], history), (["--list-periods"], windows), (["--period-start", start], single)):
                 grouped = run("typhoon-history", first["code"], "2021-03-19", "--by-event", *flags)
                 group, = grouped.pop("eventGroups")

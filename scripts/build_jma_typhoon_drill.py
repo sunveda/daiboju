@@ -255,9 +255,48 @@ def forecast_period(reports, period_start):
     return {"periodJst": {"start": start.isoformat(), "end": end.isoformat()}, "reports": rows}
 
 
-def forecast_selection(reports, *, list_periods=False, period_start=None, by_event=False):
+def compare_periods(rows):
+    """Annotate a single window in archive order, before grouping can hide intervening notices."""
+    previous = {}
+    for position, row in enumerate(rows, 1):
+        event, status = row.get("eventId"), row.get("status")
+        if not (event or "").strip():
+            previous.clear()
+            row["comparison"] = {"reason": "unknown_event"}
+            continue
+        if not (status or "").strip():
+            previous.pop(event, None)
+            row["comparison"] = {"reason": "unknown_status"}
+            continue
+        if status != "通常":
+            row["comparison"] = {"reason": "non_routine"}
+            continue
+        prior = previous.get(event)
+        previous[event] = position, row
+        if row["periodStatus"] != "reported" or row["infoType"] != "発表":
+            row["comparison"] = {"reason": "unreported"}
+        elif prior is None:
+            row["comparison"] = {"reason": "no_baseline"}
+        else:
+            index, old = prior
+            if old["periodStatus"] != "reported" or old["infoType"] != "発表":
+                row["comparison"] = {"reason": "previous_unreported"}
+            elif old["source"] == row["source"] or instant(old["issuedAt"]) >= instant(row["issuedAt"]):
+                row["comparison"] = {"reason": "not_distinct_issuances"}
+            elif not row.get("storm") or old["storm"] != row["storm"] or old["area"] != row["area"]:
+                row["comparison"] = {"reason": "identity_changed"}
+            else:
+                row["comparison"] = {"previousArchivePosition": index,
+                                     "changePoints": row["probabilityPercent"] - old["probabilityPercent"]}
+
+
+def forecast_selection(reports, *, list_periods=False, period_start=None, by_event=False, compare_previous=False):
     """Apply an exact window before grouping so even an empty history validates the input."""
     result = forecast_period(reports, period_start) if period_start is not None else {"reports": reports}
+    if compare_previous:
+        if period_start is None or list_periods:
+            raise ValueError("--compare-previous requires --period-start")
+        compare_periods(result["reports"])
     if not by_event:
         return forecast_periods(reports) if list_periods else result
 
