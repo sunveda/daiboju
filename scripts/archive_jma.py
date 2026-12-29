@@ -1257,7 +1257,7 @@ def main():
             wind.add_argument("--by-event", action="store_true",
                               help="separate event IDs and publication statuses, retaining archive positions")
             wind.add_argument("--compare-previous", action="store_true",
-                              help="show percentage point changes for --period-start against the previous saved issuance")
+                              help="compare successive saved issuances with --period-start or --list-periods")
             window = wind.add_mutually_exclusive_group()
             window.add_argument("--list-periods", action="store_true", help="list three-hour forecast windows for this area")
             window.add_argument("--period-start", help="select one three-hour window by exact ISO start with UTC offset")
@@ -1318,8 +1318,8 @@ def main():
         drill.add_argument("start", type=date.fromisoformat, help="first JST date (YYYY-MM-DD)")
         drill.add_argument("end", type=date.fromisoformat, nargs="?", help="last JST date (inclusive, defaults to first)")
     args = parser.parse_args()
-    if args.command == "typhoon-history" and args.compare_previous and args.period_start is None:
-        parser.error("--compare-previous requires --period-start")
+    if args.command == "typhoon-history" and args.compare_previous and not args.list_periods and args.period_start is None:
+        parser.error("--compare-previous requires --period-start or --list-periods")
     if args.command == "drill-areas" and args.issuance_id:
         if not args.find_change:
             parser.error("--issuance-id requires --find-change")

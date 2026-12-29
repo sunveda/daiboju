@@ -167,6 +167,47 @@ class TyphoonForecastTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 forecast_period([], invalid)
 
+    def test_window_index_reconciles_shifted_tables_and_respects_cross_group_barriers(self):
+        day = date(2021, 3, 19)
+        row = forecast_history([("one", self.raw)], "460031", day, day)[0]
+        def saved(i, start, values):
+            area = dict(row["area"], threeHourly=values)
+            return dict(row, source=str(i), issuedAt=f"2021-03-19T10:0{i}:00Z", area=area,
+                        forecastStart="2020-09-30T" + start)
+        a = saved(1, "06:00Z", [5, 10, 20])
+        b = saved(2, "18:00+09:00", [0, 20, 30])
+        c = saved(3, "12:00Z", [40, 20, 0])
+        notice = {"eventId": None, "status": "通常", "notice": "unknown"}
+        rows = [a, dict(a, eventId="other"), b, c, notice, saved(4, "12:00Z", [25, 25, 25])]
+        plain = forecast_selection(rows, list_periods=True)
+        changes = forecast_selection(rows, list_periods=True, compare_previous=True)
+        self.assertEqual(changes["unavailableReports"], 1)
+        self.assertEqual([r["comparisons"] for r in changes["periodsJst"]], [
+            dict(higher=0, lower=0, unchanged=0, uncompared=2),
+            dict(higher=0, lower=1, unchanged=0, uncompared=2),
+            dict(higher=1, lower=0, unchanged=1, uncompared=3),
+            dict(higher=0, lower=1, unchanged=0, uncompared=2),
+            dict(higher=0, lower=0, unchanged=0, uncompared=2)])
+        grouped = forecast_selection(rows, list_periods=True, compare_previous=True, by_event=True)
+        for index, window in enumerate(changes["periodsJst"]):
+            totals = window.pop("comparisons")
+            self.assertEqual(window, plain["periodsJst"][index])
+            self.assertEqual(sum(totals.values()), window["reports"])
+            exact = forecast_selection(rows, period_start=window["start"], compare_previous=True)
+            for field in ("higher", "lower", "unchanged"):
+                self.assertEqual(totals[field], exact["comparisonSummary"][field])
+                self.assertEqual(totals[field], sum(p["comparisons"][field] for group in grouped["eventGroups"]
+                                                   for p in group["periodsJst"] if p["start"] == window["start"]))
+        self.assertEqual(grouped["eventGroups"][0]["periodsJst"][2]["comparisons"]["uncompared"], 2)
+        self.assertEqual(grouped["eventGroups"][-1]["unavailableReports"], 1)
+        self.assertEqual(forecast_selection([], list_periods=True, compare_previous=True), forecast_periods([]))
+        for start in ("07:00Z", "06:00Z"):
+            previous = saved(1, "09:00Z", [10, 20])
+            newer = saved(2, start, [0, 15])
+            windows = forecast_selection([previous, newer], list_periods=True, compare_previous=True)["periodsJst"]
+            self.assertEqual(sum(r["comparisons"]["higher"] for r in windows), int(start == "06:00Z"))
+            self.assertEqual(sum(r["comparisons"]["lower"] for r in windows), 0)
+
     def test_exact_period_deltas_preserve_archive_positions_and_do_not_bridge_notices(self):
         day = date(2021, 3, 19)
         row = forecast_history([("one", self.raw)], "460031", day, day)[0]
@@ -269,6 +310,10 @@ class TyphoonForecastTests(unittest.TestCase):
             self.assertEqual(windows["pendingDownloads"], 1)
             self.assertEqual(len(windows["periodsJst"]), 40)
             self.assertNotIn("reports", windows)
+            compared = run("typhoon-history", first["code"], "2021-03-19", "--list-periods", "--compare-previous")
+            for window in compared["periodsJst"]:
+                self.assertEqual(window.pop("comparisons"), dict(higher=0, lower=0, unchanged=0, uncompared=1))
+            self.assertEqual(compared, windows)
             start = windows["periodsJst"][0]["start"]
             with self.assertRaises(subprocess.CalledProcessError) as error:
                 subprocess.check_output([sys.executable, str(ROOT / "scripts/archive_jma.py"), "typhoon-history",

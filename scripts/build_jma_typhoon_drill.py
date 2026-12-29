@@ -201,13 +201,14 @@ def forecast_history(documents, code, start, end):
     return [row for _, _, row in rows]
 
 
-def forecast_periods(reports):
+def forecast_periods(reports, baselines=None):
     """Index exact area windows across saved reports, irrespective of their published value."""
     counts = Counter()
+    changes = {}
     unavailable = 0
     step = timedelta(hours=3)
     jst = timezone(timedelta(hours=9))
-    for report in reports:
+    for index, report in enumerate(reports):
         if "area" not in report:
             unavailable += 1
             continue
@@ -215,13 +216,28 @@ def forecast_periods(reports):
             start = instant(report["forecastStart"]).astimezone(jst)
             if start.microsecond:
                 raise ValueError("Expected a whole-second forecast period start")
-            for _ in report["area"]["threeHourly"]:
+            prior = baselines[index] if baselines is not None else None
+            earlier, offset = (), 0
+            if prior is not None:
+                offset, remainder = divmod(start - instant(prior["forecastStart"]), step)
+                if not remainder:
+                    earlier = prior["area"]["threeHourly"]
+            for i, value in enumerate(report["area"]["threeHourly"]):
                 counts[start] += 1
+                if 0 <= i + offset < len(earlier):
+                    delta = value - earlier[i + offset]
+                    totals = changes.setdefault(start, {"higher": 0, "lower": 0, "unchanged": 0})
+                    totals["higher" if delta > 0 else "lower" if delta < 0 else "unchanged"] += 1
                 start += step
         except OverflowError as exc:
             raise ValueError("Invalid forecast period range") from exc
-    periods = [{"start": start.isoformat(), "end": (start + step).isoformat(), "reports": count}
-               for start, count in sorted(counts.items())]
+    periods = []
+    for start, count in sorted(counts.items()):
+        period = {"start": start.isoformat(), "end": (start + step).isoformat(), "reports": count}
+        if baselines is not None:
+            totals = changes.get(start, {"higher": 0, "lower": 0, "unchanged": 0})
+            period["comparisons"] = {**totals, "uncompared": count - sum(totals.values())}
+        periods.append(period)
     return {"periodsJst": periods, "unavailableReports": unavailable}
 
 
@@ -244,7 +260,7 @@ def forecast_period(reports, period_start):
             row["periodStatus"] = "unavailable"
         else:
             area = report["area"]
-            row["area"] = {key: area[key] for key in ("code", "name", "districtCode", "district")}
+            row["area"] = {key: area[key] for key in AREA_FIELDS}
             index, remainder = divmod(start - instant(report["forecastStart"]), step)
             if not remainder and 0 <= index < len(area["threeHourly"]):
                 row["periodStatus"] = "reported"
@@ -255,39 +271,52 @@ def forecast_period(reports, period_start):
     return {"periodJst": {"start": start.isoformat(), "end": end.isoformat()}, "reports": rows}
 
 
-def compare_periods(rows):
-    """Annotate a single window in archive order, before grouping can hide intervening notices."""
+AREA_FIELDS = ("code", "name", "districtCode", "district")
+
+
+def comparison_bases(rows):
+    """Return the previous comparable archive position or a reason, before any grouping."""
     previous = {}
     for position, row in enumerate(rows, 1):
         event, status = row.get("eventId"), row.get("status")
         if not (event or "").strip():
             previous.clear()
-            row["comparison"] = {"reason": "unknown_event"}
+            yield "unknown_event"
             continue
         if not (status or "").strip():
             previous.pop(event, None)
-            row["comparison"] = {"reason": "unknown_status"}
+            yield "unknown_status"
             continue
         if status != "通常":
-            row["comparison"] = {"reason": "non_routine"}
+            yield "non_routine"
             continue
         prior = previous.get(event)
         previous[event] = position, row
-        if row["periodStatus"] != "reported" or row["infoType"] != "発表":
-            row["comparison"] = {"reason": "unreported"}
+        if "area" not in row or row.get("periodStatus", "reported") != "reported" or row["infoType"] != "発表":
+            yield "unreported"
         elif prior is None:
-            row["comparison"] = {"reason": "no_baseline"}
+            yield "no_baseline"
         else:
             index, old = prior
-            if old["periodStatus"] != "reported" or old["infoType"] != "発表":
-                row["comparison"] = {"reason": "previous_unreported"}
+            if "area" not in old or old.get("periodStatus", "reported") != "reported" or old["infoType"] != "発表":
+                yield "previous_unreported"
             elif old["source"] == row["source"] or instant(old["issuedAt"]) >= instant(row["issuedAt"]):
-                row["comparison"] = {"reason": "not_distinct_issuances"}
-            elif not row.get("storm") or old["storm"] != row["storm"] or old["area"] != row["area"]:
-                row["comparison"] = {"reason": "identity_changed"}
+                yield "not_distinct_issuances"
+            elif (not row.get("storm") or old["storm"] != row["storm"]
+                  or any(old["area"][k] != row["area"][k] for k in AREA_FIELDS)):
+                yield "identity_changed"
             else:
-                row["comparison"] = {"previousArchivePosition": index,
-                                     "changePoints": row["probabilityPercent"] - old["probabilityPercent"]}
+                yield index
+
+
+def compare_periods(rows):
+    """Annotate a single window in archive order, before grouping can hide intervening notices."""
+    for row, base in zip(rows, comparison_bases(rows)):
+        if isinstance(base, str):
+            row["comparison"] = {"reason": base}
+        else:
+            delta = row["probabilityPercent"] - rows[base - 1]["probabilityPercent"]
+            row["comparison"] = {"previousArchivePosition": base, "changePoints": delta}
 
 
 def comparison_summary(rows, positions=None):
@@ -318,14 +347,19 @@ def comparison_summary(rows, positions=None):
 def forecast_selection(reports, *, list_periods=False, period_start=None, by_event=False, compare_previous=False):
     """Apply an exact window before grouping so even an empty history validates the input."""
     result = forecast_period(reports, period_start) if period_start is not None else {"reports": reports}
-    if compare_previous:
-        if period_start is None or list_periods:
-            raise ValueError("--compare-previous requires --period-start")
+    baselines = None
+    if compare_previous and list_periods:
+        if period_start is not None:
+            raise ValueError("Select either --period-start or --list-periods")
+        baselines = [reports[base - 1] if isinstance(base, int) else None for base in comparison_bases(reports)]
+    elif compare_previous:
+        if period_start is None:
+            raise ValueError("--compare-previous requires --period-start or --list-periods")
         compare_periods(result["reports"])
         if not by_event:
             result["comparisonSummary"] = comparison_summary(result["reports"])
     if not by_event:
-        return forecast_periods(reports) if list_periods else result
+        return forecast_periods(reports, baselines) if list_periods else result
 
     groups = {}
     for position, row in enumerate(result.pop("reports"), 1):
@@ -335,12 +369,13 @@ def forecast_selection(reports, *, list_periods=False, period_start=None, by_eve
         group = groups.setdefault(key, {"eventId": event, "status": status, "archivePositions": [], "reports": []})
         group["archivePositions"].append(position)
         group["reports"].append(row)
-    if compare_previous:
-        for group in groups.values():
-            group["comparisonSummary"] = comparison_summary(group["reports"], group["archivePositions"])
-    if list_periods:
-        for group in groups.values():
-            group.update(forecast_periods(group.pop("reports")))
+    for group in groups.values():
+        positions = group["archivePositions"]
+        if list_periods:
+            earlier = [baselines[i - 1] for i in positions] if baselines is not None else None
+            group.update(forecast_periods(group.pop("reports"), earlier))
+        elif compare_previous:
+            group["comparisonSummary"] = comparison_summary(group["reports"], positions)
     return {**result, "eventGroups": list(groups.values())}
 
 
