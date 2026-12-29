@@ -763,6 +763,14 @@ python3 scripts/archive_jma.py typhoon-history "$archive" 460031 2021-03-19 --li
 
 Each row in `periodsJst` gives the exact start and end in Japan time and the number of saved reports containing that window for the area. A published zero counts. Times can fall outside the issue dates. The count can span several storms or publication groups. Check the event IDs and notices in the history before comparing reports. `unavailableReports` counts entries with no validated table for the selected area, including cancellations. Copy a listed start into a separate query with `--period-start`.
 
+To locate windows that changed, combine `--list-periods` with `--compare-previous`. Use the issue dates for your archive.
+
+```sh
+python3 scripts/archive_jma.py typhoon-history "$archive" 460031 2021-03-19 --list-periods --compare-previous --by-event
+```
+
+Each window now includes `comparisons` with counts of higher, lower, unchanged and uncompared values. Together these equal the number of reports containing that exact window. Uncompared means there was no comparable previous value for that report, including at the start of the selected history. A notice contributes no value. It can still prevent a comparison, even after grouping. Choose a start with higher or lower values and use `--period-start` with `--compare-previous` to inspect the original reports. This historical index does not evaluate current risk.
+
 Add `--by-event` to separate storms and publication statuses before counting windows. Use it with the full history, the period list or an exact period.
 
 ```sh
