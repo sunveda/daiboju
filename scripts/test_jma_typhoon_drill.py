@@ -233,6 +233,33 @@ class TyphoonForecastTests(unittest.TestCase):
                 period = next(p for p in group["periodsJst"] if p["start"] == window["start"])
                 self.assertEqual(period["largestChanges"], selected["comparisonSummary"]["largestChanges"])
 
+    def test_filter_compares_absolute_changes_and_preserves_groups(self):
+        day = date(2021, 3, 19)
+        row = forecast_history([("one", self.raw)], "460031", day, day)[0]
+        def sample(i, event, values):
+            return dict(row, eventId=event, source=str(i), issuedAt=f"2021-03-19T10:0{i}:00Z",
+                        area=dict(row["area"], threeHourly=values))
+        rows = [sample(1, "a", [10, 20, 0, 0, 2]), sample(2, "b", [12]),
+                sample(3, "a", [0, 29, 10, 100, 2]), {"eventId": "a", "status": "通常", "notice": "cancel"}]
+        options = dict(list_periods=True, compare_previous=True)
+        full = forecast_selection(rows, **options)["periodsJst"]
+        result = forecast_selection(rows, min_change_points=10, **options)
+        self.assertEqual(result, dict(periodsJst=[full[0], full[2], full[3]], unavailableReports=1,
+                                      minChangePoints=10, omittedPeriods=2))
+        groups = forecast_selection(rows, by_event=True, min_change_points=100, **options)["eventGroups"]
+        self.assertEqual(groups[0]["archivePositions"], [1, 3, 4])
+        self.assertEqual(groups[0]["periodsJst"], [full[3]])
+        self.assertEqual(groups[0]["unavailableReports"], 1)
+        self.assertEqual(groups[1]["periodsJst"], [])
+        self.assertEqual(groups[1]["omittedPeriods"], 1)
+        for invalid in (True, 0, -1, 101, 1.2):
+            with self.assertRaises(ValueError):
+                forecast_selection([], min_change_points=invalid, **options)
+        with self.assertRaises(ValueError):
+            forecast_selection([], min_change_points=1, list_periods=True)
+        with self.assertRaises(ValueError):
+            forecast_periods([], min_change_points=1)
+
     def test_exact_period_deltas_preserve_archive_positions_and_do_not_bridge_notices(self):
         day = date(2021, 3, 19)
         row = forecast_history([("one", self.raw)], "460031", day, day)[0]
@@ -318,7 +345,8 @@ class TyphoonForecastTests(unittest.TestCase):
 
             def run(*args):
                 return json.loads(subprocess.check_output(
-                    [sys.executable, str(ROOT / "scripts/archive_jma.py"), args[0], str(path), *args[1:]]))
+                    [sys.executable, str(ROOT / "scripts/archive_jma.py"), args[0], str(path), *args[1:]],
+                    stderr=subprocess.PIPE))
 
             empty = run("typhoon-areas", "2021-03-18")
             self.assertEqual(empty, {"areas": [], "validatedReports": 0, "metadataOnlyReports": 0,
@@ -340,6 +368,15 @@ class TyphoonForecastTests(unittest.TestCase):
                 self.assertEqual(window.pop("largestChanges"), [])
                 self.assertEqual(window.pop("comparisons"), dict(higher=0, lower=0, unchanged=0, uncompared=1))
             self.assertEqual(compared, windows)
+            filtered = run("typhoon-history", first["code"], "2021-03-19", "--list-periods",
+                           "--compare-previous", "--min-change-points", "1")
+            self.assertEqual(filtered, dict(windows, periodsJst=[], minChangePoints=1, omittedPeriods=40))
+            for flags in (["--min-change-points", "1"], ["--list-periods", "--min-change-points", "2"],
+                          ["--list-periods", "--compare-previous", "--min-change-points", "101"]):
+                with self.assertRaises(subprocess.CalledProcessError) as error:
+                    run("typhoon-history", first["code"], "2021-03-19", *flags)
+                self.assertEqual(error.exception.returncode, 2)
+                self.assertIn(b"--min-change-points", error.exception.stderr)
             start = windows["periodsJst"][0]["start"]
             with self.assertRaises(subprocess.CalledProcessError) as error:
                 subprocess.check_output([sys.executable, str(ROOT / "scripts/archive_jma.py"), "typhoon-history",

@@ -212,8 +212,17 @@ def record_largest(largest, position, base, delta):
         largest.append({"archivePosition": position, "previousArchivePosition": base, "changePoints": delta})
 
 
-def forecast_periods(reports, baselines=None, positions=None):
+def validate_change_filter(min_change_points, list_periods, compare_previous):
+    if min_change_points is not None:
+        if not (list_periods and compare_previous):
+            raise ValueError("--min-change-points requires --list-periods and --compare-previous")
+        if type(min_change_points) is not int or not 1 <= min_change_points <= 100:
+            raise ValueError("--min-change-points must be an integer from 1 to 100")
+
+
+def forecast_periods(reports, baselines=None, positions=None, min_change_points=None):
     """Index exact area windows across saved reports, irrespective of their published value."""
+    validate_change_filter(min_change_points, True, baselines is not None)
     counts = Counter()
     changes = {}
     peaks = {}
@@ -254,7 +263,13 @@ def forecast_periods(reports, baselines=None, positions=None):
             period["largestChanges"] = peaks.get(start, [])
             period["comparisons"] = {**totals, "uncompared": count - sum(totals.values())}
         periods.append(period)
-    return {"periodsJst": periods, "unavailableReports": unavailable}
+    result = {"periodsJst": periods, "unavailableReports": unavailable}
+    if min_change_points is not None:
+        # Filter after all comparisons so hidden periods cannot change the baseline.
+        kept = [p for p in periods if p["largestChanges"]
+                and abs(p["largestChanges"][0]["changePoints"]) >= min_change_points]
+        result.update(periodsJst=kept, minChangePoints=min_change_points, omittedPeriods=len(periods) - len(kept))
+    return result
 
 
 def forecast_period(reports, period_start):
@@ -355,8 +370,10 @@ def comparison_summary(rows, positions=None):
     return {**counts, "skippedByReason": dict(skipped), "largestChanges": largest}
 
 
-def forecast_selection(reports, *, list_periods=False, period_start=None, by_event=False, compare_previous=False):
+def forecast_selection(reports, *, list_periods=False, period_start=None, by_event=False,
+                       compare_previous=False, min_change_points=None):
     """Apply an exact window before grouping so even an empty history validates the input."""
+    validate_change_filter(min_change_points, list_periods, compare_previous)
     result = forecast_period(reports, period_start) if period_start is not None else {"reports": reports}
     baselines = None
     if compare_previous and list_periods:
@@ -371,7 +388,7 @@ def forecast_selection(reports, *, list_periods=False, period_start=None, by_eve
         if not by_event:
             result["comparisonSummary"] = comparison_summary(result["reports"])
     if not by_event:
-        return forecast_periods(reports, baselines) if list_periods else result
+        return forecast_periods(reports, baselines, min_change_points=min_change_points) if list_periods else result
 
     groups = {}
     for position, row in enumerate(result.pop("reports"), 1):
@@ -385,7 +402,7 @@ def forecast_selection(reports, *, list_periods=False, period_start=None, by_eve
         positions = group["archivePositions"]
         if list_periods:
             earlier = [baselines[i - 1] for i in positions] if baselines is not None else None
-            group.update(forecast_periods(group.pop("reports"), earlier, positions))
+            group.update(forecast_periods(group.pop("reports"), earlier, positions, min_change_points))
         elif compare_previous:
             group["comparisonSummary"] = comparison_summary(group["reports"], positions)
     return {**result, "eventGroups": list(groups.values())}
