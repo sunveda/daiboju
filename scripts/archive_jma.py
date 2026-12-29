@@ -1042,9 +1042,9 @@ def issuance_gaps(trace):
 
 
 def find_drill_changes(snapshot, wanted, *, with_previous=False, trace_updates=False, issuance=None,
-                       match_from=None, with_issuance=False):
+                       match_from=None, with_issuance=False, issuance_id=None):
     """Keep the same municipality groups, report identities and product queue snapshot."""
-    trace_updates = trace_updates or issuance is not None or with_issuance
+    trace_updates = trace_updates or issuance is not None or with_issuance or issuance_id is not None
     cutoff = (datetime.combine(match_from, datetime.min.time(), timezone(timedelta(hours=9)))
               if match_from is not None else None)
     if trace_updates:
@@ -1078,6 +1078,8 @@ def find_drill_changes(snapshot, wanted, *, with_previous=False, trace_updates=F
                 if trace_updates:
                     # Filter only after tracing the complete product window. An
                     # unchanged or omitted municipality can break a later link.
+                    if issuance_id is not None and trace[index]["issuanceId"] != issuance_id:
+                        continue
                     if issuance is not None:
                         state = "unresolved" if trace[index]["issuanceId"] is None else "traced"
                         if state != issuance:
@@ -1107,6 +1109,7 @@ def find_drill_changes(snapshot, wanted, *, with_previous=False, trace_updates=F
             groups.append({"areas": areas, "matches": changes})
     return {"change": wanted, **({"matchFromJst": match_from.isoformat()} if match_from else {}),
             **({"issuanceFilter": issuance} if issuance is not None else {}),
+            **({"issuanceId": issuance_id} if issuance_id is not None else {}),
             "scannedMunicipalities": scanned, "matchingMunicipalities": matched,
             "matchingTimelines": groups, **drill_queue(snapshot)}
 
@@ -1293,6 +1296,8 @@ def main():
                                help="first JST change date to return, retaining earlier reports for context")
             drill.add_argument("--issuance", choices=("traced", "unresolved"),
                                help="filter changes by saved issuance evidence and include the update trace")
+            drill.add_argument("--issuance-id", action="append", metavar="ID",
+                               help="follow changes traced to one exact saved issuance ID across municipalities")
             drill.add_argument("--with-issuance", action="store_true",
                                help="include the linked municipal issuance and elapsed time, or the trace gap")
             drill.add_argument("--with-previous", action="store_true",
@@ -1300,6 +1305,13 @@ def main():
         drill.add_argument("start", type=date.fromisoformat, help="first JST date (YYYY-MM-DD)")
         drill.add_argument("end", type=date.fromisoformat, nargs="?", help="last JST date (inclusive, defaults to first)")
     args = parser.parse_args()
+    if args.command == "drill-areas" and args.issuance_id:
+        if not args.find_change:
+            parser.error("--issuance-id requires --find-change")
+        if len(args.issuance_id) != 1 or not re.fullmatch(r"[0-9a-f]{64}", args.issuance_id[0]):
+            parser.error("provide one --issuance-id with 64 lowercase hexadecimal digits")
+        if args.issuance == "unresolved":
+            parser.error("--issuance-id cannot select unresolved changes")
     if args.command == "drill-areas" and args.with_issuance and not args.find_change:
         parser.error("--with-issuance requires --find-change")
     if args.command == "drill-areas" and args.with_previous and not args.find_change:
@@ -1441,7 +1453,8 @@ def main():
                 if args.command == "drill-areas" and args.find_change:
                     result = find_drill_changes(result, args.find_change, with_previous=args.with_previous,
                                                 trace_updates=args.trace_updates, issuance=args.issuance,
-                                                match_from=args.match_from, with_issuance=args.with_issuance)
+                                                match_from=args.match_from, with_issuance=args.with_issuance,
+                                                issuance_id=args.issuance_id[0] if args.issuance_id else None)
                 elif args.command == "drill-areas" and args.find_previous_mismatch:
                     result = find_previous_mismatches(result)
                 print(json.dumps(result, ensure_ascii=False))

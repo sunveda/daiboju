@@ -830,6 +830,14 @@ python3 scripts/archive_jma.py drill-areas .jma-replay/bulletins.sqlite landslid
 
 This option includes the update trace. For a linked change, `issuanceEvidence` shows the saved municipal bulletin, its one-based position in the full timeline, the elapsed seconds between the two issue times and the number of municipal bulletins strictly between them. A change on the issuance itself has zero elapsed seconds and zero intervening bulletins. A broken link returns `null` and an `issuanceGap` explaining the boundary. An earlier date can supply the issuance even if only later changes are displayed. The interval measures time between archived reports. It cannot establish the duration of a hazard or a current alert.
 
+To follow a single issuance across municipalities, copy the full `updateTrace.issuanceId` from a linked match. For example, with the archived Okinawa landslide fixtures:
+
+```sh
+python3 scripts/archive_jma.py drill-areas .jma-replay/bulletins.sqlite landslide 2026-11-27 2026-11-28 --find-change any --issuance-id faaaa37f91f37fa23c2a060c8c9b3f22e00aabff17a3f0a6701bccd759504f9e --with-issuance
+```
+
+The response repeats the requested `issuanceId`. A report can start a sequence for one municipality and continue a different sequence elsewhere. Only changes linked to the selected issuance in that municipality match. The trace still checks the entire evidence window, including intervening omissions. Use one full lowercase ID. An unknown ID yields no matches. This option cannot be combined with `--issuance unresolved`.
+
 To review changes on 28 November while retaining reports from the previous day, use the two dates for the evidence window and set the first matching date separately.
 
 ```sh
