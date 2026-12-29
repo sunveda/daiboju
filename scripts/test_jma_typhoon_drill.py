@@ -11,7 +11,7 @@ from pathlib import Path
 from xml.etree import ElementTree as ET
 
 from archive_jma import open_archive, weather_snapshot
-from build_jma_typhoon_drill import MEMBER, TITLE, W, build_sample, decode_report, forecast_areas, forecast_history, forecast_period, forecast_periods, render
+from build_jma_typhoon_drill import MEMBER, TITLE, W, build_sample, decode_report, forecast_areas, forecast_history, forecast_period, forecast_periods, forecast_selection, render
 
 ROOT = Path(__file__).resolve().parents[1]
 FIXTURE = ROOT / "test/fixtures/jma/typhoon-vpta50.zip"
@@ -167,6 +167,33 @@ class TyphoonForecastTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 forecast_period([], invalid)
 
+    def test_grouped_windows_isolate_events_statuses_and_unidentified_notices(self):
+        day = date(2021, 3, 19)
+        row = forecast_history([("one", self.raw)], "460031", day, day)[0]
+        row = dict(row, eventId="001", status="通常", area=dict(row["area"], threeHourly=[0] * 40))
+        notice = {"eventId": "001", "status": "通常", "infoType": "取消", "notice": "metadata only"}
+        reports = [row, dict(row, eventId="1"), dict(row, status="試験"), notice,
+                   dict(notice, eventId=" "), dict(notice, eventId=" "), dict(notice, status=None),
+                   dict(row, forecastStart="2020-09-30T18:00:00+09:00")]
+        groups = forecast_selection(reports, by_event=True)["eventGroups"]
+        self.assertEqual([g["archivePositions"] for g in groups], [[1, 4, 8], [2], [3], [5], [6], [7]])
+        self.assertEqual(groups[0]["reports"], [row, notice, reports[-1]])
+        index = forecast_selection(reports, list_periods=True, by_event=True)["eventGroups"]
+        self.assertEqual(len(index[0]["periodsJst"]), 41)
+        self.assertEqual(index[0]["unavailableReports"], 1)
+        self.assertEqual([r["reports"] for r in index[0]["periodsJst"][:2]], [1, 2])
+        self.assertEqual(index[3]["periodsJst"], [])
+        self.assertEqual(index[3]["unavailableReports"], 1)
+        result = forecast_selection(reports, period_start="2020-09-30T06:00Z", by_event=True)
+        self.assertEqual(result["periodJst"]["start"], row["forecastStart"])
+        selected = result["eventGroups"][0]["reports"]
+        self.assertEqual([r["periodStatus"] for r in selected], ["reported", "unavailable", "no_exact_window"])
+        self.assertEqual(selected[0]["probabilityPercent"], 0)
+        self.assertTrue(all("probabilityPercent" not in r for r in selected[1:]))
+        self.assertEqual(forecast_selection([], by_event=True), {"eventGroups": []})
+        with self.assertRaises(ValueError):
+            forecast_selection([], period_start="invalid", by_event=True)
+
     def test_area_command_uses_read_only_product_snapshot_and_single_day(self):
         with tempfile.TemporaryDirectory() as folder:
             path = Path(folder) / "test archive.sqlite"
@@ -204,6 +231,13 @@ class TyphoonForecastTests(unittest.TestCase):
             self.assertIn(b"--list-periods", error.exception.stderr)
             single = run("typhoon-history", first["code"], "2021-03-19", "--period-start", start)
             self.assertEqual(single["pendingDownloads"], 1)
+            for flags, baseline in (([], history), (["--list-periods"], windows), (["--period-start", start], single)):
+                grouped = run("typhoon-history", first["code"], "2021-03-19", "--by-event", *flags)
+                group, = grouped.pop("eventGroups")
+                self.assertEqual(group.pop("archivePositions"), [1])
+                for field in ("status", "eventId"):
+                    self.assertEqual(group.pop(field), history["reports"][0][field])
+                self.assertEqual({**grouped, **group}, baseline)
             self.assertEqual(single["reports"][0]["probabilityPercent"],
                              history["reports"][0]["area"]["threeHourly"][0])
             self.assertEqual(path.read_bytes(), original)
