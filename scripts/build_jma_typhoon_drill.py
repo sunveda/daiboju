@@ -201,10 +201,22 @@ def forecast_history(documents, code, start, end):
     return [row for _, _, row in rows]
 
 
-def forecast_periods(reports, baselines=None):
+def record_largest(largest, position, base, delta):
+    """Keep all nonzero ties in archive order, including decreases."""
+    if not delta:
+        return
+    peak = abs(largest[0]["changePoints"]) if largest else 0
+    if abs(delta) > peak:
+        largest.clear()
+    if abs(delta) >= peak:
+        largest.append({"archivePosition": position, "previousArchivePosition": base, "changePoints": delta})
+
+
+def forecast_periods(reports, baselines=None, positions=None):
     """Index exact area windows across saved reports, irrespective of their published value."""
     counts = Counter()
     changes = {}
+    peaks = {}
     unavailable = 0
     step = timedelta(hours=3)
     jst = timezone(timedelta(hours=9))
@@ -216,9 +228,10 @@ def forecast_periods(reports, baselines=None):
             start = instant(report["forecastStart"]).astimezone(jst)
             if start.microsecond:
                 raise ValueError("Expected a whole-second forecast period start")
-            prior = baselines[index] if baselines is not None else None
+            baseline = baselines[index] if baselines is not None else None
             earlier, offset = (), 0
-            if prior is not None:
+            if baseline is not None:
+                base, prior = baseline
                 offset, remainder = divmod(start - instant(prior["forecastStart"]), step)
                 if not remainder:
                     earlier = prior["area"]["threeHourly"]
@@ -226,6 +239,8 @@ def forecast_periods(reports, baselines=None):
                 counts[start] += 1
                 if 0 <= i + offset < len(earlier):
                     delta = value - earlier[i + offset]
+                    position = positions[index] if positions is not None else index + 1
+                    record_largest(peaks.setdefault(start, []), position, base, delta)
                     totals = changes.setdefault(start, {"higher": 0, "lower": 0, "unchanged": 0})
                     totals["higher" if delta > 0 else "lower" if delta < 0 else "unchanged"] += 1
                 start += step
@@ -236,6 +251,7 @@ def forecast_periods(reports, baselines=None):
         period = {"start": start.isoformat(), "end": (start + step).isoformat(), "reports": count}
         if baselines is not None:
             totals = changes.get(start, {"higher": 0, "lower": 0, "unchanged": 0})
+            period["largestChanges"] = peaks.get(start, [])
             period["comparisons"] = {**totals, "uncompared": count - sum(totals.values())}
         periods.append(period)
     return {"periodsJst": periods, "unavailableReports": unavailable}
@@ -324,7 +340,6 @@ def comparison_summary(rows, positions=None):
     counts = {"higher": 0, "lower": 0, "unchanged": 0}
     skipped = Counter()
     largest = []
-    peak = 0
     for index, row in enumerate(rows):
         position = positions[index] if positions is not None else index + 1
         comparison = row["comparison"]
@@ -336,11 +351,7 @@ def comparison_summary(rows, positions=None):
             counts["unchanged"] += 1
             continue
         counts["higher" if delta > 0 else "lower"] += 1
-        if abs(delta) > peak:
-            peak = abs(delta)
-            largest.clear()
-        if abs(delta) == peak:
-            largest.append({"archivePosition": position, **comparison})
+        record_largest(largest, position, comparison["previousArchivePosition"], delta)
     return {**counts, "skippedByReason": dict(skipped), "largestChanges": largest}
 
 
@@ -351,7 +362,8 @@ def forecast_selection(reports, *, list_periods=False, period_start=None, by_eve
     if compare_previous and list_periods:
         if period_start is not None:
             raise ValueError("Select either --period-start or --list-periods")
-        baselines = [reports[base - 1] if isinstance(base, int) else None for base in comparison_bases(reports)]
+        baselines = [(base, reports[base - 1]) if isinstance(base, int) else None
+                     for base in comparison_bases(reports)]
     elif compare_previous:
         if period_start is None:
             raise ValueError("--compare-previous requires --period-start or --list-periods")
@@ -373,7 +385,7 @@ def forecast_selection(reports, *, list_periods=False, period_start=None, by_eve
         positions = group["archivePositions"]
         if list_periods:
             earlier = [baselines[i - 1] for i in positions] if baselines is not None else None
-            group.update(forecast_periods(group.pop("reports"), earlier))
+            group.update(forecast_periods(group.pop("reports"), earlier, positions))
         elif compare_previous:
             group["comparisonSummary"] = comparison_summary(group["reports"], positions)
     return {**result, "eventGroups": list(groups.values())}

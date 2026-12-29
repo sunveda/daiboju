@@ -771,6 +771,8 @@ python3 scripts/archive_jma.py typhoon-history "$archive" 460031 2021-03-19 --li
 
 Each window now includes `comparisons` with counts of higher, lower, unchanged and uncompared values. Together these equal the number of reports containing that exact window. Uncompared means there was no comparable previous value for that report, including at the start of the selected history. A notice contributes no value. It can still prevent a comparison, even after grouping. Choose a start with higher or lower values and use `--period-start` with `--compare-previous` to inspect the original reports. This historical index does not evaluate current risk.
 
+Each compared window also lists `largestChanges`. Follow `previousArchivePosition` and `archivePosition` in the original, ungrouped history for the same area and issue dates. A `changePoints` of −10 means the published probability fell by ten percentage points. The list keeps all ties by absolute size in archive order. It is empty when every comparison is flat or none is possible. With `--by-event`, each group has its own largest changes and keeps the original positions.
+
 Add `--by-event` to separate storms and publication statuses before counting windows. Use it with the full history, the period list or an exact period.
 
 ```sh
