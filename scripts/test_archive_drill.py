@@ -177,11 +177,48 @@ class ArchiveDrillTests(unittest.TestCase):
         self.assertEqual(linked["bulletin"]["id"], "10")
         self.assertNotIn("issuanceGap", linked)
 
+    def test_match_from_includes_jst_midnight_and_keeps_earlier_links_and_gaps(self):
+        def row(name, instant, status, before, level):
+            return dict(id=name, issuedAt="2026-11-26T"+instant+"Z", status=status,
+                        previousLevel=before, level=level)
+        first = row("start", "14:56:00", "発表", None, 2)
+        early = row("early", "14:59:59", "継続", 2, 3)
+        end = row("end", "15:00:00", "解除", 3, None)
+        snapshot = {"municipalTimelines": [{"areas": ["A"], "bulletins": [first, early, end]}],
+                    "pendingDownloads": 1, "retryPending": 1, "oldestRetryAttemptMs": 42}
+        def search(state):
+            return find_drill_changes(snapshot, "any", with_previous=True, issuance=state, match_from=DAY)
+        result = search("traced")
+        self.assertEqual(result["matchFromJst"], "2026-11-27")
+        self.assertEqual(result["oldestRetryAttemptMs"], 42)
+        match, = result["matchingTimelines"][0]["matches"]
+        self.assertEqual((match["position"], match["precedingBulletin"], match["bulletin"]), (3, early, end))
+        self.assertEqual(match["updateTrace"]["issuanceId"], "start")
+        self.assertEqual(search("unresolved")["matchingMunicipalities"], 0)
+        omitted = row("other", "14:58:00", "発表", None, 2)
+        snapshot["municipalTimelines"].append({"areas": ["B"], "bulletins": [omitted]})
+        self.assertEqual(search("traced")["matchingMunicipalities"], 0)
+        result = search("unresolved")
+        self.assertEqual((result["scannedMunicipalities"], result["matchingMunicipalities"]), (2, 1))
+        match, = result["matchingTimelines"][0]["matches"]
+        self.assertEqual(match["issuanceGap"], {"position": 2, "bulletinId": "early", "reason": "area_omitted"})
+
+    def test_rejects_outside_match_dates_before_opening_archive(self):
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / "unused.sqlite"
+            for day in ("2026-11-26", "2026-11-28"):
+                result = subprocess.run([sys.executable, ROOT / "scripts/archive_jma.py", "drill-areas",
+                                         path, "rain", DAY.isoformat(), "--find-change", "any", "--match-from", day],
+                                        capture_output=True, text=True)
+                self.assertEqual(result.returncode, 2)
+                self.assertIn("inside the selected JST date range", result.stderr)
+                self.assertFalse(path.exists())
+
     def test_previous_context_requires_change_search_before_opening_archive(self):
         with tempfile.TemporaryDirectory() as folder:
             path = Path(folder) / "unused.sqlite"
-            for option in ("--with-previous", "--trace-updates", "--issuance"):
-                value = ["traced"] if option == "--issuance" else []
+            for option in ("--with-previous", "--trace-updates", "--issuance", "--match-from"):
+                value = {"--issuance": ["traced"], "--match-from": [DAY.isoformat()]}.get(option, [])
                 for extra in ([], ["--find-previous-mismatch"]):
                     result = subprocess.run([sys.executable, ROOT / "scripts/archive_jma.py", "drill-areas",
                                              path, "rain", DAY.isoformat(), option, *value, *extra],
@@ -324,6 +361,11 @@ class ArchiveDrillTests(unittest.TestCase):
                 listing = json.loads(subprocess.check_output([sys.executable, ROOT / "scripts/archive_jma.py",
                     "drill-areas", path, hazard, DAY.isoformat(), "2026-11-28"]))
                 self.assertEqual(listing["pendingDownloads"], 0)
+                later = json.loads(subprocess.check_output([sys.executable, ROOT / "scripts/archive_jma.py",
+                    "drill-areas", path, hazard, DAY.isoformat(), "2026-11-28", "--find-change", "any",
+                    "--match-from", "2026-11-28", "--trace-updates", "--with-previous"]))
+                self.assertEqual(later, find_drill_changes(listing, "any", trace_updates=True,
+                                 with_previous=True, match_from=date(2026, 11, 28)))
                 groups = listing["municipalTimelines"]
                 codes = [a["code"] for group in groups for a in group["areas"]]
                 self.assertEqual(len(codes), len(set(codes)))

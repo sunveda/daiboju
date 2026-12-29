@@ -1041,9 +1041,11 @@ def issuance_gaps(trace):
             gap = {"reason": "after_cancellation", "position": position, "bulletinId": step["bulletinId"]}
 
 
-def find_drill_changes(snapshot, wanted, *, with_previous=False, trace_updates=False, issuance=None):
+def find_drill_changes(snapshot, wanted, *, with_previous=False, trace_updates=False, issuance=None, match_from=None):
     """Keep the same municipality groups, report identities and product queue snapshot."""
     trace_updates = trace_updates or issuance is not None
+    cutoff = (datetime.combine(match_from, datetime.min.time(), timezone(timedelta(hours=9)))
+              if match_from is not None else None)
     if trace_updates:
         # Every accepted document has a nonempty municipal group. Index each
         # document once, even when it contributed to several distinct groups.
@@ -1063,6 +1065,9 @@ def find_drill_changes(snapshot, wanted, *, with_previous=False, trace_updates=F
         for index, row in enumerate(rows):
             # An unchanged update can be the first broken link.
             gap = next(gaps) if issuance == "unresolved" else None
+            # Advance the full gap history before narrowing displayed matches.
+            if cutoff is not None and bulletin_instant(row) < cutoff:
+                continue
             change = reported_change(row)
             if change and wanted in ("any", change):
                 match = {"change": change, "bulletin": row}
@@ -1084,7 +1089,8 @@ def find_drill_changes(snapshot, wanted, *, with_previous=False, trace_updates=F
         if changes:
             matched += len(areas)
             groups.append({"areas": areas, "matches": changes})
-    return {"change": wanted, **({"issuanceFilter": issuance} if issuance is not None else {}),
+    return {"change": wanted, **({"matchFromJst": match_from.isoformat()} if match_from else {}),
+            **({"issuanceFilter": issuance} if issuance is not None else {}),
             "scannedMunicipalities": scanned, "matchingMunicipalities": matched,
             "matchingTimelines": groups, **drill_queue(snapshot)}
 
@@ -1267,6 +1273,8 @@ def main():
                                help="list only explicitly reported level changes or cancellations for drill selection")
             drill.add_argument("--trace-updates", action="store_true",
                                help="trace each --find-change match to a saved municipal issuance")
+            drill.add_argument("--match-from", type=date.fromisoformat,
+                               help="first JST change date to return, retaining earlier reports for context")
             drill.add_argument("--issuance", choices=("traced", "unresolved"),
                                help="filter changes by saved issuance evidence and include the update trace")
             drill.add_argument("--with-previous", action="store_true",
@@ -1276,6 +1284,11 @@ def main():
     args = parser.parse_args()
     if args.command == "drill-areas" and args.with_previous and not args.find_change:
         parser.error("--with-previous requires --find-change")
+    if args.command == "drill-areas" and args.match_from is not None:
+        if not args.find_change:
+            parser.error("--match-from requires --find-change")
+        if not args.start <= args.match_from <= (args.end or args.start):
+            parser.error("--match-from must be inside the selected JST date range")
     if args.command == "drill-areas" and args.issuance and not args.find_change:
         parser.error("--issuance requires --find-change")
     if args.command == "drill-areas" and args.trace_updates and not args.find_change:
@@ -1407,7 +1420,8 @@ def main():
                     result["updateTrace"] = trace_municipal_updates(result)
                 if args.command == "drill-areas" and args.find_change:
                     result = find_drill_changes(result, args.find_change, with_previous=args.with_previous,
-                                                trace_updates=args.trace_updates, issuance=args.issuance)
+                                                trace_updates=args.trace_updates, issuance=args.issuance,
+                                                match_from=args.match_from)
                 elif args.command == "drill-areas" and args.find_previous_mismatch:
                     result = find_previous_mismatches(result)
                 print(json.dumps(result, ensure_ascii=False))
