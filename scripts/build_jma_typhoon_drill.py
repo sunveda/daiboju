@@ -290,6 +290,31 @@ def compare_periods(rows):
                                      "changePoints": row["probabilityPercent"] - old["probabilityPercent"]}
 
 
+def comparison_summary(rows, positions=None):
+    """Index all ties by original archive position. A flat series has no largest change."""
+    counts = {"higher": 0, "lower": 0, "unchanged": 0}
+    skipped = Counter()
+    largest = []
+    peak = 0
+    for index, row in enumerate(rows):
+        position = positions[index] if positions is not None else index + 1
+        comparison = row["comparison"]
+        if "reason" in comparison:
+            skipped[comparison["reason"]] += 1
+            continue
+        delta = comparison["changePoints"]
+        if delta == 0:
+            counts["unchanged"] += 1
+            continue
+        counts["higher" if delta > 0 else "lower"] += 1
+        if abs(delta) > peak:
+            peak = abs(delta)
+            largest.clear()
+        if abs(delta) == peak:
+            largest.append({"archivePosition": position, **comparison})
+    return {**counts, "skippedByReason": dict(skipped), "largestChanges": largest}
+
+
 def forecast_selection(reports, *, list_periods=False, period_start=None, by_event=False, compare_previous=False):
     """Apply an exact window before grouping so even an empty history validates the input."""
     result = forecast_period(reports, period_start) if period_start is not None else {"reports": reports}
@@ -297,6 +322,8 @@ def forecast_selection(reports, *, list_periods=False, period_start=None, by_eve
         if period_start is None or list_periods:
             raise ValueError("--compare-previous requires --period-start")
         compare_periods(result["reports"])
+        if not by_event:
+            result["comparisonSummary"] = comparison_summary(result["reports"])
     if not by_event:
         return forecast_periods(reports) if list_periods else result
 
@@ -308,6 +335,9 @@ def forecast_selection(reports, *, list_periods=False, period_start=None, by_eve
         group = groups.setdefault(key, {"eventId": event, "status": status, "archivePositions": [], "reports": []})
         group["archivePositions"].append(position)
         group["reports"].append(row)
+    if compare_previous:
+        for group in groups.values():
+            group["comparisonSummary"] = comparison_summary(group["reports"], group["archivePositions"])
     if list_periods:
         for group in groups.values():
             group.update(forecast_periods(group.pop("reports")))

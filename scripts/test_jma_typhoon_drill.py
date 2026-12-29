@@ -183,6 +183,20 @@ class TyphoonForecastTests(unittest.TestCase):
             {"reason": "no_baseline"}, {"previousArchivePosition": 1, "changePoints": 25},
             {"previousArchivePosition": 4, "changePoints": 0}, {"previousArchivePosition": 5, "changePoints": -25}])
         self.assertEqual(groups[2]["reports"][0]["comparison"], {"reason": "non_routine"})
+        self.assertEqual(groups[0]["comparisonSummary"], {
+            "higher": 1, "lower": 1, "unchanged": 1, "skippedByReason": {"no_baseline": 1},
+            "largestChanges": [{"archivePosition": 4, "previousArchivePosition": 1, "changePoints": 25},
+                               {"archivePosition": 6, "previousArchivePosition": 5, "changePoints": -25}]})
+        self.assertEqual(groups[2]["comparisonSummary"]["skippedByReason"], {"non_routine": 1})
+        summary = forecast_selection([a, sample(2, 1), c, sample(4, 23)], period_start=start,
+                                     compare_previous=True)["comparisonSummary"]
+        self.assertEqual(summary["largestChanges"],
+                         [{"archivePosition": 3, "previousArchivePosition": 2, "changePoints": 24}])
+        self.assertEqual(summary["higher"], 2)
+        for series in ([], [b, c]):
+            summary = forecast_selection(series, period_start=start, compare_previous=True)["comparisonSummary"]
+            self.assertEqual(summary["largestChanges"], [])
+            self.assertEqual(summary["unchanged"], int(bool(series)))
         self.assertNotIn("comparison", a)
         notice = {k: v for k, v in b.items() if k != "area"}
         for barrier, reason in (
@@ -267,6 +281,9 @@ class TyphoonForecastTests(unittest.TestCase):
             self.assertNotIn("comparison", single["reports"][0])
             compared = run("typhoon-history", first["code"], "2021-03-19", "--period-start", start, "--compare-previous")
             self.assertEqual(compared["reports"][0].pop("comparison"), {"reason": "no_baseline"})
+            self.assertEqual(compared.pop("comparisonSummary"), {
+                "higher": 0, "lower": 0, "unchanged": 0, "skippedByReason": {"no_baseline": 1},
+                "largestChanges": []})
             self.assertEqual(compared, single)
             with self.assertRaises(subprocess.CalledProcessError) as error:
                 subprocess.check_output([sys.executable, str(ROOT / "scripts/archive_jma.py"), "typhoon-history",
