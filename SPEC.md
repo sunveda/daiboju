@@ -763,6 +763,15 @@ python3 scripts/archive_jma.py typhoon-history "$archive" 460031 2021-03-19 --li
 
 Each row in `periodsJst` gives the exact start and end in Japan time and the number of saved reports containing that window for the area. A published zero counts. Times can fall outside the issue dates. The count can span several storms or publication groups. Check the event IDs and notices in the history before comparing reports. `unavailableReports` counts entries with no validated table for the selected area, including cancellations. Copy a listed start into a separate query with `--period-start`.
 
+Add `--by-event` to separate storms and publication statuses before counting windows. Use it with the full history, the period list or an exact period.
+
+```sh
+python3 scripts/archive_jma.py typhoon-history "$archive" 460031 2021-03-19 --list-periods --by-event
+python3 scripts/archive_jma.py typhoon-history "$archive" 460031 2021-03-19 --period-start 2020-09-30T15:00:00+09:00 --by-event
+```
+
+The `eventGroups` array follows first appearance in the selected history. Each group retains the exact `eventId`, publication `status` and one-based `archivePositions` in the ungrouped history. A report missing either identifier stays on its own. A cancellation or correction with matching identifiers stays in its group as a notice. Unavailable reports remain in the group totals. Download and retry counts still cover the whole product. Group membership alone does not establish a continuous forecast or resolve notices.
+
 To follow a single three-hour forecast period across the saved bulletins, add `--period-start` to `typhoon-history`. For example, the bundled sample has an issue date in March 2021 and a forecast start in September 2020. After loading that sample into a local archive, run the following.
 
 ```sh

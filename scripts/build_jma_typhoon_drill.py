@@ -255,6 +255,26 @@ def forecast_period(reports, period_start):
     return {"periodJst": {"start": start.isoformat(), "end": end.isoformat()}, "reports": rows}
 
 
+def forecast_selection(reports, *, list_periods=False, period_start=None, by_event=False):
+    """Apply an exact window before grouping so even an empty history validates the input."""
+    result = forecast_period(reports, period_start) if period_start is not None else {"reports": reports}
+    if not by_event:
+        return forecast_periods(reports) if list_periods else result
+
+    groups = {}
+    for position, row in enumerate(result.pop("reports"), 1):
+        event, status = row.get("eventId"), row.get("status")
+        # Never associate two reports solely because either identifier is absent.
+        key = (event, status) if event and event.strip() and status and status.strip() else position
+        group = groups.setdefault(key, {"eventId": event, "status": status, "archivePositions": [], "reports": []})
+        group["archivePositions"].append(position)
+        group["reports"].append(row)
+    if list_periods:
+        for group in groups.values():
+            group.update(forecast_periods(group.pop("reports")))
+    return {**result, "eventGroups": list(groups.values())}
+
+
 def render(sample):
     # One regional record per line keeps changes to individual areas reviewable.
     metadata = {key: value for key, value in sample.items() if key != "areas"}
