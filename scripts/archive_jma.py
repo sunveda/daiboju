@@ -22,7 +22,8 @@ from urllib.error import HTTPError
 from urllib.request import HTTPRedirectHandler, Request, build_opener
 
 from build_jma_rain_drill import PRODUCTS, project_histories
-from build_jma_typhoon_drill import TITLE as WIND_TITLE, forecast_areas, forecast_history, forecast_selection
+from build_jma_typhoon_drill import (TITLE as WIND_TITLE, forecast_areas, forecast_history, forecast_selection,
+                                    validate_change_filter)
 from build_jma_volcano_drill import (
     PRODUCT as VOLCANO_TITLE, municipal_volcano_history, volcano_codes, volcano_history,
 )
@@ -1258,6 +1259,8 @@ def main():
                               help="separate event IDs and publication statuses, retaining archive positions")
             wind.add_argument("--compare-previous", action="store_true",
                               help="compare successive saved issuances with --period-start or --list-periods")
+            wind.add_argument("--min-change-points", type=int, metavar="N",
+                              help="show only compared windows with a rise or fall of at least N points (1 to 100)")
             window = wind.add_mutually_exclusive_group()
             window.add_argument("--list-periods", action="store_true", help="list three-hour forecast windows for this area")
             window.add_argument("--period-start", help="select one three-hour window by exact ISO start with UTC offset")
@@ -1318,6 +1321,11 @@ def main():
         drill.add_argument("start", type=date.fromisoformat, help="first JST date (YYYY-MM-DD)")
         drill.add_argument("end", type=date.fromisoformat, nargs="?", help="last JST date (inclusive, defaults to first)")
     args = parser.parse_args()
+    if args.command == "typhoon-history" and args.min_change_points is not None:
+        try:
+            validate_change_filter(args.min_change_points, args.list_periods, args.compare_previous)
+        except ValueError as exc:
+            parser.error(str(exc))
     if args.command == "typhoon-history" and args.compare_previous and not args.list_periods and args.period_start is None:
         parser.error("--compare-previous requires --period-start or --list-periods")
     if args.command == "drill-areas" and args.issuance_id:
@@ -1440,7 +1448,8 @@ def main():
                     reports = forecast_history(docs, args.area, args.start, args.end or args.start)
                     selection = forecast_selection(reports, list_periods=args.list_periods,
                                                    period_start=args.period_start, by_event=args.by_event,
-                                                   compare_previous=args.compare_previous)
+                                                   compare_previous=args.compare_previous,
+                                                   min_change_points=args.min_change_points)
                     result = {"areaCode": args.area, **selection}
                 print(json.dumps({**result, "pendingDownloads": pending, "retryPending": retries,
                                   "oldestRetryAttemptJst": retry_time}, ensure_ascii=False))
