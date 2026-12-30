@@ -244,7 +244,7 @@
             <p class="small" id="follow-save-note" role="status"></p>
             <label for="follow-change-file">Check a downloaded changes file</label>
             <input id="follow-change-file" type="file" accept=".json,application/json" aria-describedby="follow-change-hint">
-            <div id="follow-change-hint">Compares exact bytes with the current export on this device. Formatting changes count. No upload or replay.</div>
+            <div id="follow-change-hint">Checks exact bytes on this device and identifies a match with the other version. Formatting changes count. No upload or replay.</div>
             <div id="follow-change-result" role="status"></div>
           </details>
           <label for="follow-bulletin">Saved municipal bulletin</label>
@@ -763,8 +763,10 @@ async function sameFileBytes(file, expected) {
 }
 
 let changeRead = 0;
+let checkingAlternateTrace = false;
 function clearChangeCheck() {
   changeRead++;
+  checkingAlternateTrace = false;
   $('follow-change-file').value = '';
   $('follow-change-result').textContent = '';
 }
@@ -1266,8 +1268,7 @@ if (municipalFollow) {
       clearChangeCheck();
       note.textContent = '';
     };
-    function changeFile() {
-      const traced = includeTrace.checked;
+    function changeFile(traced = includeTrace.checked) {
       const report = { kind: 'municipal-drill-changes', version: traced ? 2 : 1, hazard, areaCode,
         savedBulletins: rows.length, counts: { escalation: rises.length, downgrade: falls.length,
           cancellation: cancelled.length },
@@ -1286,15 +1287,25 @@ if (municipalFollow) {
       const result = $('follow-change-result');
       const different = 'Different from the current changes export.';
       try {
-        const expected = changeFile();
+        const traced = includeTrace.checked;
+        // A nonempty version 2 export always adds fields to every change.
+        // Size selects a candidate only. Always compare its complete bytes.
+        let expected = changeFile(traced);
+        const alternate = file.size !== expected.size;
+        if (alternate) expected = changeFile(!traced);
         if (file.size !== expected.size) {
           result.textContent = different;
           return;
         }
+        checkingAlternateTrace = alternate && !traced;
         result.textContent = 'Checking changes locally…';
         const same = await sameFileBytes(file, expected);
         if (reading !== changeRead || followExpired) return;
-        result.textContent = same ? 'Exact match with the current changes export.' : different;
+        if (!same) result.textContent = different;
+        else if (!alternate) result.textContent = 'Exact match with the current changes export.';
+        else result.textContent = different + (traced
+          ? ' This file matches version 1. Turn off issuance links and check again.'
+          : ' This file matches version 2. Turn on issuance links and check again.');
       } catch {
         if (reading === changeRead) result.textContent = 'Cannot check this file. Try again.';
       }
@@ -1741,7 +1752,7 @@ if (municipalFollow) {
       });
       const updatedOrigins = savedIssuances(rows, intervals);
       // A newly archived omission can break a link even with identical municipal rows.
-      if ($('follow-include-trace').checked && updatedOrigins.some((trace, i) =>
+      if (($('follow-include-trace').checked || checkingAlternateTrace) && updatedOrigins.some((trace, i) =>
         trace.origin !== origins[i]?.origin || trace.index !== origins[i]?.index ||
         trace.cause !== origins[i]?.cause)) clearChangeCheck();
       origins = updatedOrigins;

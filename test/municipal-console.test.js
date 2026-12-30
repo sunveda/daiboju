@@ -724,6 +724,61 @@ test('checks exact changes bytes locally and ignores superseded reads and revise
   assert.ok(calls.every(method => method === 'GET'));
 });
 
+test('identifies the other changes format only by exact bytes and clears old issuance advice', async () => {
+  let blob;
+  const download = {
+    urls: { createObjectURL(value) { blob = value; return 'blob:local'; } },
+    link: { click() {} }, schedule() {},
+  };
+  const { get, calls, select, issued, updated, setRows, setUnlisted, setQueue, refresh } =
+    await mountConsole(undefined, download);
+  setRows([issued, { ...updated, previousLevel: 3 }]);
+  setQueue({ omissionTimes: [] });
+  await refresh();
+  select.value = issued.id;
+  const option = get('follow-include-trace'), picker = get('follow-change-file');
+  const choose = traced => { option.checked = traced; option.onchange(); };
+  const check = file => { picker.files = [file]; return picker.onchange(); };
+  const result = get('follow-change-result');
+  const save = () => { get('follow-save-movements').onclick(); return blob; };
+  const plain = save();
+  choose(true);
+  const traced = save();
+  await check(plain);
+  assert.match(result.textContent, /Different.*matches version 1.*Turn off/);
+  assert.equal(option.checked, true);
+  choose(false);
+  await check(traced);
+  assert.match(result.textContent, /Different.*matches version 2.*Turn on/);
+  assert.equal(option.checked, false);
+  const altered = new Uint8Array(await traced.arrayBuffer());
+  altered[0] = 32;
+  await check(new Blob([altered]));
+  assert.equal(result.textContent, 'Different from the current changes export.');
+  await check(traced);
+  setUnlisted(1);
+  setQueue({ omissionTimes: [{ issuedAt: '2026-11-27T19:15:00+09:00', count: 1 }] });
+  await refresh();
+  assert.equal(result.textContent, '');
+  await check(traced);
+  assert.equal(result.textContent, 'Different from the current changes export.');
+  const revised = save();
+  await check(revised);
+  assert.match(result.textContent, /Exact match/);
+  setUnlisted(0);
+  setQueue({ omissionTimes: [] });
+  await refresh();
+  assert.match(result.textContent, /Exact match/);
+  let finish;
+  const pending = check({ size: traced.size, arrayBuffer: () => new Promise(resolve => { finish = resolve; }) });
+  choose(true);
+  finish(await traced.arrayBuffer());
+  await pending;
+  assert.equal(result.textContent, '');
+  assert.equal(select.value, issued.id);
+  assert.ok(calls.every(method => method === 'GET'));
+});
+
 test('traced changes preserve boundaries and invalidate checks on omission-only revisions', async () => {
   let blob;
   const download = {
