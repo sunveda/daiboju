@@ -114,6 +114,8 @@
   #joint-list { padding-left: 1.65rem; }
   #joint-list li { padding: .7rem 0; border-top: 1px solid var(--line); }
   #joint-list div { margin-top: .3rem; }
+  #joint-list .btn { display: block; max-width: 100%; margin-top: .4rem; }
+  #joint-back[hidden] { display: none; }
   #joint-filter { width: 100%; min-width: 0; }
   .lane h2 { margin-bottom: 2px; }
   .lane-sub { margin-bottom: 12px; }
@@ -137,6 +139,7 @@
       <option value="linked">Updates with a saved issuance</option>
       <option value="unlinked">Updates without a linked issuance</option>
     </select>
+    <button type="button" class="btn ghost" id="joint-back" hidden>Back to issue times</button>
     <p id="joint-count" role="status"></p>
     <ol id="joint-list"></ol>
     <div class="row">
@@ -501,6 +504,8 @@ function showJointArchive(history) {
   const filter = $('joint-filter'), prev = $('joint-prev'), next = $('joint-next');
   const limit = 8;
   let page = 0;
+  const back = $('joint-back');
+  let sequence = null;
   const breaks = {
     no_linked_issuance: 'No linked issuance in this window',
     area_omitted: 'Link interrupted by an area omission',
@@ -526,8 +531,13 @@ function showJointArchive(history) {
     if (part.unlistedReports) details.push('Reports omitting this area · ' + part.unlistedReports);
     return details.join(' · ');
   }
-  function render() {
+  function render(restore = null) {
+    back.hidden = !sequence;
+    filter.disabled = !!sequence;
+    let returnButton;
     const matches = timeline.filter(row => {
+      // Compare verified origin objects within one product, never by time alone.
+      if (sequence) return origins.get(row[sequence.key]?.bulletin) === sequence.origin;
       if (filter.value === 'both') return row.rain?.bulletin && row.landslide?.bulletin;
       if (filter.value === 'changes') return hazards.some(key => row[key]?.bulletin?.reportedChange);
       if (filter.value === 'omissions') return hazards.some(key => row[key]?.unlistedReports);
@@ -537,9 +547,9 @@ function showJointArchive(history) {
     });
     const offset = page * limit;
     const visible = matches.slice(offset, offset + limit);
-    $('joint-count').textContent = matches.length
-      ? 'Issue times ' + (offset + 1) + '–' + (offset + visible.length) + ' of ' + matches.length
-      : 'No matching issue times in this archive.';
+    const label = sequence ? names[sequence.key] + ' from issuance #' + sequence.origin.position + ' · ' : '';
+    $('joint-count').textContent = !matches.length ? 'No matching issue times in this archive.' : label +
+      'Issue times ' + (offset + 1) + '–' + (offset + visible.length) + ' of ' + matches.length;
     prev.disabled = !page;
     next.disabled = offset + limit >= matches.length;
     $('joint-list').start = offset + 1;
@@ -549,13 +559,39 @@ function showJointArchive(history) {
       stamp.textContent = row.issuedAt.slice(0, -6).replace('T', ' ') + ' JST';
       item.append(stamp);
       for (const key of hazards) {
+        if (sequence && key !== sequence.key) continue;
         const detail = document.createElement('div');
         detail.textContent = names[key] + ' · ' + describe(row[key]);
+        const bulletin = row[key]?.bulletin;
+        const origin = origins.get(bulletin);
+        if (!sequence && origin) {
+          const button = document.createElement('button');
+          button.type = 'button';
+          button.className = 'btn ghost';
+          button.textContent = 'Show ' + key + ' sequence · #' + origin.position;
+          button.setAttribute('aria-label', button.textContent + ' from report #' + bulletin.position);
+          button.onclick = () => {
+            sequence = { key, origin, page, bulletin };
+            page = 0;
+            render();
+            back.focus();
+          };
+          if (restore?.key === key && restore.bulletin === bulletin) returnButton = button;
+          detail.append(button);
+        }
         item.append(detail);
       }
       return item;
     }));
+    returnButton?.focus();
   }
+  back.onclick = () => {
+    if (!sequence) return;
+    const restore = sequence;
+    sequence = null;
+    page = restore.page;
+    render(restore);
+  };
   filter.onchange = () => { page = 0; render(); };
   prev.onclick = () => { if (!prev.disabled) { page--; render(); } };
   next.onclick = () => { if (!next.disabled) { page++; render(); } };
