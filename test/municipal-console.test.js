@@ -2306,6 +2306,41 @@ test('a saved municipal comparison reopens only the matching displayed pair rega
   assert(calls.every(method => method === 'GET'));
 });
 
+test('comparison reads reject repeated names in one object, including escaped equivalents', async () => {
+  const { get, select, calls, issued, updated, setRows, refresh } = await mountConsole();
+  setRows([issued, updated]);
+  await refresh();
+  get('follow-latest').onclick();
+  const link = get('follow-download');
+  const pair = JSON.parse(decodeURIComponent(link.href.split(',')[1]));
+  get('follow-previous').onclick();
+  const before = link.href;
+  const check = async text => {
+    const file = get('follow-file');
+    file.files = [{ size: text.length, text: async () => text }];
+    await file.onchange();
+    return get('follow-file-result').textContent;
+  };
+  const source = JSON.stringify(pair);
+  for (const text of [
+    '{"hazard":"PRIVATE",' + source.slice(1),
+    '{"\\u0070osition":1,' + source.slice(1),
+    source.replace('"bulletin":{', '"bulletin":{"id":"PRIVATE",'),
+    source.replace('"precedingBulletin":{', '"precedingBulletin":{"le\\u0076el":99,'),
+    '{"other":[{"PRIVATE":1,"PRIVATE":1}],' + source.slice(1),
+  ]) {
+    const message = await check(text);
+    assert.match(message, /repeated field.*Selection unchanged/);
+    assert.doesNotMatch(message, /PRIVATE/);
+    assert.equal(select.value, issued.id);
+    assert.equal(link.href, before);
+  }
+  const valid = { ...pair, notes: [{ id: '"id":1, "id":2 } {' }, { id: '\\' }] };
+  assert.match(await check(JSON.stringify(valid, null, 2)), /matched/);
+  assert.equal(select.value, updated.id);
+  assert(calls.every(method => method === 'GET'));
+});
+
 test('late municipal comparison reads cannot change a newer selection, file or archive', async () => {
   for (const event of ['selection', 'file', 'failed', 'expired', 'changed']) {
     const { get, select, issued, updated, setRows, setFollowId, refresh } = await mountConsole();

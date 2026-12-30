@@ -1811,6 +1811,23 @@ if (municipalFollow) {
     return Object.entries(fields).filter(([key]) => saved?.[key] !== current[key])
       .map(([, label]) => label).join(', ');
   }
+  // Run only after JSON.parse has validated the grammar. It silently keeps
+  // the last value for duplicate names. Walk the original strings and braces
+  // so escaped names compare equally and each object has its own scope.
+  function repeatedComparisonField(source) {
+    const objects = [];
+    for (const [, brace, quoted, colon] of source.matchAll(/([{}])|("(?:[^"\\]|\\.)*")(\s*:)?/g)) {
+      if (brace === '{') objects.push(new Set());
+      else if (brace === '}') objects.pop();
+      else if (colon) {
+        const fields = objects.at(-1);
+        const name = JSON.parse(quoted);
+        if (fields.has(name)) return true;
+        fields.add(name);
+      }
+    }
+    return false;
+  }
   const input = $('follow-file');
   input.onchange = async () => {
     const file = input.files?.[0];
@@ -1824,7 +1841,13 @@ if (municipalFollow) {
     }
     let saved;
     try {
-      saved = JSON.parse(await file.text());
+      const source = await file.text();
+      if (reading !== comparisonRead || followExpired) return;
+      saved = JSON.parse(source);
+      if (repeatedComparisonField(source)) {
+        result.textContent = 'The comparison contains a repeated field. Selection unchanged.';
+        return;
+      }
     } catch {
       if (reading === comparisonRead) result.textContent = 'Cannot read this comparison. Selection unchanged.';
       return;
