@@ -8,6 +8,7 @@ async function mountConsole(catalog = { scenarios: {} }, download = null, { cloc
   const controls = new Map([...html.matchAll(/ id="([^"]+)"/g)].map(([, id]) =>
     [id, { replaceChildren() { this.textContent = ''; }, removeAttribute(name) { delete this[name]; } }]));
   const get = id => controls.get(id);
+  get('joint-back').focus = function () { this.focused = true; };
   for (const id of ['joint-list', 'follow-absent-list', 'follow-current-list', 'follow-omissions-list', 'follow-sequence-list']) {
     if (get(id)) get(id).replaceChildren = function (...items) { this.items = items; };
   }
@@ -59,7 +60,7 @@ async function mountConsole(catalog = { scenarios: {} }, download = null, { cloc
       replaceChildren() { this.options = []; this.value = ''; },
       add(item) { this.options.push(item); if (this.options.length === 1) this.value = item.value; },
     } : ({
-      tag, children: [], append(...items) { this.child = items.at(-1); this.children.push(...items); },
+      tag, children: [], focus() { this.focused = true; }, append(...items) { this.child = items.at(-1); this.children.push(...items); },
       setAttribute(name, value) { this[name] = value; },
     }) }, AbortSignal,
     Option: class { constructor(text, value) { this.text = text; this.value = value; } },
@@ -3778,4 +3779,58 @@ test('mismatched explicit levels break links and fabricated origins fail before 
     assert.equal(view.get('joint-list').items, undefined);
     assert.equal(view.get('joint-filter').disabled, true);
   }
+});
+
+test('a stopped sequence includes its issuance and cancellation across filters and restores focus', async () => {
+  const { get, calls } = await mountConsole({ scenarios: {}, jointHistory: linkedArchive() });
+  const before = [...calls];
+  const filter = get('joint-filter');
+  const back = get('joint-back');
+  const rows = () => get('joint-list').items;
+  filter.value = 'changes';
+  filter.onchange();
+  assert.equal(rows().length, 2);
+  assert.equal(rows()[1].children[2].children.length, 0);
+  rows()[0].children[1].child.onclick();
+  assert.equal(filter.disabled, true);
+  assert.ok(back.focused);
+  assert.match(get('joint-count').textContent, /Rain from issuance #1 · Issue times 1–3 of 3/);
+  assert.match(rows()[0].children[1].textContent, /Saved issuance/);
+  assert.match(rows()[2].children[1].textContent, /cancellation/);
+  assert.ok(rows().every(item => item.children.length === 2 && !item.children[1].children.length));
+  back.onclick();
+  assert.equal(filter.value, 'changes');
+  assert.equal(filter.disabled, false);
+  assert.equal(rows().length, 2);
+  assert.ok(rows()[0].children[1].child.focused);
+  assert.equal(back.hidden, true);
+  assert.deepEqual(calls, before);
+});
+
+test('paging one product never collects matching IDs or simultaneous reports from the other', async () => {
+  const h = pairedArchive();
+  for (const [i, row] of h.timeline.entries()) {
+    Object.assign(row.rain.bulletin, { status: i ? '継続' : '発表',
+      link: i ? 'linked' : 'issuance', issuanceId: 'r0' });
+  }
+  const other = h.timeline[9].landslide.bulletin;
+  Object.assign(other, { status: '発表', level: 2, reportedChange: null,
+    link: 'issuance', bulletinId: 'r0', issuanceId: 'r0' });
+  const { get } = await mountConsole({ scenarios: {}, jointHistory: h });
+  const rows = () => get('joint-list').items;
+  get('joint-next').onclick();
+  rows()[1].children[1].child.onclick();
+  assert.equal(rows().length, 8);
+  get('joint-next').onclick();
+  assert.equal(rows().length, 2);
+  assert.match(rows()[1].children[1].textContent, /Rain · #10/);
+  get('joint-back').onclick();
+  assert.ok(rows()[1].children[1].child.focused);
+  rows()[1].children[2].child.onclick();
+  assert.equal(rows().length, 1);
+  assert.match(rows()[0].children[1].textContent, /Landslide · #1/);
+  assert.equal(get('joint-next').disabled, true);
+  get('joint-back').onclick();
+  assert.ok(rows()[1].children[2].child.focused);
+  assert.equal(get('joint-list').start, 9);
 });
