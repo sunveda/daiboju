@@ -918,6 +918,21 @@ function showJointArchive(history) {
         if (restore?.pair === row) returnButton = compare;
         item.append(compare);
       }
+      if (sequence?.pair && sequence.view) {
+        const context = document.createElement('button');
+        context.type = 'button';
+        context.className = 'btn ghost';
+        context.textContent = 'Show in full trace';
+        context.setAttribute('aria-label', context.textContent + ' · ' + stamp.textContent);
+        context.setAttribute('aria-controls', 'joint-list');
+        context.onclick = () => {
+          // The narrowed rows keep their identity in the bounded pair.
+          page = Math.floor(times.indexOf(row) / limit);
+          sequence.view = null;
+          render(null, row);
+        };
+        item.append(context);
+      }
       return item;
     }));
     (targetRow ?? returnButton)?.focus();
