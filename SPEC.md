@@ -948,6 +948,16 @@ Run the offline inspector for one municipality and inclusive JST issue dates. Re
 python3 scripts/archive_jma.py drill-history --trace-updates "$archive" rain 4720900 2026-11-27
 ```
 
+To find saved runs of updates without reading every trace row, add `--sequence-summary` to `drill-history`. For example, use a two-day range to inspect a cancellation across midnight.
+
+```sh
+python3 scripts/archive_jma.py drill-history --sequence-summary "$archive" rain 4720900 2026-11-27 2026-11-28
+```
+
+`updateSequences` covers every saved bulletin once, in issue order. Each group shares a saved `issuanceId` or an unresolved `issuanceGap`. A cancellation belongs to its current group. Later unlinked rows begin a separate group. Use the inclusive one-based first and last positions and bulletin IDs to inspect the underlying `bulletins` and `updateTrace`. The gap can point back to a cancellation outside the group.
+
+`bulletinCount` includes unchanged rows. `reportedChanges` counts only explicit escalations, downgrades and cancellations, including any change reported by the first row. `observedSpanSeconds` measures the time between the first and last saved rows. A single row spans zero seconds. These local records cannot establish warning duration, complete coverage or present conditions. The option includes omission times and works with `--with-issuance` and `--allow-empty`.
+
 For the starting bulletin alongside every row, including unchanged updates, run the same command with `--with-issuance`. This includes the trace and omission times automatically.
 
 ```sh
