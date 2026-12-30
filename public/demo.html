@@ -765,10 +765,10 @@ function showJointArchive(history) {
         };
         buttons.push(toggle);
       }
+      if (canShowChanges) switchView('Show only changes and cancellations', 'changes');
+      if (canShare) switchView('Show only shared times', 'shared');
       if (sequence.view) switchView('Show all trace times', null);
       else {
-        if (canShowChanges) switchView('Show only changes and cancellations', 'changes');
-        if (canShare) switchView('Show only shared times', 'shared');
         const resume = sequence.resume;
         if (resume) {
           const name = resume.view === 'changes' ? 'changes and cancellations' : 'shared times';
@@ -858,8 +858,10 @@ function showJointArchive(history) {
     prev.disabled = !page;
     next.disabled = offset + limit >= matches.length;
     pairDownload(sequence?.pair, times);
-    traceJumps(matches, shared.length > 0 && shared.length < times.length,
-      changes.length > 0 && changes.length < times.length);
+    // Both filters preserve trace order. Offer a switch only if the rows would change.
+    const canSwitch = rows => rows.length > 0 && rows.length < times.length &&
+      (rows.length !== matches.length || rows.some((row, index) => row !== matches[index]));
+    traceJumps(matches, canSwitch(shared), canSwitch(changes));
     if (focusFirst) focusRow = visible[0];
     $('joint-list').start = offset + 1;
     $('joint-list').replaceChildren(...visible.map(row => {
