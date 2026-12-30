@@ -954,6 +954,48 @@ def bulletin_instant(row):
     return datetime.fromisoformat(row["issuedAt"].replace("Z", "+00:00"))
 
 
+def municipal_days(snapshot, hazard, area_code):
+    """Summarize one validated drill window without inferring changes between reports."""
+    jst = timezone(timedelta(hours=9))
+    days = {}
+    listed = set()
+
+    def day_for(instant):
+        key = instant.astimezone(jst).date().isoformat()
+        if key not in days:
+            days[key] = {
+                "dateJst": key, "bulletinCount": 0,
+                "firstPosition": None, "lastPosition": None,
+                "reportedChanges": {"escalation": 0, "downgrade": 0, "cancellation": 0},
+                "unlistedReports": 0, "omissionTimes": 0, "omissionTimesWithBulletin": 0,
+            }
+        return days[key]
+
+    for position, row in enumerate(snapshot["bulletins"], 1):
+        issued = bulletin_instant(row)
+        listed.add(issued)
+        day = day_for(issued)
+        if not day["bulletinCount"]:
+            day["firstPosition"] = position
+        day["lastPosition"] = position
+        day["bulletinCount"] += 1
+        change = reported_change(row)
+        if change:
+            day["reportedChanges"][change] += 1
+
+    # Omission times are already grouped, but the number of reports can be larger.
+    for row in snapshot["omissionTimes"]:
+        issued = bulletin_instant(row)
+        day = day_for(issued)
+        day["unlistedReports"] += row["count"]
+        day["omissionTimes"] += 1
+        if issued in listed:
+            day["omissionTimesWithBulletin"] += 1
+
+    return {"hazard": hazard, "areaCode": area_code, **drill_queue(snapshot),
+            "days": [days[key] for key in sorted(days)]}
+
+
 def trace_municipal_updates(snapshot, *, product_times=None, with_issuance=False):
     """Link only adjacent, validated municipal rows back to a saved issuance."""
     if product_times is None:
@@ -1462,6 +1504,8 @@ def main():
             drill.add_argument("--trace-updates", action="store_true",
                                help="trace saved updates and cancellations to a municipal issuance, including omission times")
             checks = drill.add_mutually_exclusive_group()
+            checks.add_argument("--daily-summary", action="store_true",
+                                help="summarize saved municipal bulletins, changes and omissions by JST issue date")
             checks.add_argument("--check-comparison", type=Path, metavar="FILE",
                                 help="locate a downloaded bulletin pair in this window and verify its fields")
             checks.add_argument("--check-changes", type=Path, metavar="FILE",
@@ -1523,6 +1567,9 @@ def main():
             parser.error("provide one --issuance-id with 64 lowercase hexadecimal digits")
         if args.issuance == "unresolved":
             parser.error("--issuance-id cannot select unresolved changes")
+    if args.command == "drill-history" and args.daily_summary and (
+            args.with_issuance or args.sequence_summary or args.trace_updates or args.omission_times):
+        parser.error("--daily-summary accepts only --allow-empty and the archive selection")
     if args.command == "drill-history" and args.check_comparison and (
             args.with_issuance or args.sequence_summary or args.trace_updates or args.omission_times or args.allow_empty):
         parser.error("--check-comparison accepts only the file and archive selection")
@@ -1664,7 +1711,11 @@ def main():
                 result = drill_history(db, args.hazard, getattr(args, "area_code", None), args.start, args.end or args.start,
                                        allow_empty=getattr(args, "allow_empty", False),
                                        omission_times=args.command == "drill-history" and
-                                       (args.omission_times or trace_history or args.check_changes is not None))
+                                       (args.omission_times or args.daily_summary or trace_history
+                                        or args.check_changes is not None))
+                if args.command == "drill-history" and args.daily_summary:
+                    print(json.dumps(municipal_days(result, args.hazard, args.area_code)))
+                    return 0
                 if args.command == "drill-history" and args.check_comparison:
                     checked = check_comparison_file(args.check_comparison, result, args.hazard, args.area_code)
                     print(json.dumps(checked))
