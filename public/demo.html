@@ -107,7 +107,7 @@
   .forecast th, .forecast td { padding: .35rem .5rem; border-bottom: 1px solid var(--line); text-align: left; }
   .forecast details { margin-top: 1rem; }
   #joint-archive { overflow-wrap: anywhere; }
-  #joint-summary, #joint-queues { white-space: pre-line; }
+  #joint-summary, #joint-queues, #joint-count { white-space: pre-line; }
   #joint-archive h2, #joint-archive p { margin-bottom: .7rem; }
   #joint-list li > strong { font-size: .9rem; font-variant-numeric: tabular-nums; }
   #joint-archive .btn { min-width: 0; padding-inline: .4em; font-size: 1rem; }
@@ -540,6 +540,19 @@ function showJointArchive(history) {
     if (part.unlistedReports) details.push('Reports omitting this area · ' + part.unlistedReports);
     return details.join(' · ');
   }
+  function sequenceSummary(rows, key) {
+    const totals = { escalation: 0, downgrade: 0, cancellation: 0 };
+    for (const row of rows) {
+      const change = row[key].bulletin.reportedChange;
+      if (change) totals[change]++;
+    }
+    const stamp = row => row.issuedAt.slice(0, -6).replace('T', ' ');
+    const time = rows.length === 1 ? 'Saved at ' + stamp(rows[0]) :
+      'First saved report ' + stamp(rows[0]) + ' · Last saved report ' + stamp(rows.at(-1));
+    return time + ' JST\nReported escalations ' + totals.escalation +
+      ' · Downgrades ' + totals.downgrade + ' · Cancellations ' + totals.cancellation +
+      '\nSaved reports only. Current warning status is unknown.';
+  }
   function render(restore = null) {
     back.hidden = !sequence;
     filter.disabled = !!sequence;
@@ -559,7 +572,8 @@ function showJointArchive(history) {
     const visible = matches.slice(offset, offset + limit);
     const label = sequence ? names[sequence.key] + ' from issuance #' + sequence.origin.position + ' · ' : '';
     $('joint-count').textContent = !matches.length ? 'No matching issue times in this archive.' : label +
-      'Issue times ' + (offset + 1) + '–' + (offset + visible.length) + ' of ' + matches.length;
+      'Issue times ' + (offset + 1) + '–' + (offset + visible.length) + ' of ' + matches.length +
+      (sequence ? '\n' + sequenceSummary(matches, sequence.key) : '');
     prev.disabled = !page;
     next.disabled = offset + limit >= matches.length;
     $('joint-list').start = offset + 1;

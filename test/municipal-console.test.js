@@ -3807,6 +3807,27 @@ test('a stopped sequence includes its issuance and cancellation across filters a
   assert.deepEqual(calls, before);
 });
 
+test('the sequence summary counts reported changes including the issuance and clears on return', async () => {
+  const h = linkedArchive();
+  const [first, second, last] = h.timeline.map(row => row.rain.bulletin);
+  Object.assign(first, { previousLevel: 2, reportedChange: 'escalation' });
+  Object.assign(second, { status: '警報から注意報', level: 2, reportedChange: 'downgrade' });
+  last.previousLevel = 2;
+  const { get, calls } = await mountConsole({ scenarios: {}, jointHistory: h });
+  const before = [...calls];
+  const summary = () => get('joint-count').textContent;
+  get('joint-list').items[2].children[1].child.onclick();
+  assert.match(summary(), /First saved report 2026-11-27 10:00:00 · Last saved report 2026-11-27 10:02:00 JST/);
+  assert.match(summary(), /Reported escalations 1 · Downgrades 1 · Cancellations 1/);
+  assert.match(summary(), /Current warning status is unknown/);
+  get('joint-back').onclick();
+  assert.doesNotMatch(summary(), /saved report|Cancellations/);
+  get('joint-list').items[4].children[1].child.onclick();
+  assert.match(summary(), /Saved at 2026-11-27 10:04:00 JST/);
+  assert.match(summary(), /Reported escalations 0 · Downgrades 0 · Cancellations 0/);
+  assert.deepEqual(calls, before);
+});
+
 test('paging one product never collects matching IDs or simultaneous reports from the other', async () => {
   const h = pairedArchive();
   for (const [i, row] of h.timeline.entries()) {
@@ -3821,7 +3842,12 @@ test('paging one product never collects matching IDs or simultaneous reports fro
   get('joint-next').onclick();
   rows()[1].children[1].child.onclick();
   assert.equal(rows().length, 8);
+  const summary = () => get('joint-count').textContent.split('\n').slice(1);
+  const firstPage = summary();
+  assert.match(firstPage[0], /10:00:00 · Last saved report 2026-11-27 10:09:00 JST/);
+  assert.match(firstPage[1], /Cancellations 0/);
   get('joint-next').onclick();
+  assert.deepEqual(summary(), firstPage);
   assert.equal(rows().length, 2);
   assert.match(rows()[1].children[1].textContent, /Rain · #10/);
   get('joint-back').onclick();
