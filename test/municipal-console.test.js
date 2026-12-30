@@ -3610,6 +3610,67 @@ test('JST day coverage separates omitted reports, distinct times and exact ties 
   assert.deepEqual(calls, Array(6).fill('GET'));
 });
 
+test('open all omissions for the selected JST date and return without changing the bulletin', async () => {
+  const { get, calls, select, issued, setRows, setQueue, setUnlisted, refresh } = await mountConsole();
+  const open = get('follow-day-omissions'), back = get('follow-omission-back');
+  const day = get('follow-day'), panel = get('follow-omissions');
+  const filter = get('follow-unmatched'), dates = get('follow-omission-date');
+  const list = get('follow-omissions-list');
+  list.focus = function () { this.focused = true; };
+  day.focus = function () { this.focused = true; };
+  const before = { issuedAt: '2026-11-27T23:59:59.999999+09:00', count: 1 };
+  const midnight = { issuedAt: '2026-11-28T00:00:00+09:00', count: 2 };
+  const later = { issuedAt: '2026-11-28T00:00:00.000001+09:00', count: 1 };
+  setRows([issued, { ...issued, id: 'tie', issuedAt: '2026-11-27T15:00:00Z' }]);
+  setUnlisted(4);
+  setQueue({ pendingDownloads: 0, omissionTimes: [before, midnight, later] });
+  await refresh();
+  get('follow-latest').onclick();
+  get('s1').textContent = 'prior preview';
+  filter.checked = true;
+  dates.value = '2026-11-27';
+  dates.onchange();
+  assert.equal(open.hidden, true);
+  day.value = '2026-11-28';
+  day.onchange();
+  assert.equal(dates.value, '2026-11-27');
+  assert.equal(open.hidden, false);
+  list.scrollTop = 150;
+  open.onclick();
+  assert.equal(panel.open, true);
+  assert.equal(dates.value, '2026-11-28');
+  assert.equal(filter.checked, false);
+  assert.equal(list.items.length, 2);
+  assert.match(list.items[0].textContent, /Another saved report/);
+  assert.equal(list.scrollTop, 0);
+  assert.equal(list.focused, true);
+  assert.equal(back.hidden, false);
+  back.onclick();
+  assert.equal(day.focused, true);
+  assert.equal(select.value, 'tie');
+  assert.equal(get('s1').textContent, 'prior preview');
+  // A single omission date can still have no saved bulletin.
+  setRows([issued]);
+  setUnlisted(2);
+  setQueue({ pendingDownloads: 0, omissionTimes: [midnight] });
+  await refresh();
+  assert.equal(day.value, '2026-11-28');
+  assert.equal(open.hidden, false);
+  open.onclick();
+  assert.equal(dates.value, '');
+  assert.equal(list.items.length, 1);
+  day.value = '2026-11-27';
+  day.onchange();
+  assert.equal(open.hidden, true);
+  setUnlisted(3);
+  await refresh();
+  panel.open = false;
+  open.onclick();
+  assert.equal(panel.open, false);
+  assert.equal(open.hidden, true);
+  assert.deepEqual(calls, Array(5).fill('GET'));
+});
+
 test('filter omission times by JST date even without a saved bulletin, then reconcile late entries', async () => {
   const { get, calls, select, issued, setRows, setQueue, setUnlisted, refresh } = await mountConsole();
   const date = get('follow-omission-date'), label = get('follow-omission-date-label');
