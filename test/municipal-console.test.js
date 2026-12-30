@@ -3996,6 +3996,36 @@ test('daily totals distinguish simultaneous changes and clear in traces and empt
   empty();
 });
 
+test('paired changes require two explicit categories and count only the selected product', async () => {
+  for (const [change, pairs, different] of [[null, 0, 0], ['escalation', 1, 1], ['cancellation', 1, 0]]) {
+    const h = linkedArchive();
+    const rain = h.timeline[9].rain.bulletin;
+    if (change === 'escalation') Object.assign(rain, { level: 4, reportedChange: change });
+    if (change === 'cancellation') Object.assign(rain, { status: '解除', level: null, reportedChange: change });
+    const { get, calls } = await mountConsole({ scenarios: {}, jointHistory: h });
+    const original = [...calls];
+    const choose = (id, value) => { get(id).value = value; get(id).onchange(); };
+    for (const key of ['', 'rain', 'landslide']) {
+      choose('joint-product', key);
+      for (const [filter, count] of [['both', 1], ['paired', pairs], ['different', different]]) {
+        choose('joint-filter', filter);
+        assert.equal(get('joint-pair-note').hidden, filter === 'both');
+        const items = get('joint-list').items;
+        assert.equal(items.length, count);
+        const totals = get('joint-totals').textContent;
+        if (!count) {
+          assert.equal(totals, '');
+          continue;
+        }
+        assert.equal(totals.includes('Rain · Listed area 1 · Omitted area 0'), key !== 'landslide');
+        assert.equal(totals.includes('Landslide · Listed area 1 · Omitted area 0'), key !== 'rain');
+        if (key) assert.match(items[0].children[key === 'rain' ? 2 : 1].textContent, /^Context only/);
+      }
+    }
+    assert.deepEqual(calls, original);
+  }
+});
+
 test('reported changes exclude adjacent guesses and count a shared cancellation only once', async () => {
   const h = linkedArchive();
   Object.assign(h.timeline[1].rain.bulletin, { status: '警報から注意報', level: 2, reportedChange: 'downgrade' });
