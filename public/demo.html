@@ -213,9 +213,10 @@
           </div>
           <details class="source-checksums small">
             <summary>Reopen a downloaded comparison</summary>
+            <label><input id="follow-known-fields" type="checkbox" autocomplete="off"> Reject extra fields in the comparison and both reports</label>
             <label for="follow-file">Comparison JSON (up to 64 KiB)</label>
             <input id="follow-file" type="file" accept=".json,application/json" aria-describedby="follow-file-hint">
-            <div id="follow-file-hint">Checked here against the displayed archive. Only a matching pair can be selected. No file is sent and no drill starts.</div>
+            <div id="follow-file-hint">Checked here against the displayed archive. Extra fields are ignored unless you reject them. Changing this setting clears the check. No file is sent and no drill starts.</div>
           </details>
           <div id="follow-file-result" role="status" class="small"></div>
           <details id="follow-movements" class="source-checksums small" hidden>
@@ -1839,6 +1840,8 @@ if (municipalFollow) {
     }
     return false;
   }
+  const knownFields = $('follow-known-fields');
+  knownFields.onchange = clearFileCheck;
   const input = $('follow-file');
   input.onchange = async () => {
     const file = input.files?.[0];
@@ -1899,11 +1902,22 @@ if (municipalFollow) {
         reading + '. Selection unchanged.';
       return;
     }
+    // Every required value already matched. Check field names without echoing local data.
+    const fields = ['kind', 'version', 'hazard', 'areaCode', 'position',
+      'precedingBulletin', 'bulletin', 'previousLevelMismatch'];
+    const extras = Object.keys(saved).some(key => !fields.includes(key)) ||
+      Object.keys(saved.bulletin).some(key => !Object.hasOwn(current, key)) ||
+      (prior && Object.keys(saved.precedingBulletin).some(key => !Object.hasOwn(prior, key)));
+    if (extras && knownFields.checked) {
+      result.textContent = 'The comparison contains extra fields. Selection unchanged.';
+      return;
+    }
     if (select.selectedIndex === index + 1) select.focus();
     else selectSaved(index + 1);
     $('follow-evidence').open = true;
-    result.textContent = saved.position === index + 1 ? 'Comparison matched the displayed archive.'
+    const match = saved.position === index + 1 ? 'Comparison matched the displayed archive.'
       : 'Comparison matched at a new position in the displayed archive.';
+    result.textContent = extras ? match + ' Extra fields were ignored.' : match;
   };
   const day = $('follow-day');
   const first = $('follow-first');
