@@ -116,7 +116,8 @@
   #joint-list div { margin-top: .3rem; }
   #joint-list .btn { display: block; max-width: 100%; margin-top: .4rem; }
   #joint-open-file, #joint-file { max-width: 100%; min-width: 0; }
-  #joint-other[hidden], #joint-back[hidden], #joint-pairs[hidden], #joint-jumps[hidden], #joint-save[hidden] { display: none; }
+  #joint-differences .btn { white-space: normal; max-width: 100%; overflow-wrap: anywhere; }
+  #joint-differences .btn[hidden], #joint-other[hidden], #joint-back[hidden], #joint-pairs[hidden], #joint-jumps[hidden], #joint-save[hidden] { display: none; }
   #joint-count:focus, #joint-list li:focus { outline: 2px solid currentColor; outline-offset: 2px; }
   #joint-pairs, #joint-jumps { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 14rem), 1fr)); }
   #joint-pairs .btn, #joint-jumps .btn { white-space: normal; overflow-wrap: anywhere; }
@@ -182,8 +183,12 @@
         <p class="small">A shared issue time can include different products. Each history starts at its own issuance.</p>
         <p class="small" id="joint-rain-diff"></p>
         <p class="small" id="joint-rain-first" hidden></p>
+        <button type="button" class="btn ghost" id="joint-rain-selected" aria-controls="joint-list" hidden></button>
+        <button type="button" class="btn ghost" id="joint-rain-file" aria-controls="joint-count joint-list" hidden></button>
         <p class="small" id="joint-landslide-diff"></p>
         <p class="small" id="joint-landslide-first" hidden></p>
+        <button type="button" class="btn ghost" id="joint-landslide-selected" aria-controls="joint-list" hidden></button>
+        <button type="button" class="btn ghost" id="joint-landslide-file" aria-controls="joint-count joint-list" hidden></button>
       </details>
       <button type="button" id="joint-other" aria-describedby="joint-result" class="btn ghost" aria-controls="joint-count joint-list" hidden></button>
     </div>
@@ -734,12 +739,12 @@ function showJointArchive(history) {
       return { pair, sourceRows, index, times };
     }
   }
-  function showSavedPair({ pair, sourceRows, index, times }) {
+  function showSavedPair({ pair, sourceRows, index, times }, row = null) {
     sequence = { pair, sourceRows, page: Math.floor(index / limit) };
-    page = 0;
-    render();
+    page = row ? Math.floor(times.indexOf(row) / limit) : 0;
+    render(null, row);
     $('joint-result').textContent = matchMessage(times.length);
-    $('joint-count').focus();
+    if (!row) $('joint-count').focus();
   }
   function openPair(sourceRows) {
     const picker = $('joint-open-file'), note = $('joint-open-result');
@@ -778,6 +783,12 @@ function showJointArchive(history) {
         const first = $('joint-' + key + '-first');
         first.textContent = '';
         first.hidden = true;
+        for (const side of ['selected', 'file']) {
+          const button = $('joint-' + key + '-' + side);
+          button.hidden = true;
+          button.textContent = '';
+          button.onclick = null;
+        }
       }
       other.hidden = true;
       other.onclick = null;
@@ -840,6 +851,25 @@ function showJointArchive(history) {
             firstFile && describe(firstFile, 'saved file'),
           ].filter(Boolean).join('\n');
           first.hidden = !first.textContent;
+          // The verified rows belong to the full pair even when a narrower view hides them.
+          if (firstSelected) {
+            const button = $('joint-' + key + '-selected');
+            button.hidden = false;
+            button.textContent = 'Jump to selected ' + key + ' #' + firstSelected[key].bulletin.position;
+            button.onclick = () => {
+              if (!active()) return;
+              sequence.view = null;
+              sequence.resume = null;
+              page = Math.floor(times.indexOf(firstSelected) / limit);
+              render(null, firstSelected);
+            };
+          }
+          if (firstFile) {
+            const button = $('joint-' + key + '-file');
+            button.hidden = false;
+            button.textContent = 'Open file at ' + key + ' #' + firstFile[key].bulletin.position;
+            button.onclick = () => { if (active()) showSavedPair(match, firstFile); };
+          }
         }
         details.hidden = false;
         other.textContent = 'Open matching pair · ' +

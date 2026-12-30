@@ -4645,6 +4645,63 @@ test('first report found only in a later saved file uses product positions and c
   assert.equal(get('joint-landslide-first').hidden, true);
 });
 
+test('verified difference jumps restore the full trace, focus the correct page and reject stale clicks', async () => {
+  let file;
+  const download = {
+    urls: { createObjectURL(blob) { file = blob; return 'blob:pair'; } },
+    link: { click() {} }, schedule() {},
+  };
+  const { get, calls } = await mountConsole({ scenarios: {}, jointHistory: staggeredPairs() }, download);
+  const before = [...calls];
+  const rows = () => get('joint-list').items;
+  const select = i => rows()[i].children[3].onclick();
+  const picker = get('joint-file');
+  const check = blob => { picker.files = [blob]; return picker.onchange(); };
+  select(6);
+  get('joint-save').onclick();
+  get('joint-back').onclick();
+  get('joint-next').onclick();
+  select(0);
+  get('joint-jumps').items.find(b => b.textContent === 'Show only shared times').onclick();
+  await check(file);
+  const rain = get('joint-rain-selected'), oldRain = get('joint-rain-file');
+  const slide = get('joint-landslide-selected'), oldSlide = get('joint-landslide-file');
+  assert.equal(rain.hidden, false);
+  assert.equal(oldRain.hidden, true);
+  assert.equal(oldRain.onclick, null);
+  assert.equal(slide.textContent, 'Jump to selected landslide #8');
+  assert.equal(oldSlide.textContent, 'Open file at landslide #1');
+  const stale = oldSlide.onclick;
+  slide.onclick();
+  assert.equal(get('joint-list').start, 9);
+  assert.equal(rows()[0].focused, true);
+  assert.equal(rows()[0].children[0].textContent, '2026-11-27 10:08:00 JST');
+  assert.equal(slide.hidden, true);
+  assert.equal(get('joint-result').textContent, '');
+  stale();
+  assert.equal(get('joint-list').start, 9);
+  await check(file);
+  rain.onclick();
+  assert.equal(get('joint-list').start, 1);
+  assert.equal(rows()[7].focused, true);
+  assert.equal(rows()[7].children[0].textContent, '2026-11-27 10:07:00 JST');
+  await check(file);
+  const outdated = oldSlide.onclick;
+  await check(new Blob(['edited']));
+  assert.equal(oldSlide.hidden, true);
+  assert.equal(oldSlide.onclick, null);
+  outdated();
+  assert.equal(rows()[7].focused, true);
+  await check(file);
+  oldSlide.onclick();
+  assert.equal(rows()[0].focused, true);
+  assert.match(get('joint-count').textContent, /^Through 2026-11-27 10:06:00 JST/);
+  assert.match(get('joint-result').textContent, /^Exact match/);
+  get('joint-back').onclick();
+  assert.equal(rows()[6].children[3].focused, true);
+  assert.deepEqual(calls, before);
+});
+
 test('shared times do not imply shared reports when just one issuance restarts', async () => {
   let saved;
   const download = {
