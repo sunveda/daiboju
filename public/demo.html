@@ -559,7 +559,11 @@ function showJointArchive(history) {
     let returnButton;
     const matches = timeline.filter(row => {
       // Compare verified origin objects within one product, never by time alone.
-      if (sequence) return origins.get(row[sequence.key]?.bulletin) === sequence.origin;
+      if (sequence) {
+        const b = row[sequence.key]?.bulletin;
+        if (sequence.gap) return b === sequence.gap.bulletin || gaps.get(b) === sequence.gap;
+        return origins.get(b) === sequence.origin;
+      }
       if (filter.value === 'both') return row.rain?.bulletin && row.landslide?.bulletin;
       if (filter.value === 'changes') return hazards.some(key => row[key]?.bulletin?.reportedChange);
       if (filter.value === 'omissions') return hazards.some(key => row[key]?.unlistedReports);
@@ -570,10 +574,17 @@ function showJointArchive(history) {
     });
     const offset = page * limit;
     const visible = matches.slice(offset, offset + limit);
-    const label = sequence ? names[sequence.key] + ' from issuance #' + sequence.origin.position + ' · ' : '';
+    let label = '';
+    if (sequence?.gap) {
+      const { gap, key } = sequence;
+      const unresolved = matches.length - (gaps.get(gap.bulletin) === gap ? 0 : 1);
+      label = names[key] + ' · ' + breaks[gap.reason] + ' · Unresolved reports ' + unresolved + '\n';
+    } else if (sequence) {
+      label = names[sequence.key] + ' from issuance #' + sequence.origin.position + ' · ';
+    }
     $('joint-count').textContent = !matches.length ? 'No matching issue times in this archive.' : label +
       'Issue times ' + (offset + 1) + '–' + (offset + visible.length) + ' of ' + matches.length +
-      (sequence ? '\n' + sequenceSummary(matches, sequence.key) : '');
+      (sequence?.origin ? '\n' + sequenceSummary(matches, sequence.key) : '');
     prev.disabled = !page;
     next.disabled = offset + limit >= matches.length;
     $('joint-list').start = offset + 1;
@@ -588,14 +599,19 @@ function showJointArchive(history) {
         detail.textContent = names[key] + ' · ' + describe(row[key]);
         const bulletin = row[key]?.bulletin;
         const origin = origins.get(bulletin);
-        if (!sequence && origin) {
+        const gap = gaps.get(bulletin);
+        if (sequence?.gap && gap !== sequence.gap) {
+          detail.textContent = 'Context only · ' + detail.textContent;
+        }
+        if (!sequence && (origin || gap)) {
           const button = document.createElement('button');
           button.type = 'button';
           button.className = 'btn ghost';
-          button.textContent = 'Show ' + key + ' sequence · #' + origin.position;
+          button.textContent = origin ? 'Show ' + key + ' sequence · #' + origin.position :
+            'Trace ' + key + ' gap · #' + gap.bulletin.position;
           button.setAttribute('aria-label', button.textContent + ' from report #' + bulletin.position);
           button.onclick = () => {
-            sequence = { key, origin, page, bulletin };
+            sequence = { key, origin, gap, page, bulletin };
             page = 0;
             render();
             back.focus();
