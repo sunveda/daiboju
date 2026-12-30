@@ -4148,6 +4148,63 @@ test('paired trace uses two verified issuances, excludes unrelated reports and r
   assert.deepEqual(calls, original);
 });
 
+test('paired drill download includes the full bounded trace, omits unrelated fields and expires on return', async () => {
+  const h = linkedArchive();
+  const first = h.timeline[8], last = h.timeline[9];
+  first.landslide = { unlistedReports: 0, bulletin: {
+    position: 1, status: '発表', previousLevel: null, level: 2, reportedChange: null,
+    bulletinId: 'start', link: 'issuance', issuanceId: 'start',
+  } };
+  last.landslide.unlistedReports = 0;
+  Object.assign(last.landslide.bulletin, { position: 2, link: 'linked', issuanceId: 'start' });
+  Object.assign(h.products.landslide, { bulletinCount: 2, unlistedReports: 2 });
+  let blob, clicks = 0, cleanup, revoked;
+  const download = {
+    urls: {
+      createObjectURL(value) { blob = value; return 'blob:paired'; },
+      revokeObjectURL(value) { revoked = value; },
+    },
+    link: { click() { clicks++; } },
+    schedule(fn) { cleanup = fn; },
+  };
+  const expected = structuredClone([first, last]);
+  h.archivePath = first.secret = first.rain.path = last.landslide.bulletin.extra = 'private';
+  const { get, calls } = await mountConsole({ scenarios: {}, jointHistory: h }, download);
+  const original = [...calls];
+  const save = get('joint-save');
+  assert.equal(save.hidden, true);
+  const list = () => get('joint-list').items;
+  get('joint-next').onclick();
+  list()[0].children[3].onclick();
+  const stale = save.onclick;
+  stale();
+  assert.equal(blob.type, 'application/json');
+  assert.equal(download.link.download, 'daiboju-drill-pair-4720900-r9-l1.json');
+  assert.deepEqual(JSON.parse(await blob.text()), {
+    kind: 'municipal-drill-paired-trace', version: 1, drill: true, currentWarningStatus: 'unknown',
+    areaCode: h.areaCode, start: h.start, end: h.end, through: first.issuedAt, timeline: [expected[0]],
+  });
+  cleanup();
+  assert.equal(revoked, 'blob:paired');
+  get('joint-back').onclick();
+  assert.equal(save.hidden, true);
+  assert.equal(save.onclick, null);
+  assert.equal(get('joint-save-status').textContent, '');
+  list()[1].children[3].onclick();
+  stale();
+  assert.equal(clicks, 1);
+  save.onclick();
+  assert.equal(clicks, 2);
+  assert.equal(download.link.download, 'daiboju-drill-pair-4720900-r10-l2.json');
+  assert.deepEqual(JSON.parse(await blob.text()).timeline, expected);
+  download.urls.createObjectURL = () => { throw Error('private'); };
+  save.onclick();
+  assert.equal(clicks, 2);
+  assert.match(get('joint-save-status').textContent, /^Could not start/);
+  assert.doesNotMatch(get('joint-save-status').textContent, /private/);
+  assert.deepEqual(calls, original);
+});
+
 test('shared times span pages without counting omissions or dropping full trace totals', async () => {
   const h = pairedArchive();
   for (const [i, row] of h.timeline.entries()) {

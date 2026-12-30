@@ -115,7 +115,7 @@
   #joint-list li { padding: .7rem 0; border-top: 1px solid var(--line); }
   #joint-list div { margin-top: .3rem; }
   #joint-list .btn { display: block; max-width: 100%; margin-top: .4rem; }
-  #joint-back[hidden], #joint-jumps[hidden] { display: none; }
+  #joint-back[hidden], #joint-jumps[hidden], #joint-save[hidden] { display: none; }
   #joint-list li:focus { outline: 2px solid currentColor; outline-offset: 2px; }
   #joint-jumps { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 14rem), 1fr)); }
   #joint-jumps .btn { white-space: normal; overflow-wrap: anywhere; }
@@ -161,6 +161,8 @@
     </div>
     <button type="button" class="btn ghost" id="joint-back" hidden>Back to issue times</button>
     <p id="joint-count" role="status"></p>
+    <button type="button" class="btn ghost" id="joint-save" hidden>Download full paired trace (JSON)</button>
+    <p class="small" role="status" id="joint-save-status"></p>
     <div id="joint-jumps" class="row" hidden></div>
     <p id="joint-totals" class="small" aria-live="polite" aria-atomic="true" hidden></p>
     <ol id="joint-list"></ol>
@@ -653,6 +655,45 @@ function showJointArchive(history) {
       'Saved reports only. Current warning status is unknown.');
     return lines.join('\n') + '\n';
   }
+  function pairDownload(pair, times) {
+    const save = $('joint-save'), note = $('joint-save-status');
+    save.hidden = !pair;
+    note.textContent = '';
+    save.onclick = !pair ? null : function downloadTrace() {
+      if (save.onclick !== downloadTrace || sequence?.pair !== pair) return;
+      let url;
+      try {
+        // Preserve original report positions, even when a product starts later.
+        const timeline = times.map(row => {
+          const entry = { issuedAt: row.issuedAt };
+          for (const key of hazards) {
+            if (!inPair(row, key, pair)) continue;
+            const { position, status, previousLevel, level, bulletinId,
+              issuanceId, link, reportedChange } = row[key].bulletin;
+            entry[key] = {
+              bulletin: { position, status, previousLevel, level, bulletinId, issuanceId, link, reportedChange },
+              unlistedReports: row[key].unlistedReports,
+            };
+          }
+          return entry;
+        });
+        const report = { kind: 'municipal-drill-paired-trace', version: 1, drill: true,
+          currentWarningStatus: 'unknown', areaCode, start, end, through: pair.issuedAt, timeline };
+        const blob = new Blob([JSON.stringify(report, null, 2) + '\n'], { type: 'application/json' });
+        url = URL.createObjectURL(blob);
+        const link = document.createElement('a');
+        link.href = url;
+        link.download = 'daiboju-drill-pair-' + areaCode + '-r' + pair.rain.bulletin.position +
+          '-l' + pair.landslide.bulletin.position + '.json';
+        link.click();
+        note.textContent = 'Download requested for the full trace · Issue times ' + times.length;
+      } catch {
+        note.textContent = 'Could not start the download. Check your browser and try again.';
+      } finally {
+        if (url) setTimeout(() => URL.revokeObjectURL(url), 60000);
+      }
+    };
+  }
   function traceJumps(matches, canNarrow) {
     const controls = $('joint-jumps');
     const buttons = [];
@@ -764,6 +805,7 @@ function showJointArchive(history) {
       (sequence?.origin ? '\n' + sequenceSummary(matches, sequence.key) : '');
     prev.disabled = !page;
     next.disabled = offset + limit >= matches.length;
+    pairDownload(sequence?.pair, times);
     traceJumps(matches, shared.length > 0 && shared.length < times.length);
     if (focusFirst) focusRow = visible[0];
     $('joint-list').start = offset + 1;
