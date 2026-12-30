@@ -4512,6 +4512,49 @@ test('shared times span pages without counting omissions or dropping full trace 
   assert.deepEqual(calls, original);
 });
 
+test('paired export previews count the full trace at each cutoff across pages and changes of issuance', async () => {
+  const h = pairedArchive();
+  h.end = '2026-11-28';
+  for (const [i, row] of h.timeline.entries()) {
+    if (i === 9) row.issuedAt = '2026-11-28T00:00:00+09:00';
+    const rain = row.rain.bulletin;
+    Object.assign(rain, {
+      status: i === 0 || i === 9 ? '発表' : '継続',
+      link: i === 0 || i === 9 ? 'issuance' : 'linked', issuanceId: i === 9 ? 'r9' : 'r0',
+    });
+    if (i === 7) continue;
+    row.landslide = { unlistedReports: 0, bulletin: {
+      ...rain, position: i < 7 ? i + 1 : i, bulletinId: 's' + i,
+      status: i === 0 || i === 8 ? '発表' : '継続',
+      link: i === 0 || i === 8 ? 'issuance' : 'linked', issuanceId: i >= 8 ? 's8' : 's0',
+    } };
+  }
+  Object.assign(h.products.landslide, { bulletinCount: 9, unlistedReports: 0 });
+  const { get, calls } = await mountConsole({ scenarios: {}, jointHistory: h });
+  const before = [...calls];
+  const rows = () => get('joint-list').items;
+  get('joint-filter').value = 'exportable';
+  get('joint-filter').onchange();
+  const size = i => {
+    const [, , , button, note] = rows()[i].children;
+    assert.ok(note?.id);
+    assert.equal(button['aria-describedby'], note.id);
+    return note.textContent;
+  };
+  assert.equal(size(0), 'Full export · 1 issue time');
+  assert.equal(size(7), 'Full export · 9 issue times');
+  get('joint-next').onclick();
+  assert.equal(size(0), 'Full export · 2 issue times');
+  get('joint-day').value = '2026-11-28';
+  get('joint-day').onchange();
+  assert.equal(size(0), 'Full export · 2 issue times');
+  rows()[0].children[3].onclick();
+  assert.equal(rows().length, 2);
+  get('joint-back').onclick();
+  assert.equal(size(0), 'Full export · 2 issue times');
+  assert.deepEqual(calls, before);
+});
+
 test('paired report counts stop at the chosen time and distinguish shared updates from shared changes', async () => {
   const h = pairedArchive();
   const rows = h.timeline;

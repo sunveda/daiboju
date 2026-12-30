@@ -594,8 +594,22 @@ function showJointArchive(history) {
     return time + ' JST\n' + sequenceChanges(rows, key) +
       '\nSaved reports only. Current warning status is unknown.';
   }
-  function canExportPair(row) {
-    return hazards.every(key => origins.has(row[key]?.bulletin));
+  // Count each verified issuance up to this time, before applying day or
+  // category filters. A shared time belongs to exactly one pair of origins.
+  const exportSizes = new Map();
+  const totals = new Map(), sharedByRain = new Map();
+  for (const row of timeline) {
+    const rain = origins.get(row.rain?.bulletin);
+    const slide = origins.get(row.landslide?.bulletin);
+    for (const origin of [rain, slide]) {
+      if (origin) totals.set(origin, (totals.get(origin) ?? 0) + 1);
+    }
+    if (!rain || !slide) continue;
+    if (!sharedByRain.has(rain)) sharedByRain.set(rain, new Map());
+    const shared = sharedByRain.get(rain);
+    const overlap = (shared.get(slide) ?? 0) + 1;
+    shared.set(slide, overlap);
+    exportSizes.set(row, totals.get(rain) + totals.get(slide) - overlap);
   }
   // Use the same product and category test for issue times and report totals.
   function matchesReport(row, key) {
@@ -603,7 +617,7 @@ function showJointArchive(history) {
     if (filter.value === 'both') return !!(row.rain?.bulletin && row.landslide?.bulletin);
     const { bulletin, unlistedReports } = row[key];
     switch (filter.value) {
-      case 'exportable': return canExportPair(row);
+      case 'exportable': return exportSizes.has(row);
       case 'paired':
       case 'different': {
         const rain = row.rain?.bulletin?.reportedChange;
@@ -940,7 +954,7 @@ function showJointArchive(history) {
         item.append(detail);
       }
       // Both histories need a verified issuance, even when only one product changed.
-      if (!sequence && !product.value && canExportPair(row)) {
+      if (!sequence && !product.value && exportSizes.has(row)) {
         const compare = document.createElement('button');
         compare.type = 'button';
         compare.className = 'btn ghost';
@@ -953,7 +967,13 @@ function showJointArchive(history) {
           back.focus();
         };
         if (restore?.pair === row) returnButton = compare;
-        item.append(compare);
+        const count = exportSizes.get(row);
+        const size = document.createElement('div');
+        size.className = 'small muted';
+        size.id = 'joint-export-size-' + row.rain.bulletin.position;
+        size.textContent = 'Full export · ' + count + (count === 1 ? ' issue time' : ' issue times');
+        compare.setAttribute('aria-describedby', size.id);
+        item.append(compare, size);
       }
       if (sequence?.pair && sequence.view) {
         const context = document.createElement('button');
