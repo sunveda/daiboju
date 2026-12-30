@@ -4119,7 +4119,7 @@ test('paired trace uses two verified issuances, excludes unrelated reports and r
   const jumps = () => get('joint-jumps').items;
   assert.deepEqual(jumps().map(button => button.textContent),
     ['Jump to rain issuance #9', 'Jump to landslide issuance #1', 'Jump to both changes',
-      'Show only changes and cancellations', 'Show only shared times']);
+      'Show times with one selected report (2)', 'Show only changes and cancellations', 'Show only shared times']);
   for (const [index, row] of [[0, 1], [1, 0], [2, 2]]) {
     jumps()[index].onclick();
     assert.equal(list()[row].focused, true);
@@ -4137,7 +4137,24 @@ test('paired trace uses two verified issuances, excludes unrelated reports and r
   jumps().at(-1).onclick();
   assert.equal(list().length, 1);
   assert.equal(list()[0].focused, true);
-  assert.deepEqual(jumps().map(button => button.textContent), ['Jump to both changes', 'Show all trace times']);
+  const single = 'Show times with one selected report (2)';
+  assert.deepEqual(jumps().map(button => button.textContent), ['Jump to both changes', single, 'Show all trace times']);
+  jumps()[1].onclick();
+  assert.equal(list().length, 2);
+  assert.equal(list()[0].focused, true);
+  assert.match(get('joint-count').textContent, /Showing times with one selected report.*\nIssue times 1–2 of 2/);
+  assert.match(list()[0].children[1].textContent, /^Landslide · #1/);
+  assert.match(list()[1].children[1].textContent, /^Rain · #9/);
+  assert.ok(jumps().every(b => b.textContent !== single && b.textContent !== 'Jump to both changes'));
+  const stamp = list()[1].children[0].textContent;
+  list()[1].children.at(-1).onclick();
+  assert.equal(list().length, 3);
+  assert.equal(list()[1].focused, true);
+  assert.equal(jumps().at(-1).textContent, 'Return to times with one selected report · ' + stamp);
+  jumps().at(-1).onclick();
+  assert.equal(list().length, 2);
+  assert.equal(list()[1].focused, true);
+  assert.equal(list()[1].children[0].textContent, stamp);
   assert.equal(get('joint-totals').hidden, true);
   get('joint-back').onclick();
   assert.equal(get('joint-list').start, 9);
