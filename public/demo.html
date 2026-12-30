@@ -279,7 +279,8 @@
           </label>
           <label><input type="checkbox" id="follow-unmatched"> Only show times without a matching saved bulletin</label>
           <p id="follow-omission-counts" role="status"></p>
-          <ol id="follow-omissions-list" tabindex="0" aria-label="Issue times of reports omitting this municipality"></ol>
+          <button id="follow-omission-back" type="button" class="btn ghost" hidden>Return to saved issue date</button>
+          <ol id="follow-omissions-list" tabindex="0" aria-describedby="follow-omission-counts" aria-label="Issue times of reports omitting this municipality"></ol>
         </details>
         <div id="follow-differences" hidden>
           <p id="follow-counts" class="small" role="status"></p>
@@ -314,6 +315,7 @@
             <label for="follow-day">Saved issue date (JST)</label>
             <select id="follow-day"></select>
             <p id="follow-day-summary" class="small" role="status" hidden></p>
+            <button id="follow-day-omissions" type="button" class="btn ghost" aria-controls="follow-omissions" hidden>Show all omissions on date</button>
             <button id="follow-first" type="button" class="btn ghost" disabled>Select first bulletin on date</button>
             <button id="follow-last" type="button" class="btn ghost" hidden>Select last bulletin on date</button>
             <button id="follow-day-change" type="button" class="btn ghost" hidden>Next reported change on date</button>
@@ -1482,6 +1484,9 @@ function hasDistinctShortcut(plan, kind) {
 
 function showDayPlan(rows, intervals) {
   const daily = intervals?.byDay.get($('follow-day').value);
+  const dayAvailable = !followExpired && !$('follow-days').hidden;
+  $('follow-day-omissions').hidden = !daily || !dayAvailable;
+  $('follow-omission-back').hidden = !dayAvailable || $('follow-omissions').hidden;
   const coverage = !intervals ? ' Omission counts unavailable.' :
     !daily ? ' No omissions recorded for this date.' :
     ' ' + daily.reports + (daily.reports === 1 ? ' report omitted' : ' reports omitted') +
@@ -2943,6 +2948,23 @@ if (municipalFollow) {
   day.onchange = () => {
     showDayPlan(displayed, intervals);
     showDayStages(select.selectedIndex);
+  };
+  $('follow-day-omissions').onclick = () => {
+    const panel = $('follow-omissions');
+    if (followExpired || $('follow-days').hidden || panel.hidden || !intervals?.byDay.has(day.value)) return;
+    // Only this explicit jump links the two selectors. Include same-time reports.
+    const dates = $('follow-omission-date');
+    if (!$('follow-omission-date-label').hidden) dates.value = day.value;
+    const unmatched = $('follow-unmatched');
+    unmatched.checked = false;
+    unmatched.onchange();
+    panel.open = true;
+    const list = $('follow-omissions-list');
+    list.scrollTop = 0;
+    list.focus();
+  };
+  $('follow-omission-back').onclick = () => {
+    if (!followExpired && !$('follow-days').hidden) day.focus();
   };
   function chooseOnDay(which, kind) {
     // Late additions can move either endpoint even when the date remains.
