@@ -4056,6 +4056,48 @@ test('paired changes require two explicit categories and count only the selected
   }
 });
 
+test('exportable pairs require two verified origins and restore the date after tracing', async () => {
+  for (const linked of [false, true]) {
+    const h = linkedArchive();
+    h.end = '2026-11-28';
+    h.timeline[9].issuedAt = '2026-11-28T00:00:00+09:00';
+    if (linked) {
+      h.timeline[9].landslide.bulletin = {
+        position: 1, status: '発表', previousLevel: null, level: 2, reportedChange: null,
+        bulletinId: 'start', link: 'issuance', issuanceId: 'start',
+      };
+      h.timeline[9].landslide.unlistedReports = 0;
+      h.products.landslide.unlistedReports = 2;
+    }
+    const { get, calls } = await mountConsole({ scenarios: {}, jointHistory: h });
+    const before = [...calls];
+    const choose = (id, value) => { get(id).value = value; get(id).onchange(); };
+    const rows = () => get('joint-list').items;
+    choose('joint-filter', 'both');
+    assert.equal(rows().length, 1);
+    choose('joint-filter', 'exportable');
+    assert.equal(rows().length, linked ? 1 : 0);
+    assert.match(get('joint-pair-note').textContent, /saved issuance/);
+    if (linked) {
+      choose('joint-day', '2026-11-27');
+      assert.equal(rows().length, 0);
+      choose('joint-day', '2026-11-28');
+      assert.equal(rows()[0].children[3].textContent, 'Trace both reports');
+      rows()[0].children[3].onclick();
+      assert.equal(rows().length, 2);
+      get('joint-back').onclick();
+      assert.equal(get('joint-day').value, '2026-11-28');
+      assert.equal(get('joint-filter').value, 'exportable');
+    }
+    choose('joint-product', 'rain');
+    assert.equal(get('joint-filter').value, 'all');
+    assert.equal(get('joint-exportable').disabled, true);
+    choose('joint-product', '');
+    assert.equal(get('joint-exportable').disabled, false);
+    assert.deepEqual(calls, before);
+  }
+});
+
 test('two saved sequences can end on a continuation without implying two changes', async () => {
   const h = linkedArchive();
   const rows = h.timeline;

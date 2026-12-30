@@ -144,6 +144,7 @@
     <select id="joint-filter" aria-describedby="joint-pair-note">
       <option value="all">All saved times</option>
       <option value="both">Both list the area</option>
+      <option id="joint-exportable" value="exportable">Exportable pairs</option>
       <option value="paired">Both report changes</option>
       <option value="different">Changes differ</option>
       <option value="changes">Changes or cancellations</option>
@@ -593,12 +594,16 @@ function showJointArchive(history) {
     return time + ' JST\n' + sequenceChanges(rows, key) +
       '\nSaved reports only. Current warning status is unknown.';
   }
+  function canExportPair(row) {
+    return hazards.every(key => origins.has(row[key]?.bulletin));
+  }
   // Use the same product and category test for issue times and report totals.
   function matchesReport(row, key) {
     if ((product.value && product.value !== key) || !row[key]) return false;
     if (filter.value === 'both') return !!(row.rain?.bulletin && row.landslide?.bulletin);
     const { bulletin, unlistedReports } = row[key];
     switch (filter.value) {
+      case 'exportable': return canExportPair(row);
       case 'paired':
       case 'different': {
         const rain = row.rain?.bulletin?.reportedChange;
@@ -801,9 +806,14 @@ function showJointArchive(history) {
     back.hidden = !sequence;
     filter.disabled = day.disabled = product.disabled = !!sequence;
     let returnButton, targetRow;
+    const exportable = $('joint-exportable');
+    exportable.disabled = !!product.value;
+    if (exportable.disabled && filter.value === 'exportable') filter.value = 'all';
     const note = $('joint-pair-note');
-    note.hidden = !!sequence || !['paired', 'different'].includes(filter.value);
-    note.textContent = note.hidden ? '' : filter.value === 'paired'
+    note.hidden = !!sequence || !['paired', 'different', 'exportable'].includes(filter.value);
+    note.textContent = note.hidden ? '' : filter.value === 'exportable'
+      ? 'Each report at this time has a saved issuance. Trace both reports or changes to download the pair.'
+      : filter.value === 'paired'
       ? 'Each report must record an escalation, downgrade or cancellation at the same issue time.'
       : 'Rain and landslide reports must record different changes at the same issue time. Cancellations count as changes.';
     const times = timeline.filter(row => {
@@ -930,7 +940,7 @@ function showJointArchive(history) {
         item.append(detail);
       }
       // Both histories need a verified issuance, even when only one product changed.
-      if (!sequence && !product.value && hazards.every(key => origins.has(row[key]?.bulletin))) {
+      if (!sequence && !product.value && canExportPair(row)) {
         const compare = document.createElement('button');
         compare.type = 'button';
         compare.className = 'btn ghost';
