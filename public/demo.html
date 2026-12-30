@@ -37,6 +37,7 @@
   #follow-pause { margin-top: 8px; }
   #follow-choices, #follow-differences { display: grid; gap: 8px; margin-bottom: 8px; min-width: 0; }
   #follow-choices > details { min-width: 0; }
+  #follow-link-filter { height: max(44px, 3em); }
   #follow-movements .btn { margin-bottom: 8px; font-size: 1rem; }
   #follow-save-note:empty { display: none; }
   #follow-change-file, #volcano-between-file { display: block; margin: 8px 0; }
@@ -222,7 +223,14 @@
           <details id="follow-movements" class="source-checksums small" hidden>
             <summary>Find a reported change or cancellation</summary>
             <p>Counts use each saved bulletin’s own levels. Selections cycle through the saved period without starting a replay.</p>
-            <p id="follow-movement-counts"></p>
+            <label for="follow-link-filter">Filter increase, decrease and cancellation shortcuts</label>
+            <select id="follow-link-filter" autocomplete="off" aria-describedby="follow-link-hint">
+              <option value="all">All reported changes</option>
+              <option value="linked">Linked to issuance</option>
+              <option value="unlinked">No verified link</option>
+            </select>
+            <p id="follow-link-hint">Filter these three shortcuts by whether a change links to a saved issuance. The timeline, other controls and changes file still cover the full saved period.</p>
+            <p id="follow-movement-counts" role="status"></p>
             <button type="button" class="btn ghost" id="follow-rise" hidden>Next increase</button>
             <button type="button" class="btn ghost" id="follow-fall" hidden>Next decrease</button>
             <button type="button" class="btn ghost" id="follow-cancelled" hidden>Next cancellation</button>
@@ -803,6 +811,8 @@ function clearMovements() {
   $('follow-change-file').onchange = null;
   $('follow-movements').hidden = true;
   $('follow-movements').open = false;
+  $('follow-link-filter').value = 'all';
+  $('follow-link-filter').onchange = null;
   $('follow-movement-counts').textContent = '';
   $('follow-trace-counts').textContent = '';
   $('follow-gaps').hidden = true;
@@ -1329,8 +1339,37 @@ if (municipalFollow) {
         if (url) setTimeout(() => URL.revokeObjectURL(url), 60000);
       }
     };
-    $('follow-movement-counts').textContent = 'Increases ' + rises.length +
-      ' · Decreases ' + falls.length + ' · Cancellations ' + cancelled.length;
+    const filter = $('follow-link-filter');
+    function shortcut(id, indices, evidence) {
+      const button = $(id);
+      button.hidden = !indices.length;
+      button.onclick = !indices.length ? null : function chooseNext() {
+        if (followExpired || displayed !== rows || button.onclick !== chooseNext) return;
+        const index = indices.find(i => i > select.selectedIndex) ?? indices[0];
+        if (evidence) $('follow-evidence').open = true;
+        if (index === select.selectedIndex) select.focus();
+        else selectSaved(index);
+      };
+    }
+    function filterShortcuts() {
+      if (followExpired || displayed !== rows) return;
+      const scope = filter.value;
+      const include = position => {
+        // Positions are one-based. A first-row issuance has origin zero.
+        const linked = Number.isInteger(traces[position - 1]?.origin);
+        return scope === 'linked' ? linked : scope === 'unlinked' ? !linked : true;
+      };
+      const up = rises.filter(include), down = falls.filter(include), stops = cancelled.filter(include);
+      const evidence = scope === 'linked' || scope === 'unlinked';
+      shortcut('follow-rise', up, evidence);
+      shortcut('follow-fall', down, evidence);
+      shortcut('follow-cancelled', stops, evidence);
+      const counts = 'Increases ' + up.length + ' · Decreases ' + down.length + ' · Cancellations ' + stops.length;
+      const text = up.length || down.length || stops.length ? counts : 'No reported changes match this filter.';
+      if ($('follow-movement-counts').textContent !== text) $('follow-movement-counts').textContent = text;
+    }
+    filter.onchange = filterShortcuts;
+    filterShortcuts();
     $('follow-trace-counts').textContent = 'Reported changes and cancellations with a saved issuance ' +
       (changes.length - unlinked.length) + ' · Without a verified issuance ' + unlinked.length;
     $('follow-interruption').textContent = 'Next interrupted sequence (' + interruptions.length + ')';
@@ -1341,18 +1380,8 @@ if (municipalFollow) {
     }
     for (const [id, indices] of [
       ...Array.from(gaps, ([key, positions]) => ['follow-gap-' + key, positions]),
-      ['follow-interruption', interruptions], ['follow-rise', rises], ['follow-fall', falls], ['follow-cancelled', cancelled], ['follow-unlinked', unlinked],
-    ]) {
-      const button = $(id);
-      button.hidden = !indices.length;
-      button.onclick = !indices.length ? null : () => {
-        if (followExpired || displayed !== rows) return;
-        const index = indices.find(i => i > select.selectedIndex) ?? indices[0];
-        if (id.startsWith('follow-gap-') || id === 'follow-unlinked' || id === 'follow-interruption') $('follow-evidence').open = true;
-        if (index === select.selectedIndex) select.focus();
-        else selectSaved(index);
-      };
-    }
+      ['follow-interruption', interruptions], ['follow-unlinked', unlinked],
+    ]) shortcut(id, indices, true);
   }
   function changeIndex(step) {
     // Option zero is the placeholder. Skip the selected report in either direction.
