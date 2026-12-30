@@ -569,16 +569,19 @@ function showJointArchive(history) {
     return 'Reported escalations ' + totals.escalation +
       ' · Downgrades ' + totals.downgrade + ' · Cancellations ' + totals.cancellation;
   }
-  function sequenceSummary(rows, key) {
+  function sequenceChanges(rows, key) {
     const totals = { escalation: 0, downgrade: 0, cancellation: 0 };
     for (const row of rows) {
       const change = row[key].bulletin.reportedChange;
       if (change) totals[change]++;
     }
+    return changeSummary(totals);
+  }
+  function sequenceSummary(rows, key) {
     const stamp = row => row.issuedAt.slice(0, -6).replace('T', ' ');
     const time = rows.length === 1 ? 'Saved at ' + stamp(rows[0]) :
       'First saved report ' + stamp(rows[0]) + ' · Last saved report ' + stamp(rows.at(-1));
-    return time + ' JST\n' + changeSummary(totals) +
+    return time + ' JST\n' + sequenceChanges(rows, key) +
       '\nSaved reports only. Current warning status is unknown.';
   }
   // Use the same product and category test for issue times and report totals.
@@ -632,6 +635,22 @@ function showJointArchive(history) {
     const report = row[key]?.bulletin;
     const end = pair[key].bulletin;
     return report && report.position <= end.position && origins.get(report) === origins.get(end);
+  }
+  function pairSummary(rows, pair) {
+    const lines = ['Through ' + pair.issuedAt.slice(0, -6).replace('T', ' ') + ' JST'];
+    for (const key of hazards) {
+      const end = pair[key].bulletin;
+      const reports = rows.filter(row => inPair(row, key, pair));
+      lines.push(names[key] + ' · Issuance #' + origins.get(end).position + ' to #' + end.position +
+        ' · ' + end.reportedChange + ' · Saved reports ' + reports.length,
+        sequenceChanges(reports, key));
+    }
+    // A time can include a report outside the other product's selected sequence.
+    const shared = rows.filter(row => hazards.every(key => inPair(row, key, pair)));
+    const both = shared.filter(row => hazards.every(key => row[key].bulletin.reportedChange));
+    lines.push('Issue times with both reports ' + shared.length + ' · With both changes ' + both.length,
+      'Saved reports only. Current warning status is unknown.');
+    return lines.join('\n') + '\n';
   }
   function traceJumps(matches) {
     const controls = $('joint-jumps');
@@ -711,13 +730,7 @@ function showJointArchive(history) {
     totals.textContent = totals.hidden ? '' : reportSummary(matches);
     let label = '';
     if (sequence?.pair) {
-      const pair = sequence.pair;
-      label = 'Through ' + pair.issuedAt.slice(0, -6).replace('T', ' ') + ' JST\n' +
-        hazards.map(key => {
-          const end = pair[key].bulletin;
-          return names[key] + ' · Issuance #' + origins.get(end).position + ' to #' + end.position +
-            ' · ' + end.reportedChange;
-        }).join('\n') + '\nSaved reports only. Current warning status is unknown.\n';
+      label = pairSummary(matches, sequence.pair);
     } else if (sequence?.gap) {
       const { gap, key } = sequence;
       const unresolved = matches.length - (gaps.get(gap.bulletin) === gap ? 0 : 1);

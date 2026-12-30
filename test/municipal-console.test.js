@@ -4083,6 +4083,9 @@ test('paired trace uses two verified issuances, excludes unrelated reports and r
   }
   assert.match(get('joint-count').textContent, /Rain · Issuance #9 to #10 · escalation/);
   assert.match(get('joint-count').textContent, /Landslide · Issuance #1 to #2 · cancellation/);
+  assert.match(get('joint-count').textContent, /escalation · Saved reports 2\nReported escalations 1 · Downgrades 0 · Cancellations 0/);
+  assert.match(get('joint-count').textContent, /cancellation · Saved reports 2\nReported escalations 0 · Downgrades 0 · Cancellations 1/);
+  assert.match(get('joint-count').textContent, /Issue times with both reports 1 · With both changes 1/);
   assert.equal(list().length, 3);
   assert.equal(list()[0].children.length, 2);
   assert.match(list()[0].children[1].textContent, /^Landslide · #1/);
@@ -4096,6 +4099,40 @@ test('paired trace uses two verified issuances, excludes unrelated reports and r
   get('joint-product').onchange();
   get('joint-next').onclick();
   assert.equal(trace(), undefined);
+  assert.deepEqual(calls, original);
+});
+
+test('paired report counts stop at the chosen time and distinguish shared updates from shared changes', async () => {
+  const h = pairedArchive();
+  const rows = h.timeline;
+  for (const [i, row] of rows.entries()) {
+    const b = row.rain.bulletin;
+    Object.assign(b, { status: i ? '継続' : '発表', link: i ? 'linked' : 'issuance', issuanceId: 'r0' });
+    if (i === 8) Object.assign(b, { previousLevel: 3, level: 4, reportedChange: 'escalation' });
+    if (i === 9) Object.assign(b, { previousLevel: 4, status: '解除', level: null, reportedChange: 'cancellation' });
+    row.landslide = { unlistedReports: 0, bulletin: {
+      ...b, bulletinId: 'land' + i, issuanceId: 'land0',
+    } };
+  }
+  Object.assign(h.products.landslide, { bulletinCount: 10, unlistedReports: 0 });
+  const { get, calls } = await mountConsole({ scenarios: {}, jointHistory: h });
+  const original = [...calls];
+  const summary = () => get('joint-count').textContent;
+  get('joint-filter').value = 'paired';
+  get('joint-filter').onchange();
+  const trace = index => get('joint-list').items[index].children[3].onclick();
+  trace(0);
+  const counts = 'Saved reports 9\nReported escalations 1 · Downgrades 0 · Cancellations 0';
+  assert.equal(summary().split(counts).length - 1, 2);
+  assert.match(summary(), /Issue times with both reports 9 · With both changes 1/);
+  get('joint-next').onclick();
+  assert.equal(summary().split(counts).length - 1, 2);
+  assert.match(summary(), /Issue times 9–9 of 9/);
+  get('joint-back').onclick();
+  assert.doesNotMatch(summary(), /With both changes/);
+  trace(1);
+  assert.match(summary(), /Issue times with both reports 10 · With both changes 2/);
+  assert.equal(summary().split('Saved reports 10\nReported escalations 1 · Downgrades 0 · Cancellations 1').length - 1, 2);
   assert.deepEqual(calls, original);
 });
 
