@@ -13,7 +13,7 @@ from datetime import date
 from pathlib import Path
 
 from archive_jma import (BASE, FEEDS, GAP_REASONS, capture, check_comparison_file, drill_history, find_drill_changes, find_previous_mismatches, open_archive,
-                         municipal_changes, municipal_sequences, trace_municipal_updates, weather_queue_snapshot)
+                         municipal_changes, municipal_days, municipal_sequences, trace_municipal_updates, weather_queue_snapshot)
 from build_jma_rain_drill import PRODUCTS
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -653,6 +653,58 @@ class ArchiveDrillTests(unittest.TestCase):
                     self.assertEqual(result.returncode, 1)
                     self.assertEqual(result.stdout, b"")
                     self.assertEqual(result.stderr.strip(), b"Different from the current changes export")
+            self.assertEqual(path.read_bytes(), original)
+
+    def test_daily_drill_distinguishes_reports_times_and_shared_instants(self):
+        rows = [
+            {"issuedAt": "2026-11-26T14:59:59Z", "status": "発表", "level": 3, "previousLevel": None},
+            {"issuedAt": "2026-11-26T15:00:00Z", "status": "継続", "level": 4, "previousLevel": 3},
+            {"issuedAt": "2026-11-27T05:00:00+09:00", "status": "継続", "level": 2, "previousLevel": 4},
+            {"issuedAt": "2026-11-27T06:00:00+09:00", "status": "解除", "level": None, "previousLevel": 2},
+        ]
+        snapshot = {"bulletins": rows, "pendingDownloads": 9, "retryPending": 2, "oldestRetryAttemptMs": 1,
+                    "omissionTimes": [{"issuedAt": "2026-11-27T00:00:00+09:00", "count": 3},
+                                      {"issuedAt": "2026-11-27T00:00:01+09:00", "count": 1},
+                                      {"issuedAt": "2026-11-26T00:00:00+09:00", "count": 1},
+                                      {"issuedAt": "2026-11-29T00:00:00+09:00", "count": 2}]}
+        result = municipal_days(snapshot, "rain", CODE)
+        first, second, last = result.pop("days")
+        self.assertEqual(result, {"hazard": "rain", "areaCode": CODE, "pendingDownloads": 9,
+                                  "retryPending": 2, "oldestRetryAttemptMs": 1})
+        self.assertEqual(first, {
+            "dateJst": "2026-11-26", "bulletinCount": 1, "firstPosition": 1, "lastPosition": 1,
+            "reportedChanges": {"escalation": 0, "downgrade": 0, "cancellation": 0},
+            "unlistedReports": 1, "omissionTimes": 1, "omissionTimesWithBulletin": 0})
+        self.assertEqual(second, {
+            "dateJst": "2026-11-27", "bulletinCount": 3, "firstPosition": 2, "lastPosition": 4,
+            "reportedChanges": {"escalation": 1, "downgrade": 1, "cancellation": 1},
+            "unlistedReports": 4, "omissionTimes": 2, "omissionTimesWithBulletin": 1})
+        self.assertEqual(last, {**first, "dateJst": "2026-11-29", "bulletinCount": 0, "firstPosition": None,
+                                "lastPosition": None, "unlistedReports": 2})
+        self.assertEqual(municipal_days({"bulletins": [], "omissionTimes": []}, "rain", CODE)["days"], [])
+
+    def test_daily_drill_is_a_separate_read_only_view(self):
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / "archive.sqlite"
+            self.collect_nago(path)
+            original = path.read_bytes()
+            for hazard in PRODUCTS:
+                cmd = [sys.executable, ROOT / "scripts/archive_jma.py", "drill-history", path, hazard]
+                args = [CODE, DAY.isoformat(), "2026-11-28"]
+                base = json.loads(subprocess.check_output(cmd + args))
+                view = json.loads(subprocess.check_output(cmd + args + ["--daily-summary"]))
+                self.assertEqual(sum(day["bulletinCount"] for day in view["days"]), len(base["bulletins"]))
+                self.assertNotIn("bulletins", view)
+                self.assertEqual(view["hazard"], hazard)
+                self.assertEqual(view["days"][-1]["reportedChanges"]["cancellation"], 1)
+                absent = json.loads(subprocess.check_output(cmd + ["0123456", *args[1:], "--allow-empty", "--daily-summary"]))
+                self.assertTrue(absent["days"])
+                self.assertTrue(all(day["firstPosition"] is None and day["unlistedReports"] > 0
+                                    for day in absent["days"]))
+            for extra in (["--trace-updates"], ["--omission-times"], ["--sequence-summary"], ["--with-issuance"],
+                          ["--check-comparison", "private"], ["--check-changes", "private"]):
+                run = subprocess.run(cmd + args + ["--daily-summary"] + extra, capture_output=True)
+                self.assertEqual((run.returncode, run.stdout), (2, b""))
             self.assertEqual(path.read_bytes(), original)
 
     def test_collected_products_replay_the_published_lifecycles(self):
