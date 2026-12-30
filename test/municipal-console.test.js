@@ -2696,6 +2696,71 @@ test('cycle unlinked changes using the full sequence and current omission eviden
   assert.ok(calls.every(method => method === 'GET'));
 });
 
+test('group changes by their first interruption and retire stale shortcuts on refresh', async () => {
+  const { get, select, calls, refresh, setRows, setQueue, issued, updated, cancelled } = await mountConsole();
+  const group = get('follow-gaps');
+  const mismatch = get('follow-gap-mismatch'), after = get('follow-gap-cancel');
+  const earlier = { ...updated, id: 'first', issuedAt: '2026-11-27T10:10:00Z', previousLevel: 2, level: 2 };
+  const last = { ...updated, id: 'after', issuedAt: '2026-11-27T11:30:00Z', previousLevel: 3 };
+  setQueue({pendingDownloads: 0, omissionTimes: []});
+  setRows([issued, earlier, {...updated, previousLevel: 2}, {...cancelled, previousLevel: 4}, last]);
+  await refresh();
+  assert.equal(group.hidden, false);
+  assert.equal(mismatch.textContent, 'Previous level differs (2)');
+  assert.equal(after.textContent, 'After cancellation (1)');
+  assert.equal(get('follow-gap-start').hidden, true);
+  const before = calls.length;
+  mismatch.onclick();
+  assert.equal(select.value, updated.id);
+  assert.equal(get('follow-evidence').open, true);
+  assert.match(get('follow-origin').textContent, /bulletin 2.*differs/);
+  mismatch.onclick();
+  assert.equal(select.value, cancelled.id);
+  after.onclick();
+  assert.equal(select.value, last.id);
+  mismatch.onclick();
+  assert.equal(select.value, updated.id);
+  assert.equal(calls.length, before);
+  const stale = mismatch.onclick;
+  setRows([issued, {...updated, previousLevel: 3}, {...cancelled, previousLevel: 4}]);
+  await refresh();
+  assert.equal(group.hidden, true);
+  assert.equal(mismatch.onclick, null);
+  assert.equal(select.value, ''); // The same ID now has different previous-level evidence.
+  stale();
+  assert.equal(select.value, '');
+  setRows([last]);
+  await refresh();
+  assert.equal(get('follow-gap-start').textContent, 'No initial issuance in window (1)');
+  setRows(null);
+  await refresh();
+  assert.equal(group.hidden, true);
+  assert.equal(get('follow-gap-start').onclick, null);
+  assert.equal(get('follow-gap-start').textContent, '');
+  assert.ok(calls.every(method => method === 'GET'));
+});
+
+test('trace labels distinguish missing levels, no warnings, tied omissions and incomplete evidence', async () => {
+  const { get, refresh, setRows, setQueue, setUnlisted, issued, updated, cancelled } = await mountConsole();
+  const change = {...updated, previousLevel: 3};
+  setQueue({pendingDownloads: 0, omissionTimes: []});
+  setRows([issued, updated, {...cancelled, previousLevel: 4}]);
+  await refresh();
+  assert.equal(get('follow-gap-unknown').textContent, 'Missing level (1)');
+  setRows([{...issued, status: '発表警報・注意報はなし', level: null}, change]);
+  await refresh();
+  assert.equal(get('follow-gap-clear').textContent, 'After a no-warning report (1)');
+  setRows([issued, change]);
+  setUnlisted(1);
+  setQueue({pendingDownloads: 0, omissionTimes: [{issuedAt: '2026-11-27T19:00:00+09:00', count: 1}]});
+  await refresh();
+  assert.equal(get('follow-gap-omitted').textContent, 'Area omitted (1)');
+  setQueue({pendingDownloads: 0});
+  await refresh();
+  assert.equal(get('follow-gap-omitted').hidden, true);
+  assert.equal(get('follow-gap-incomplete').textContent, 'Incomplete omission evidence (1)');
+});
+
 test('visit each interrupted sequence once even when its first update reports no change', async () => {
   const { get, select, calls, refresh, setRows, setQueue, issued, updated, cancelled } = await mountConsole();
   const next = get('follow-interruption'), note = get('follow-origin');

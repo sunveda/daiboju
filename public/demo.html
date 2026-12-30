@@ -228,6 +228,16 @@
             <p id="follow-trace-counts"></p>
             <button type="button" class="btn ghost" id="follow-unlinked" hidden>Next change without a verified issuance</button>
             <button type="button" class="btn ghost" id="follow-interruption" hidden>Next interrupted sequence</button>
+            <div id="follow-gaps" hidden>
+              <p>Find the next change by the first break in its saved history. Counts include cancellations.</p>
+              <button type="button" class="btn ghost" id="follow-gap-start" hidden></button>
+              <button type="button" class="btn ghost" id="follow-gap-cancel" hidden></button>
+              <button type="button" class="btn ghost" id="follow-gap-clear" hidden></button>
+              <button type="button" class="btn ghost" id="follow-gap-incomplete" hidden></button>
+              <button type="button" class="btn ghost" id="follow-gap-omitted" hidden></button>
+              <button type="button" class="btn ghost" id="follow-gap-unknown" hidden></button>
+              <button type="button" class="btn ghost" id="follow-gap-mismatch" hidden></button>
+            </div>
             <button type="button" class="btn ghost" id="follow-save-movements">Download reported changes (JSON)</button>
             <p class="small" id="follow-save-note" role="status"></p>
             <label for="follow-change-file">Check a downloaded changes file</label>
@@ -606,19 +616,19 @@ function compareSavedLevel(earlier, reported) {
 // Follow only a continuous run of saved rows for the displayed municipality.
 // A tied omission has no known order relative to the bulletin at that time.
 function interruption(previous, row, index, omissions) {
-  if (!previous) return 'The window begins without a saved issuance.';
-  if (previous.status === '解除') return 'The previous saved bulletin was a cancellation.';
-  if (previous.status === '発表警報・注意報はなし') return 'The previous bulletin listed no warnings or advisories.';
-  if (!omissions) return 'The omission breakdown is incomplete.';
+  if (!previous) return { cause: 'start', reason: 'The window begins without a saved issuance.' };
+  if (previous.status === '解除') return { cause: 'cancel', reason: 'The previous saved bulletin was a cancellation.' };
+  if (previous.status === '発表警報・注意報はなし') return { cause: 'clear', reason: 'The previous bulletin listed no warnings or advisories.' };
+  if (!omissions) return { cause: 'incomplete', reason: 'The omission breakdown is incomplete.' };
   if (omissions.ties.has(index - 1) || omissions.ties.has(index)) {
     const tied = omissions.ties.has(index - 1) ? index : index + 1;
-    return 'An omitted report shares a time with bulletin ' + tied + '.';
+    return { cause: 'omitted', reason: 'An omitted report shares a time with bulletin ' + tied + '.' };
   }
   if (omissions.between.has(index))
-    return 'A report omitted this area between bulletins ' + index + ' and ' + (index + 1) + '.';
+    return { cause: 'omitted', reason: 'A report omitted this area between bulletins ' + index + ' and ' + (index + 1) + '.' };
   const different = compareSavedLevel(previous.level, row.previousLevel);
-  if (different === null) return 'A level needed for comparison is missing.';
-  return different ? 'The reported previous level differs from the preceding saved level.' : null;
+  if (different === null) return { cause: 'unknown', reason: 'A level needed for comparison is missing.' };
+  return different ? { cause: 'mismatch', reason: 'The reported previous level differs from the preceding saved level.' } : null;
 }
 
 function savedIssuances(rows, omissions) {
@@ -627,8 +637,8 @@ function savedIssuances(rows, omissions) {
     if (row.status === '発表') trace = { origin: index, changes: [] };
     else if (row.status === '発表警報・注意報はなし') trace = null;
     else if (!trace?.reason) {
-      const reason = interruption(rows[index - 1], row, index, omissions);
-      if (reason) trace = { reason, index, changes: [] };
+      const gap = interruption(rows[index - 1], row, index, omissions);
+      if (gap) trace = { ...gap, index, changes: [] };
     }
     // Index changes once per sequence, including a cancellation before closing it.
     // A no-warning row starts an unresolved group, including any following
@@ -756,6 +766,15 @@ function clearChangeCheck() {
   $('follow-change-file').value = '';
   $('follow-change-result').textContent = '';
 }
+const gapLabels = {
+  start: 'No initial issuance in window',
+  cancel: 'After cancellation',
+  clear: 'After a no-warning report',
+  incomplete: 'Incomplete omission evidence',
+  omitted: 'Area omitted',
+  unknown: 'Missing level',
+  mismatch: 'Previous level differs',
+};
 function clearMovements() {
   clearChangeCheck();
   $('follow-change-file').onchange = null;
@@ -763,6 +782,13 @@ function clearMovements() {
   $('follow-movements').open = false;
   $('follow-movement-counts').textContent = '';
   $('follow-trace-counts').textContent = '';
+  $('follow-gaps').hidden = true;
+  for (const key of Object.keys(gapLabels)) {
+    const button = $('follow-gap-' + key);
+    button.textContent = '';
+    button.hidden = true;
+    button.onclick = null;
+  }
   $('follow-save-movements').onclick = null;
   $('follow-save-note').textContent = '';
   for (const id of ['follow-rise', 'follow-fall', 'follow-cancelled', 'follow-unlinked', 'follow-interruption']) {
@@ -1193,6 +1219,7 @@ if (municipalFollow) {
   function showMovements(rows, traces) {
     const rises = [], falls = [], cancelled = [], unlinked = [];
     const interruptions = [];
+    const gaps = new Map(Object.keys(gapLabels).map(key => [key, []]));
     const byType = { escalation: rises, downgrade: falls, cancellation: cancelled };
     const changes = [];
     rows.forEach((row, index) => {
@@ -1202,7 +1229,10 @@ if (municipalFollow) {
       if (!type) return;
       byType[type].push(index + 1);
       // An issuance may itself report a change. Include it even at index zero.
-      if (!Number.isInteger(traces[index]?.origin)) unlinked.push(index + 1);
+      if (!Number.isInteger(trace?.origin)) {
+        unlinked.push(index + 1);
+        gaps.get(trace.cause).push(index + 1);
+      }
       changes.push({ position: index + 1, type, bulletin: evidenceEntry(row),
         previousLevelMismatch: compareSavedLevel(rows[index - 1]?.level, row.previousLevel) });
     });
@@ -1262,7 +1292,13 @@ if (municipalFollow) {
     $('follow-trace-counts').textContent = 'Reported changes and cancellations with a saved issuance ' +
       (changes.length - unlinked.length) + ' · Without a verified issuance ' + unlinked.length;
     $('follow-interruption').textContent = 'Next interrupted sequence (' + interruptions.length + ')';
+    $('follow-gaps').hidden = !unlinked.length;
+    for (const [key, indices] of gaps) {
+      const button = $('follow-gap-' + key);
+      button.textContent = indices.length ? gapLabels[key] + ' (' + indices.length + ')' : '';
+    }
     for (const [id, indices] of [
+      ...Array.from(gaps, ([key, positions]) => ['follow-gap-' + key, positions]),
       ['follow-interruption', interruptions], ['follow-rise', rises], ['follow-fall', falls], ['follow-cancelled', cancelled], ['follow-unlinked', unlinked],
     ]) {
       const button = $(id);
@@ -1270,7 +1306,7 @@ if (municipalFollow) {
       button.onclick = !indices.length ? null : () => {
         if (followExpired || displayed !== rows) return;
         const index = indices.find(i => i > select.selectedIndex) ?? indices[0];
-        if (id === 'follow-unlinked' || id === 'follow-interruption') $('follow-evidence').open = true;
+        if (id.startsWith('follow-gap-') || id === 'follow-unlinked' || id === 'follow-interruption') $('follow-evidence').open = true;
         if (index === select.selectedIndex) select.focus();
         else selectSaved(index);
       };
