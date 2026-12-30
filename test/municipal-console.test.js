@@ -4,7 +4,7 @@ import { html, runConsole } from './drill-console.js';
 import { setImmediate } from 'node:timers/promises';
 
 // Exercise the actual console script with a local archive and no network or timers.
-async function mountConsole(catalog = { scenarios: {} }, download = null) {
+async function mountConsole(catalog = { scenarios: {} }, download = null, { clock = Date, initialRows } = {}) {
   const controls = new Map([...html.matchAll(/ id="([^"]+)"/g)].map(([, id]) =>
     [id, { replaceChildren() { this.textContent = ''; }, removeAttribute(name) { delete this[name]; } }]));
   const get = id => controls.get(id);
@@ -35,7 +35,7 @@ async function mountConsole(catalog = { scenarios: {} }, download = null) {
   const issued = { id: 'a', issuedAt: '2026-11-27T10:00:00Z', status: '発表', level: 3 };
   const updated = { id: 'update', issuedAt: '2026-11-27T10:30:00Z', status: '継続', level: 4 };
   const cancelled = { id: 'b', issuedAt: '2026-11-27T11:00:00Z', status: '解除', level: null };
-  let rows = [issued];
+  let rows = initialRows === undefined ? [issued] : initialRows;
   let unlistedReports = 0;
   let queue = { pendingDownloads: 0, retryPending: 0 };
   let start = '2026-11-27', end = '2026-11-28';
@@ -43,7 +43,7 @@ async function mountConsole(catalog = { scenarios: {} }, download = null) {
   let refresh, replay, visibility;
   const calls = [];
   await runConsole({
-    window: {}, URL: download?.urls ?? URL, Blob, setTimeout: download?.schedule, location: { href: 'https://daiboju.test/demo' }, document: { getElementById: get,
+    Date: clock, window: {}, URL: download?.urls ?? URL, Blob, setTimeout: download?.schedule, location: { href: 'https://daiboju.test/demo' }, document: { getElementById: get,
       addEventListener(name, fn) {
         if (name === 'visibilitychange') visibility = hidden => {
           this.hidden = hidden;
@@ -2780,4 +2780,44 @@ test('cycle changes only within the selected verified or interrupted sequence', 
   assert.equal(move.onclick, null);
   assert.equal(move.textContent, '');
   assert.ok(calls.every(method => method === 'GET'));
+});
+
+test('local archive read history survives failures, ignores pauses and clears at expiry', async () => {
+  let now = Date.parse('2026-11-27T14:59:00Z');
+  class Clock extends Date { static now() { return now; } }
+  const { get, calls, refresh, setRows, setFollowId, issued } =
+    await mountConsole(undefined, null, { clock: Clock, initialRows: null });
+  const checks = () => get('follow-checks').textContent;
+  assert.match(checks(), /Last failed check 27 Nov 2026(?:,| at) 23:59:00 JST\nNo successful archive read yet\nLocal archive only/);
+  setRows([issued]);
+  now += 61000;
+  await refresh();
+  const success = checks();
+  assert.match(success, /^Last successful archive read 28 Nov 2026(?:,| at) 00:00:01 JST\nLocal archive only$/);
+  let complete;
+  setRows(new Promise(resolve => { complete = resolve; }));
+  const pending = refresh();
+  assert.match(checks(), /Checking saved bulletins/);
+  assert.ok(checks().includes(success));
+  await refresh();
+  now += 61000;
+  complete([issued, issued]);
+  await pending;
+  assert.match(checks(), /Last failed check .*00:01:02 JST\nLast successful archive read .*00:00:01 JST/);
+  setRows(null);
+  now += 61000;
+  await refresh();
+  assert.match(checks(), /00:02:03 JST\nLast successful archive read .*00:00:01 JST\n2 consecutive failed checks/);
+  const failed = checks();
+  get('follow-pause').onclick();
+  await refresh();
+  assert.equal(checks(), failed);
+  setRows([]);
+  now += 61000;
+  await get('follow-refresh').onclick();
+  assert.match(checks(), /^Last successful archive read .*00:03:04 JST\nLocal archive only$/);
+  setFollowId('replacement');
+  await get('follow-refresh').onclick();
+  assert.equal(checks(), '');
+  assert.deepEqual(calls, Array(7).fill('GET'));
 });

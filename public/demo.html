@@ -32,6 +32,8 @@
   #follow-plan p { font: inherit; margin: 0; text-wrap: pretty; }
   #follow-plan-count { font-variant-numeric: tabular-nums; font-weight: 700; }
   #follow-plan .btn { font-size: 1rem; margin-bottom: 8px; }
+  #follow-checks:not(:empty) { margin: 10px 0; padding: 8px 0; border-block: 1px solid var(--line);
+    white-space: pre-line; font-variant-numeric: tabular-nums; }
   #follow-pause { margin-top: 8px; }
   #follow-choices, #follow-differences { display: grid; gap: 8px; margin-bottom: 8px; min-width: 0; }
   #follow-choices > details { min-width: 0; }
@@ -171,6 +173,7 @@
       <div class="bulletin-choice">
         <h2 id="follow-heading">Municipal archive</h2>
         <div id="follow-pause-status" class="small" role="status"></div>
+        <div id="follow-checks" class="small muted"></div>
         <p id="follow-status" class="small muted" role="status"></p>
         <details id="follow-omissions" class="small" hidden>
           <summary>Show reports that omitted this area</summary>
@@ -785,6 +788,7 @@ function expireFollow() {
   $('follow-visible-only').checked = false;
   $('follow-pause-status').textContent = '';
   $('follow-forget').hidden = true;
+  $('follow-checks').textContent = '';
   $('follow-status').textContent = 'Municipal archive changed. Reload the drill console before selecting another bulletin.';
 }
 const volcanoScenario = 'jma-local-volcano-history';
@@ -1593,10 +1597,21 @@ if (municipalFollow) {
       $('status').textContent = message;
     }
   }
+  const checkTime = new Intl.DateTimeFormat('en-GB', {
+    timeZone: 'Asia/Tokyo', dateStyle: 'medium', timeStyle: 'medium', hourCycle: 'h23',
+  });
+  let lastRead = '';
+  let failures = 0;
+  function showChecks(activity = '') {
+    const success = lastRead ? 'Last successful archive read ' + lastRead : 'No successful archive read yet';
+    const missed = failures > 1 ? failures + ' consecutive failed checks' : '';
+    $('follow-checks').textContent = [activity, success, missed, 'Local archive only'].filter(Boolean).join('\n');
+  }
   async function refresh() {
     if (loading || followExpired) return;
     loading = true;
     const started = revision;
+    showChecks('Checking saved bulletins…');
     try {
       const response = await fetch(API + '/api/drill?follow=municipal', { signal: AbortSignal.timeout(50000) });
       if (response.status === 404 || response.status === 409) return expireFollow();
@@ -1646,7 +1661,10 @@ if (municipalFollow) {
       const oldest = Number.isSafeInteger(attempt) && attempt > 0 && Number.isFinite(new Date(attempt).getTime())
         ? ` · oldest retry last attempted ${formatJst(attempt)} JST` : '';
       const retry = data.retryPending > 0 ? ` (including ${data.retryPending} awaiting retry)${oldest}` : '';
-      summary.textContent = `${data.municipality ?? data.areaCode} · ${data.start} to ${data.end} JST · ${rows.length} saved for this area${omitted} · ${data.pendingDownloads} pending for this product${retry} · checked ${formatJst(Date.now())} JST`;
+      summary.textContent = `${data.municipality ?? data.areaCode} · ${data.start} to ${data.end} JST · ${rows.length} saved for this area${omitted} · ${data.pendingDownloads} pending for this product${retry}`;
+      lastRead = checkTime.format(Date.now()) + ' JST';
+      failures = 0;
+      showChecks();
       if (previous && !selected) summary.textContent += ' · Previous selection changed or disappeared.';
       else if (interrupted && selected) summary.textContent += ' · Selection restored. Replay requires a separate action.';
       // A successful read ends recovery, even if the bulletin has left the date range.
@@ -1654,6 +1672,8 @@ if (municipalFollow) {
       forget.hidden = true;
     } catch {
       if (followExpired || started !== revision) return;
+      failures++;
+      showChecks('Last failed check ' + checkTime.format(Date.now()) + ' JST');
       interrupted ??= displayed[select.selectedIndex - 1];
       forget.hidden = !interrupted;
       invalidateReplay('The previous replay was cleared because the archive could not be read.');
@@ -1778,6 +1798,7 @@ if (municipalFollow) {
   function discardReplay(message) {
     // A refresh started before the mismatch cannot re-enable the previous choices.
     revision++;
+    showChecks('Selection needs a new check');
     interrupted = undefined;
     forget.hidden = true;
     displayed = [];
