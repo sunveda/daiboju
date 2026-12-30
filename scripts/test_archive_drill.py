@@ -12,7 +12,7 @@ from contextlib import closing
 from datetime import date
 from pathlib import Path
 
-from archive_jma import (BASE, FEEDS, GAP_REASONS, capture, drill_history, find_drill_changes, find_previous_mismatches, open_archive,
+from archive_jma import (BASE, FEEDS, GAP_REASONS, capture, check_comparison_file, drill_history, find_drill_changes, find_previous_mismatches, open_archive,
                          municipal_changes, municipal_sequences, trace_municipal_updates, weather_queue_snapshot)
 from build_jma_rain_drill import PRODUCTS
 
@@ -521,6 +521,68 @@ class ArchiveDrillTests(unittest.TestCase):
                 self.assertEqual(poll["errors"], [])
             self.assertEqual(poll["pending"], 0)
         return bodies
+
+    def test_comparison_relocates_only_an_intact_pair_and_checks_types(self):
+        first = {"id": "start", "issuedAt": "2026-11-27T02:00:00Z", "status": "発表",
+                 "level": 3, "previousLevel": None}
+        last = {"id": "stop", "issuedAt": "2026-11-27T03:00:00Z", "status": "解除",
+                "level": None, "previousLevel": 3}
+        extra = dict(first, id="older", issuedAt="2026-11-27T01:00:00Z")
+        pair = {"kind": "municipal-drill-comparison", "version": 1, "hazard": "rain", "areaCode": CODE,
+                "position": 2, "precedingBulletin": first, "bulletin": last, "previousLevelMismatch": False}
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / "pair.json"
+
+            def check(value=pair, rows=(first, last)):
+                path.write_bytes(value if isinstance(value, bytes) else json.dumps(value).encode())
+                return check_comparison_file(path, {"bulletins": rows}, "rain", CODE)
+
+            self.assertEqual(check(rows=(extra, first, last)),
+                             {"match": True, "version": 1, "position": 3, "positionChanged": True})
+            self.assertFalse(check()["positionChanged"])
+            self.assertEqual(check(dict(pair, position=1, bulletin=first, precedingBulletin=None,
+                                        previousLevelMismatch=None))["position"], 1)
+            for rows in [(last,), (first,), (extra, last), (first, dict(last, previousLevel=4))]:
+                with self.assertRaises(ValueError):
+                    check(rows=rows)
+            for changed in [dict(pair, version=True), dict(pair, position=True), dict(pair, position=0),
+                            dict(pair, hazard="landslide"), dict(pair, areaCode="0000000"),
+                            dict(pair, previousLevelMismatch=0), dict(pair, previousLevelMismatch=True),
+                            dict(pair, precedingBulletin=dict(first, level=3.0)), dict(pair, private="sensitive"),
+                            dict(pair, bulletin=dict(last, id="sensitive")), b'{"x":1,"x":2}', b"\xff",
+                            b"[" * 2048, b" " * 65537, b"null"]:
+                with self.assertRaises(ValueError) as failure:
+                    check(changed)
+                self.assertNotIn("sensitive", str(failure.exception))
+            with self.assertRaisesRegex(ValueError, "Cannot read"):
+                check(json.dumps(pair).replace('"version": 1', '"version": 1, "version": 1').encode())
+
+    def test_check_comparison_command_is_read_only_and_does_not_echo_untrusted_values(self):
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / "archive.sqlite"
+            saved = Path(folder) / "comparison.json"
+            self.collect_nago(path)
+            original = path.read_bytes()
+            cmd = [sys.executable, ROOT / "scripts/archive_jma.py", "drill-history", path,
+                   "rain", CODE, DAY.isoformat(), "2026-11-28"]
+            rows = json.loads(subprocess.check_output(cmd))["bulletins"]
+            first = {k: rows[0][k] for k in ("id", "issuedAt", "status", "level", "previousLevel")}
+            comparison = {"kind": "municipal-drill-comparison", "version": 1, "hazard": "rain",
+                          "areaCode": CODE, "position": 1, "precedingBulletin": None,
+                          "bulletin": first, "previousLevelMismatch": None}
+            content = json.dumps(comparison).encode()
+            saved.write_bytes(content)
+            cmd.extend(["--check-comparison", saved])
+            self.assertEqual(json.loads(subprocess.check_output(cmd)),
+                             {"match": True, "version": 1, "position": 1, "positionChanged": False})
+            self.assertEqual(saved.read_bytes(), content)
+            saved.write_bytes(content.replace(first["id"].encode(), b"sensitive"))
+            for options in ([], ["--with-issuance"], ["--check-changes", saved]):
+                result = subprocess.run(cmd + options, capture_output=True)
+                self.assertNotEqual(result.returncode, 0)
+                self.assertEqual(result.stdout, b"")
+                self.assertNotIn(b"sensitive", result.stderr)
+            self.assertEqual(path.read_bytes(), original)
 
     def test_changes_preserve_unfiltered_boundaries_and_explicit_levels(self):
         rows = [

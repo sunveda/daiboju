@@ -617,17 +617,16 @@ def publish_manifest(destination, contents):
         os.link(staged, destination)
 
 
-def read_manifest(path):
-    def unique_keys(pairs):
-        result = {}
-        for key, value in pairs:
-            if key in result:
-                raise ValueError("Duplicate key in checksum manifest")
-            result[key] = value
-        return result
+def unique_json_keys(pairs):
+    result = dict(pairs)
+    if len(result) != len(pairs):
+        raise ValueError("Duplicate key in JSON file")
+    return result
 
+
+def read_manifest(path):
     with open(path, encoding="utf-8") as source:
-        manifest = json.load(source, object_pairs_hook=unique_keys)
+        manifest = json.load(source, object_pairs_hook=unique_json_keys)
     if not isinstance(manifest, dict) or manifest.get("errors") != [] or manifest.get("published", True) is not True:
         raise ValueError("Expected a successful verification or published backup manifest")
     matched = {"added": [], "missing": [], "changed": []}
@@ -1061,6 +1060,50 @@ def issuance_gaps(trace):
             gap = {"reason": "after_cancellation", "position": position, "bulletinId": step["bulletinId"]}
 
 
+def comparison_bulletin(row):
+    return {k: row[k] for k in ("id", "issuedAt", "status", "level", "previousLevel")}
+
+
+def check_comparison_file(path, snapshot, hazard, area_code):
+    """Find the saved pair by ID. A position in an older window is only a hint."""
+    if not path.is_file():
+        raise ValueError("Expected a local comparison file")
+    with path.open("rb") as source:
+        content = source.read(65537)
+    if len(content) > 65536:
+        raise ValueError("Comparison exceeds 64 KiB")
+    try:
+        saved = json.loads(content.decode("utf-8"), object_pairs_hook=unique_json_keys)
+    except (ValueError, RecursionError):
+        raise ValueError("Cannot read the comparison file") from None
+    if (not isinstance(saved, dict) or saved.get("kind") != "municipal-drill-comparison"
+            or type(saved.get("version")) is not int or saved["version"] != 1
+            or type(saved.get("position")) is not int or not 1 <= saved["position"] <= 2**53 - 1
+            or not isinstance(saved.get("bulletin"), dict) or not isinstance(saved["bulletin"].get("id"), str)):
+        raise ValueError("Expected a version 1 drill comparison")
+    if saved.get("hazard") != hazard or saved.get("areaCode") != area_code:
+        raise ValueError("Different hazard or municipality")
+    rows = snapshot["bulletins"]
+    index = next((i for i, row in enumerate(rows) if row["id"] == saved["bulletin"]["id"]), None)
+    if index is None:
+        raise ValueError("Selected bulletin is absent from this window")
+    earlier = rows[index - 1] if index else None
+    for key, row in (("bulletin", rows[index]), ("precedingBulletin", earlier)):
+        expected = comparison_bulletin(row) if row else None
+        actual = saved.get(key)
+        # Python considers True == 1 and False == 0. Match field types too.
+        if key not in saved or actual != expected or (row and any(
+                type(actual[field]) is not type(value) for field, value in expected.items())):
+            raise ValueError(f"Different {key} in the current archive")
+    mismatch = previous_level_mismatch(earlier, rows[index])
+    if "previousLevelMismatch" not in saved or saved["previousLevelMismatch"] is not mismatch:
+        raise ValueError("Different previous-level comparison result")
+    if set(saved) != {"kind", "version", "hazard", "areaCode", "position",
+                     "bulletin", "precedingBulletin", "previousLevelMismatch"}:
+        raise ValueError("Unexpected comparison fields")
+    return {"match": True, "version": 1, "position": index + 1, "positionChanged": saved["position"] != index + 1}
+
+
 def municipal_changes(snapshot, hazard, area_code, *, with_issuance=False):
     """Rebuild the local console download, including its JSON field order."""
     rows = snapshot["bulletins"]
@@ -1075,7 +1118,7 @@ def municipal_changes(snapshot, hazard, area_code, *, with_issuance=False):
         previous = rows[index - 1] if index else None
         change = {
             "position": index + 1, "type": kind,
-            "bulletin": {k: row[k] for k in ("id", "issuedAt", "status", "level", "previousLevel")},
+            "bulletin": comparison_bulletin(row),
             "previousLevelMismatch": previous_level_mismatch(previous, row),
         }
         if trace is not None:
@@ -1402,8 +1445,11 @@ def main():
         if command == "drill-history":
             drill.add_argument("--trace-updates", action="store_true",
                                help="trace saved updates and cancellations to a municipal issuance, including omission times")
-            drill.add_argument("--check-changes", type=Path, metavar="FILE",
-                               help="check a console changes download against this window (add --with-issuance for v2)")
+            checks = drill.add_mutually_exclusive_group()
+            checks.add_argument("--check-comparison", type=Path, metavar="FILE",
+                                help="locate a downloaded bulletin pair in this window and verify its fields")
+            checks.add_argument("--check-changes", type=Path, metavar="FILE",
+                                help="check a console changes download against this window (add --with-issuance for v2)")
             drill.add_argument("--sequence-summary", action="store_true",
                                help="group the update trace by saved issuance or gap and count reported changes")
             drill.add_argument("--omission-times", action="store_true",
@@ -1461,6 +1507,9 @@ def main():
             parser.error("provide one --issuance-id with 64 lowercase hexadecimal digits")
         if args.issuance == "unresolved":
             parser.error("--issuance-id cannot select unresolved changes")
+    if args.command == "drill-history" and args.check_comparison and (
+            args.with_issuance or args.sequence_summary or args.trace_updates or args.omission_times or args.allow_empty):
+        parser.error("--check-comparison accepts only the file and archive selection")
     if args.command == "drill-history" and args.check_changes and (
             args.sequence_summary or args.trace_updates or args.omission_times or args.allow_empty):
         parser.error("--check-changes supports only --with-issuance and the archive selection")
@@ -1600,6 +1649,10 @@ def main():
                                        allow_empty=getattr(args, "allow_empty", False),
                                        omission_times=args.command == "drill-history" and
                                        (args.omission_times or trace_history))
+                if args.command == "drill-history" and args.check_comparison:
+                    checked = check_comparison_file(args.check_comparison, result, args.hazard, args.area_code)
+                    print(json.dumps(checked))
+                    return 0
                 if args.command == "drill-history" and args.check_changes:
                     report = municipal_changes(result, args.hazard, args.area_code, with_issuance=args.with_issuance)
                     print(json.dumps(check_changes_file(args.check_changes, report)))
