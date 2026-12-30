@@ -32,7 +32,10 @@
   #follow-sequence-list { padding-left: 1.5em; }
   #follow-sequence-list li + li { margin-top: 12px; }
   #follow-sequence-list p { margin: 0; font: inherit; text-wrap: balance; font-variant-numeric: tabular-nums; }
-  #follow-sequence-list button { font-size: 1rem; white-space: pre-line; height: auto; min-height: 44px; }
+  #follow-sequence-list button.btn { display: block; margin: 6px 0 0; padding: 10px; overflow-wrap: anywhere;
+    font-size: 1rem; font-weight: 650; line-height: 1.45; white-space: pre-line; height: auto; min-height: 44px;
+    font-variant-numeric: tabular-nums; word-break: keep-all; }
+  #follow-sequence-list button::first-line { font-weight: 850; }
   #follow-plan p { font: inherit; margin: 0; text-wrap: pretty; }
   #follow-plan-count { font-variant-numeric: tabular-nums; font-weight: 700; }
   #follow-plan .btn { font-size: 1rem; margin-bottom: 8px; }
@@ -213,7 +216,7 @@
           </details>
           <details class="source-checksums small" id="follow-sequences" hidden>
             <summary id="follow-sequence-count"></summary>
-            <p>Compare all saved groups, including those without changes. Select the first bulletin in a group to inspect its evidence. These are archive boundaries only.</p>
+            <p>Compare all saved groups, including those without changes. Select the first or last saved bulletin to inspect its evidence without replaying it. These are archive boundaries only.</p>
             <ol id="follow-sequence-list"></ol>
           </details>
           <div id="follow-days" hidden>
@@ -691,21 +694,27 @@ function showSequenceList(rows = [], traces = [], choose) {
     if (seq.first !== index) continue;
     const first = rows[index];
     const item = document.createElement('li');
-    const button = document.createElement('button');
-    button.type = 'button';
-    button.className = 'btn ghost';
-    button.textContent = 'Select bulletin ' + (index + 1) + '\n' + exactJst(first.issuedAt);
-    button.onclick = () => {
-      if (followExpired || version !== sequenceRevision) return;
-      choose(index);
-    };
+    function endpoint(position, label) {
+      const row = rows[position];
+      const button = document.createElement('button');
+      button.type = 'button';
+      button.className = 'btn ghost';
+      button.textContent = label + ' · bulletin ' + (position + 1) + '\n' + exactJst(row.issuedAt) +
+        '\n' + row.status + (Number.isInteger(row.level) ? ' · Level ' + row.level : '');
+      button.onclick = () => {
+        if (followExpired || version !== sequenceRevision) return;
+        choose(position);
+      };
+      return button;
+    }
     const info = document.createElement('p');
     const start = Number.isInteger(trace.origin) ? 'Saved issuance' :
       first.status === '発表警報・注意報はなし' ? 'No-warning report' : gapLabels[trace.cause];
     info.textContent = start + ' · Bulletins ' + (index + 1) + '–' + (seq.last + 1) +
       ' · Increases ' + seq.escalation + ' · Decreases ' + seq.downgrade +
       ' · Cancellations ' + seq.cancellation;
-    item.append(info, button);
+    item.append(info, endpoint(index, seq.last === index ? 'Only' : 'First'));
+    if (seq.last !== index) item.append(endpoint(seq.last, 'Last'));
     items.push(item);
   }
   list.replaceChildren(...items);

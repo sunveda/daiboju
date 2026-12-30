@@ -3329,3 +3329,53 @@ test('rebuild sequence boundaries on omission changes alone and clear detached c
     }
   }
 });
+
+test('saved sequence endpoints use the recorded times, statuses and levels without starting a drill', async () => {
+  const { get, calls, select, issued, updated, cancelled, setRows, setQueue, refresh } = await mountConsole();
+  const list = get('follow-sequence-list');
+  setQueue({ omissionTimes: [] });
+  setRows([issued, { ...updated, previousLevel: 3, issuedAt: '2026-11-27T10:30:00.123456Z' }]);
+  await refresh();
+  const [, first, last] = list.items[0].children;
+  assert.match(first.textContent, /^First · bulletin 1\n2026-11-27 19:00:00 JST\n発表 · Level 3$/);
+  assert.match(last.textContent, /^Last · bulletin 2\n2026-11-27 19:30:00\.123456 JST\n継続 · Level 4$/);
+  await refresh();
+  assert.equal(list.items[0].children[2], last);
+  const before = calls.length;
+  last.onclick();
+  assert.equal(select.value, 'update');
+  assert.equal(select.focused, true);
+  assert.equal(get('follow-evidence').open, true);
+  first.onclick();
+  assert.equal(select.value, 'a');
+  assert.equal(calls.length, before);
+  setRows([issued, { ...updated, previousLevel: 3 }, { ...cancelled, previousLevel: 4 }]);
+  await refresh();
+  last.onclick();
+  assert.equal(select.value, 'a');
+  const end = list.items[0].children[2];
+  assert.match(end.textContent, /^Last · bulletin 3\n2026-11-27 20:00:00 JST\n解除$/);
+  end.onclick();
+  assert.equal(select.value, 'b');
+});
+
+test('a single bulletin offers one action and stale final shortcuts cannot cross an omission', async () => {
+  const { get, select, issued, updated, setRows, setQueue, setUnlisted, refresh } = await mountConsole();
+  const list = get('follow-sequence-list');
+  setRows([issued, { ...updated, previousLevel: 3 }]);
+  setQueue({ omissionTimes: [] });
+  await refresh();
+  const old = list.items[0].children[2];
+  setUnlisted(1);
+  setQueue({ omissionTimes: [{ issuedAt: '2026-11-27T19:15:00+09:00', count: 1 }] });
+  await refresh();
+  assert.equal(list.items.length, 2);
+  old.onclick();
+  assert.equal(select.value, '');
+  for (const [i, item] of list.items.entries()) {
+    assert.equal(item.children.length, 2);
+    assert.ok(item.children[1].textContent.startsWith('Only · bulletin ' + (i + 1) + '\n'));
+  }
+  list.items[1].children[1].onclick();
+  assert.equal(select.value, 'update');
+});
