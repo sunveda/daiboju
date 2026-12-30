@@ -1091,9 +1091,29 @@ GAP_REASONS = ("no_initial_issuance", "no_warning", "after_cancellation",
                "area_omitted", "unknown_previous_level", "previous_level_mismatch")
 
 
+def summarize_gaps(groups):
+    """Every timeline represents a disjoint set of municipalities sharing the same matches."""
+    summary = {reason: {"municipalities": 0, "escalation": 0, "downgrade": 0, "cancellation": 0}
+               for reason in GAP_REASONS}
+    for group in groups:
+        size = len(group["areas"])
+        seen = set()
+        for match in group["matches"]:
+            reason = match["issuanceGap"]["reason"]
+            summary[reason][match["change"]] += size
+            if reason not in seen:
+                summary[reason]["municipalities"] += size
+                seen.add(reason)
+    return summary
+
+
 def find_drill_changes(snapshot, wanted, *, with_previous=False, trace_updates=False, issuance=None,
-                       match_from=None, with_issuance=False, issuance_id=None, gap_reason=None):
+                       match_from=None, with_issuance=False, issuance_id=None, gap_reason=None, gap_summary=False):
     """Keep the same municipality groups, report identities and product queue snapshot."""
+    if gap_summary:
+        if gap_reason is not None or issuance_id is not None or issuance not in (None, "unresolved"):
+            raise ValueError("Gap summary requires all unresolved reasons")
+        issuance = "unresolved"
     if gap_reason is not None:
         if gap_reason not in GAP_REASONS or issuance not in (None, "unresolved") or issuance_id is not None:
             raise ValueError("Expected one unresolved issuance gap reason")
@@ -1154,6 +1174,7 @@ def find_drill_changes(snapshot, wanted, *, with_previous=False, trace_updates=F
             matched += len(areas)
             groups.append({"areas": areas, "matches": changes})
     return {"change": wanted, **({"matchFromJst": match_from.isoformat()} if match_from else {}),
+            **({"gapSummary": summarize_gaps(groups)} if gap_summary else {}),
             **({"gapReason": gap_reason} if gap_reason is not None else {}),
             **({"issuanceFilter": issuance} if issuance is not None else {}),
             **({"issuanceId": issuance_id} if issuance_id is not None else {}),
@@ -1353,6 +1374,8 @@ def main():
                                help="first JST change date to return, retaining earlier reports for context")
             drill.add_argument("--issuance", action="append", choices=("traced", "unresolved"),
                                help="filter changes by saved issuance evidence and include the update trace")
+            drill.add_argument("--gap-summary", action="store_true",
+                               help="group unresolved changes and municipality counts by issuance gap reason")
             drill.add_argument("--gap-reason", action="append", choices=GAP_REASONS,
                                help="find unresolved changes by the first break in their issuance trace")
             drill.add_argument("--issuance-id", action="append", metavar="ID",
@@ -1373,6 +1396,11 @@ def main():
         if len(args.issuance) != 1:
             parser.error("provide --issuance only once")
         args.issuance = args.issuance[0]
+    if args.command == "drill-areas" and args.gap_summary:
+        if not args.find_change:
+            parser.error("--gap-summary requires --find-change")
+        if args.gap_reason or args.issuance_id or args.issuance == "traced":
+            parser.error("--gap-summary cannot combine with --gap-reason, --issuance-id or --issuance traced")
     if args.command == "drill-areas" and args.gap_reason:
         if not args.find_change:
             parser.error("--gap-reason requires --find-change")
@@ -1530,7 +1558,8 @@ def main():
                                                 trace_updates=args.trace_updates, issuance=args.issuance,
                                                 match_from=args.match_from, with_issuance=args.with_issuance,
                                                 issuance_id=args.issuance_id[0] if args.issuance_id else None,
-                                                gap_reason=args.gap_reason[0] if args.gap_reason else None)
+                                                gap_reason=args.gap_reason[0] if args.gap_reason else None,
+                                                gap_summary=args.gap_summary)
                 elif args.command == "drill-areas" and args.find_previous_mismatch:
                     result = find_previous_mismatches(result)
                 print(json.dumps(result, ensure_ascii=False))

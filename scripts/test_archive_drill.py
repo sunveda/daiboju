@@ -11,7 +11,7 @@ from contextlib import closing
 from datetime import date
 from pathlib import Path
 
-from archive_jma import (BASE, FEEDS, capture, drill_history, find_drill_changes, find_previous_mismatches, open_archive,
+from archive_jma import (BASE, FEEDS, GAP_REASONS, capture, drill_history, find_drill_changes, find_previous_mismatches, open_archive,
                          municipal_sequences, trace_municipal_updates, weather_queue_snapshot)
 from build_jma_rain_drill import PRODUCTS
 
@@ -241,9 +241,46 @@ class ArchiveDrillTests(unittest.TestCase):
         self.assertEqual(match["position"], 3)
         self.assertEqual(find_drill_changes(snapshot, "any", gap_reason="no_warning")["matchingTimelines"], [])
 
+        summary = find_drill_changes(snapshot, "cancellation", match_from=DAY, gap_summary=True)
+        self.assertEqual(summary["gapSummary"]["area_omitted"],
+                         {"municipalities": 2, "escalation": 0, "downgrade": 0, "cancellation": 2})
+        self.assertEqual(summary["pendingDownloads"], 4)
+
+    def test_summary_counts_shared_and_repeated_changes_and_distinct_municipalities(self):
+        rows = [dict(id=str(i), issuedAt=f"2026-11-27T0{i}:00:00+09:00", status=status,
+                     previousLevel=before, level=level)
+                for i, (status, before, level) in enumerate([
+                    ("継続", 2, 3), ("継続", 3, 4), ("継続", 4, 3), ("解除", 3, None),
+                    ("継続", 2, 3), ("発表", None, 2), ("解除", 2, None)])]
+        snapshot = {"municipalTimelines": [{"areas": ["A", "B"], "bulletins": rows},
+                                          {"areas": ["C"], "bulletins": rows[:1]}]}
+        result = find_drill_changes(snapshot, "any", gap_summary=True)
+        summary = result.pop("gapSummary")
+        self.assertEqual(result, find_drill_changes(snapshot, "any", issuance="unresolved"))
+        self.assertEqual(result["matchingMunicipalities"], 3)
+        self.assertEqual(tuple(summary), GAP_REASONS)
+        self.assertEqual(summary["no_initial_issuance"],
+                         {"municipalities": 3, "escalation": 5, "downgrade": 2, "cancellation": 2})
+        self.assertEqual(summary["after_cancellation"],
+                         {"municipalities": 2, "escalation": 2, "downgrade": 0, "cancellation": 0})
+        empty = find_drill_changes({"municipalTimelines": []}, "any", gap_summary=True)
+        self.assertFalse(any(value for entry in empty["gapSummary"].values() for value in entry.values()))
+        for options in (dict(issuance="traced"), dict(gap_reason="no_warning"), dict(issuance_id="x")):
+            with self.assertRaises(ValueError):
+                find_drill_changes(snapshot, "any", gap_summary=True, **options)
+
     def test_reject_conflicting_gap_search_before_reading_archive(self):
         with tempfile.TemporaryDirectory() as directory:
             path = Path(directory) / "missing.sqlite"
+            for opts in ([], ["--find-previous-mismatch"], ["--find-change", "any", "--issuance", "traced"],
+                         ["--find-change", "any", "--issuance-id", "a"*64],
+                         ["--find-change", "any", "--gap-reason", "no_warning"]):
+                result = subprocess.run([sys.executable, ROOT / "scripts/archive_jma.py", "drill-areas",
+                                         path, "rain", DAY.isoformat(), "--gap-summary", *opts],
+                                        capture_output=True, text=True)
+                self.assertEqual(result.returncode, 2)
+                self.assertIn("--gap-summary", result.stderr)
+                self.assertFalse(path.exists())
             for first, last in (("traced", "unresolved"), ("unresolved", "traced"), ("unresolved", "unresolved")):
                 result = subprocess.run([sys.executable, ROOT / "scripts/archive_jma.py", "drill-areas",
                                          path, "rain", DAY.isoformat(), "--find-change", "any",
@@ -563,6 +600,11 @@ class ArchiveDrillTests(unittest.TestCase):
                     "drill-areas", path, hazard, DAY.isoformat(), "2026-11-28", "--find-change", "any",
                     "--gap-reason", "no_initial_issuance", "--issuance", "unresolved"]))
                 self.assertEqual(unresolved, find_drill_changes(listing, "any", gap_reason="no_initial_issuance"))
+                summary = json.loads(subprocess.check_output([sys.executable, ROOT / "scripts/archive_jma.py",
+                    "drill-areas", path, hazard, DAY.isoformat(), "2026-11-28", "--find-change", "any",
+                    "--gap-summary", "--issuance", "unresolved"]))
+                self.assertEqual(summary["gapSummary"]["no_initial_issuance"]["municipalities"],
+                                 unresolved["matchingMunicipalities"])
                 groups = listing["municipalTimelines"]
                 codes = [a["code"] for group in groups for a in group["areas"]]
                 self.assertEqual(len(codes), len(set(codes)))
