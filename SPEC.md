@@ -585,6 +585,14 @@ For example, select **Both list the area** in Nago. At 05:51 JST neither selecte
 
 Use **Check a paired trace (JSON)** in the paired drill to compare a saved file byte for byte with the full download for the selected pair, even when only shared times are visible. The browser keeps the file local and clears the result on a view change. An exact match confirms only the saved reports through that issue time. Current warning status remains unknown.
 
+To save the same full trace offline without opening the console, use **--export-pair** with the exact JST timestamp and a new file name.
+
+~~~sh
+python3 scripts/archive_jma.py drill-timeline .jma-replay/bulletins.sqlite 4720900 2026-11-27 2026-11-28 --export-pair 2026-11-27T13:47:00+09:00 daiboju-drill-pair-4720900-r13-l8.json
+~~~
+
+Both selected reports must link to saved issuances. The command creates a private file in an existing directory and prints a short JSON receipt with the issue count. It refuses existing files and SQLite sidecar names. The archive stays read-only. Choose either export or verification per invocation. The file records a drill with current warning status unknown.
+
 To check an unedited download offline, supply the same archive, municipality and JST dates. Choose the exact saved issue time independently. For example, for the 13:47 Nago pair run the following command.
 
 ~~~sh
