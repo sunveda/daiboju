@@ -606,13 +606,13 @@ def verification_failed(result):
     return bool(result["errors"]) or any(result.get("comparison", {}).values())
 
 
-def publish_manifest(destination, contents):
+def publish_json_bytes(destination, contents):
     if destination.name.lower().endswith(SQLITE_SIDECARS):
-        raise ValueError("Choose a manifest name other than a SQLite sidecar")
+        raise ValueError("Choose a file name other than a SQLite sidecar")
     with TemporaryDirectory(dir=destination.parent) as staging:
-        staged = Path(staging) / "manifest.json"
+        staged = Path(staging) / "export.json"
         staged.touch(mode=0o600)
-        staged.write_text(contents + "\n", encoding="utf-8")
+        staged.write_bytes(contents)
         # As with backup publication, an existing destination always wins.
         os.link(staged, destination)
 
@@ -1421,10 +1421,8 @@ def drill_timeline(db, area_code, start, end):
     }
 
 
-def check_pair_file(path, snapshot, start, end, through):
+def paired_trace(snapshot, start, end, through):
     """Rebuild a browser download using only the archive and the requested cutoff."""
-    if not path.is_file():
-        raise ValueError("Expected a local paired trace file")
     rows = snapshot["timeline"]
     stop = next((i for i, row in enumerate(rows) if row["issuedAt"] == through), None)
     if stop is None:
@@ -1448,13 +1446,16 @@ def check_pair_file(path, snapshot, start, end, through):
     result = {"kind": "municipal-drill-paired-trace", "version": 1, "drill": True,
               "currentWarningStatus": "unknown", "areaCode": snapshot["areaCode"],
               "start": start.isoformat(), "end": end.isoformat(), "through": through, "timeline": timeline}
-    expected = (json.dumps(result, ensure_ascii=False, indent=2) + "\n").encode("utf-8")
+    return (json.dumps(result, ensure_ascii=False, indent=2) + "\n").encode("utf-8"), len(timeline)
+
+
+def check_pair_file(path, expected):
+    if not path.is_file():
+        raise ValueError("Expected a local paired trace file")
     # Match the exact download, including formatting and the final newline.
     with path.open("rb") as source:
         if source.read(len(expected) + 1) != expected:
             raise ValueError("Paired trace does not match this archive, date window and cutoff")
-    return {"match": True, "version": 1, "drill": True, "currentWarningStatus": "unknown",
-            "areaCode": snapshot["areaCode"], "through": through, "issueTimes": len(timeline)}
 
 
 def main():
@@ -1591,8 +1592,11 @@ def main():
     combined.add_argument("area_code", help="seven-digit JMA municipal area code")
     combined.add_argument("start", type=date.fromisoformat, help="first JST issue date (YYYY-MM-DD)")
     combined.add_argument("end", type=date.fromisoformat, nargs="?", help="last JST issue date (inclusive)")
-    combined.add_argument("--check-pair", nargs=2, metavar=("THROUGH", "FILE"),
-                          help="check the exact paired drill download at a saved JST issue time offline")
+    pair = combined.add_mutually_exclusive_group()
+    pair.add_argument("--check-pair", nargs=2, metavar=("THROUGH", "FILE"),
+                      help="check the exact paired drill download at a saved JST issue time offline")
+    pair.add_argument("--export-pair", nargs=2, metavar=("THROUGH", "FILE"),
+                      help="save the complete paired drill at a saved JST issue time to a new file")
     flashes = commands.add_parser("weather-flashes", help="show prefectural weather flashes and legacy record-rain reports")
     flashes.add_argument("database")
     flashes.add_argument("start", type=date.fromisoformat, help="first JST issue date (YYYY-MM-DD)")
@@ -1746,7 +1750,7 @@ def main():
                 contents = json.dumps(result, ensure_ascii=False, indent=2 if include_hashes or expected is not None else None)
                 failed = verification_failed(result)
                 if args.write_manifest is not None and not failed:
-                    publish_manifest(args.write_manifest, contents)
+                    publish_json_bytes(args.write_manifest, (contents + "\n").encode("utf-8"))
                 print(contents)
                 return int(failed)
             if args.command == "pending-hazards" and (args.html or args.compare_retries):
@@ -1814,9 +1818,16 @@ def main():
             if args.command == "drill-timeline":
                 end = args.end or args.start
                 result = drill_timeline(db, args.area_code, args.start, end)
-                if args.check_pair:
-                    through, filename = args.check_pair
-                    result = check_pair_file(Path(filename), result, args.start, end, through)
+                if args.check_pair or args.export_pair:
+                    through, filename = args.check_pair or args.export_pair
+                    contents, count = paired_trace(result, args.start, end, through)
+                    if args.export_pair:
+                        publish_json_bytes(Path(filename), contents)
+                    else:
+                        check_pair_file(Path(filename), contents)
+                    result = {"exported" if args.export_pair else "match": True, "version": 1,
+                              "drill": True, "currentWarningStatus": "unknown", "areaCode": args.area_code,
+                              "through": through, "issueTimes": count}
                 print(json.dumps(result, ensure_ascii=False))
                 return 0
             if args.command in ("drill-history", "drill-areas"):

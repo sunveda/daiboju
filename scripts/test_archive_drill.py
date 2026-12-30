@@ -790,6 +790,44 @@ class ArchiveDrillTests(unittest.TestCase):
                 self.assertNotIn(b"Traceback", run.stderr)
             self.assertEqual(path.read_bytes(), before)
 
+    def test_export_pair_creates_only_a_new_complete_file_and_checks_offline(self):
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / "archive.sqlite"
+            self.collect_nago(path)
+            before = path.read_bytes()
+            cmd = [sys.executable, ROOT / "scripts/archive_jma.py", "drill-timeline", path,
+                   CODE, DAY.isoformat(), "2026-11-28"]
+            stamp = "2026-11-27T13:47:00+09:00"
+            target = Path(folder) / "saved pair.json"
+            args = ["--export-pair", stamp, target]
+            saved = subprocess.run(cmd + args, capture_output=True)
+            self.assertEqual(saved.returncode, 0, saved.stderr)
+            receipt = dict(version=1, drill=True, currentWarningStatus="unknown",
+                           areaCode=CODE, through=stamp, issueTimes=11)
+            self.assertEqual(json.loads(saved.stdout), dict(exported=True, **receipt))
+            self.assertEqual(target.stat().st_mode & 0o077, 0)
+            data = target.read_bytes()
+            self.assertTrue(data.endswith(b"\n"))
+            self.assertEqual(json.loads(subprocess.check_output(cmd + ["--check-pair", stamp, target])),
+                             dict(match=True, **receipt))
+            self.assertEqual(json.loads(data)["timeline"][-1]["issuedAt"], stamp)
+            existing = Path(folder) / "existing.json"
+            existing.write_bytes(b"retain")
+            other = Path(folder) / "unused.json"
+            for options in (args, ["--export-pair", stamp, path], ["--export-pair", stamp, existing],
+                            ["--export-pair", stamp, str(path) + "-wal"],
+                            ["--export-pair", "2026-11-27T02:00:00+09:00", other],
+                            ["--export-pair", "2026-11-27T13:47:01+09:00", other],
+                            ["--export-pair", stamp, other, "--check-pair", stamp, target]):
+                run = subprocess.run(cmd + options, capture_output=True)
+                self.assertNotEqual(run.returncode, 0)
+                self.assertEqual(run.stdout, b"")
+                self.assertNotIn(b"Traceback", run.stderr)
+            self.assertEqual(path.read_bytes(), before)
+            self.assertEqual(target.read_bytes(), data)
+            self.assertEqual(existing.read_bytes(), b"retain")
+            self.assertEqual(set(Path(folder).iterdir()), {path, target, existing})
+
     def test_joint_timeline_keeps_omissions_and_equal_instants_separate(self):
         rain = (FIXTURES / RAIN).read_bytes()
         utc = rain.replace(b"2026-11-27T02:00:00+09:00", b"2026-11-26T17:00:00Z")
