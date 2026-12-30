@@ -4142,7 +4142,9 @@ test('paired trace uses two verified issuances, excludes unrelated reports and r
   jumps()[1].onclick();
   assert.equal(list().length, 2);
   assert.equal(list()[0].focused, true);
-  assert.match(get('joint-count').textContent, /Showing times with one selected report.*\nIssue times 1–2 of 2/);
+  assert.match(get('joint-count').textContent, /Rain only 1 · Landslide only 1\nIssue times 1–2 of 2/);
+  assert.deepEqual(jumps().slice(0, 2).map(button => button.textContent),
+    ['First rain-only time · issuance #9', 'First landslide-only time · issuance #1']);
   assert.match(list()[0].children[1].textContent, /^Landslide · #1/);
   assert.match(list()[1].children[1].textContent, /^Rain · #9/);
   assert.ok(jumps().every(b => b.textContent !== single && b.textContent !== 'Jump to both changes'));
@@ -4368,6 +4370,42 @@ test('paired changes count each time once, preserve context across pages and res
   assert.deepEqual(calls, original);
 });
 
+test('single report jumps cross pages within the selected pair', async () => {
+  const h = pairedArchive();
+  for (const [i, row] of h.timeline.entries()) {
+    Object.assign(row.rain.bulletin, {
+      status: i ? '継続' : '発表', link: i ? 'linked' : 'issuance', issuanceId: 'r0',
+    });
+  }
+  h.timeline.at(-1).landslide.unlistedReports = 0;
+  h.products.landslide.unlistedReports = 2;
+  const end = h.timeline.at(-1).landslide.bulletin;
+  Object.assign(end, { position: 2, link: 'linked', issuanceId: 'start' });
+  h.timeline.splice(9, 0, {
+    issuedAt: '2026-11-27T10:08:30+09:00',
+    landslide: { unlistedReports: 0, bulletin: {
+      position: 1, status: '発表', previousLevel: null, level: 2, reportedChange: null,
+      bulletinId: 'start', link: 'issuance', issuanceId: 'start',
+    } },
+  });
+  h.products.landslide.bulletinCount = 2;
+  const { get, calls } = await mountConsole({ scenarios: {}, jointHistory: h });
+  const original = [...calls];
+  const rows = () => get('joint-list').items;
+  const jump = name => get('joint-jumps').items.find(button => button.textContent === name).onclick();
+  get('joint-next').onclick();
+  rows().at(-1).children[3].onclick();
+  jump('Show times with one selected report (10)');
+  jump('First landslide-only time · issuance #1');
+  assert.match(get('joint-count').textContent, /Rain only 9 · Landslide only 1\nIssue times 9–10 of 10/);
+  assert.equal(rows()[1].focused, true);
+  assert.match(rows()[1].children[1].textContent, /^Landslide · #1/);
+  jump('First rain-only time · issuance #1');
+  assert.equal(get('joint-list').start, 1);
+  assert.equal(rows()[0].focused, true);
+  assert.deepEqual(calls, original);
+});
+
 test('shared times span pages without counting omissions or dropping full trace totals', async () => {
   const h = pairedArchive();
   for (const [i, row] of h.timeline.entries()) {
@@ -4390,6 +4428,10 @@ test('shared times span pages without counting omissions or dropping full trace 
   get('joint-next').onclick();
   const full = summary().split('Issue times 9–10')[0];
   assert.match(full, /Saved reports 10/);
+  jumps().find(button => button.textContent === 'Show times with one selected report (1)').onclick();
+  assert.match(summary(), /Rain only 1 · Landslide only 0\nIssue times 1–1 of 1/);
+  assert.ok(jumps().every(button => !button.textContent.includes('First landslide-only')));
+  jumps().at(-1).onclick();
   jumps().at(-1).onclick();
   assert.equal(summary(), full + 'Showing only shared times. Counts cover the full trace.\nIssue times 1–8 of 9');
   assert.equal(rows()[0].focused, true);

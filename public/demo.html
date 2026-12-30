@@ -727,7 +727,7 @@ function showJointArchive(history) {
       }
     };
   }
-  function traceJumps(matches, canShare, canShowChanges, singleCount) {
+  function traceJumps(matches, canShare, canShowChanges, singleCount, byProduct) {
     const controls = $('joint-jumps');
     const buttons = [];
     function jump(label, row) {
@@ -748,7 +748,12 @@ function showJointArchive(history) {
       for (const key of hazards) {
         const origin = origins.get(sequence.pair[key].bulletin);
         const start = matches.find(row => row[key]?.bulletin?.position === origin.position);
-        jump('Jump to ' + key + ' issuance #' + origin.position, start);
+        const first = byProduct?.[key][0];
+        if (first) {
+          const suffix = first === start ? ' · issuance #' + origin.position : '';
+          jump('First ' + key + '-only time' + suffix, first);
+        }
+        if (start && start !== first) jump('Jump to ' + key + ' issuance #' + origin.position, start);
       }
       jump(bothChanged(sequence.pair) ? 'Jump to both changes' : 'Jump to selected reports', sequence.pair);
       function switchView(label, view, resume) {
@@ -831,6 +836,8 @@ function showJointArchive(history) {
     // Exclude shared times by row identity, even when the other product is present outside its sequence.
     const sharedRows = new Set(shared);
     const single = sequence?.pair ? times.filter(row => !sharedRows.has(row)) : [];
+    const byProduct = sequence?.view === 'single' ? Object.fromEntries(hazards.map(key =>
+      [key, single.filter(row => inPair(row, key, sequence.pair))])) : null;
     // Keep the other report for context, but never let another issuance
     // or an omission qualify this time as a change in the selected pair.
     const changes = sequence?.pair ? times.filter(row => hazards.some(key =>
@@ -849,8 +856,10 @@ function showJointArchive(history) {
       label = pairSummary(times, sequence.pair, shared);
       if (sequence.view === 'changes')
         label += 'Showing only changes and cancellations. Counts cover the full trace.\n';
-      if (sequence.view === 'single')
-        label += 'Showing times with one selected report. Counts cover the full trace.\n';
+      if (byProduct) {
+        label += 'Showing times with one selected report.\n';
+        label += hazards.map(key => names[key] + ' only ' + byProduct[key].length).join(' · ') + '\n';
+      }
       if (sequence.view === 'shared') label += 'Showing only shared times. Counts cover the full trace.\n';
     } else if (sequence?.gap) {
       const { gap, key } = sequence;
@@ -867,10 +876,10 @@ function showJointArchive(history) {
     prev.disabled = !page;
     next.disabled = offset + limit >= matches.length;
     pairDownload(sequence?.pair, times);
-    // Both filters preserve trace order. Offer a switch only if the rows would change.
+    // All filters preserve trace order. Offer a switch only if the rows would change.
     const canSwitch = rows => rows.length > 0 && rows.length < times.length &&
       (rows.length !== matches.length || rows.some((row, index) => row !== matches[index]));
-    traceJumps(matches, canSwitch(shared), canSwitch(changes), canSwitch(single) ? single.length : 0);
+    traceJumps(matches, canSwitch(shared), canSwitch(changes), canSwitch(single) ? single.length : 0, byProduct);
     if (focusFirst) focusRow = visible[0];
     $('joint-list').start = offset + 1;
     $('joint-list').replaceChildren(...visible.map(row => {
