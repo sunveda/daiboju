@@ -29,6 +29,10 @@
   .lanes[hidden] { display: none; }
   #follow-archive .bulletin-choice { min-width: 0; overflow-wrap: anywhere; }
   #follow-days { display: grid; gap: 8px; min-width: 0; }
+  #follow-sequence-list { padding-left: 1.5em; }
+  #follow-sequence-list li + li { margin-top: 12px; }
+  #follow-sequence-list p { margin: 0; font: inherit; text-wrap: balance; font-variant-numeric: tabular-nums; }
+  #follow-sequence-list button { font-size: 1rem; white-space: pre-line; height: auto; min-height: 44px; }
   #follow-plan p { font: inherit; margin: 0; text-wrap: pretty; }
   #follow-plan-count { font-variant-numeric: tabular-nums; font-weight: 700; }
   #follow-plan .btn { font-size: 1rem; margin-bottom: 8px; }
@@ -206,6 +210,11 @@
             <p>Only saved bulletins count. Select one to inspect it before replay.</p>
             <button id="follow-with-stages" type="button" class="btn ghost" hidden>Next two-stage bulletin</button>
             <button id="follow-without-stages" type="button" class="btn ghost" hidden>Next bulletin without stages</button>
+          </details>
+          <details class="source-checksums small" id="follow-sequences" hidden>
+            <summary id="follow-sequence-count"></summary>
+            <p>Compare all saved groups, including those without changes. Select the first bulletin in a group to inspect its evidence. These are archive boundaries only.</p>
+            <ol id="follow-sequence-list"></ol>
           </details>
           <div id="follow-days" hidden>
             <label for="follow-day">Saved issue date (JST)</label>
@@ -670,6 +679,39 @@ function savedIssuances(rows, omissions) {
   });
 }
 
+let sequenceRevision = 0;
+function showSequenceList(rows = [], traces = [], choose) {
+  const panel = $('follow-sequences'), list = $('follow-sequence-list');
+  const version = ++sequenceRevision;
+  panel.hidden = rows.length === 0;
+  if (panel.hidden) panel.open = false;
+  const items = [];
+  for (const [index, trace] of traces.entries()) {
+    const seq = trace.sequence;
+    if (seq.first !== index) continue;
+    const first = rows[index];
+    const item = document.createElement('li');
+    const button = document.createElement('button');
+    button.type = 'button';
+    button.className = 'btn ghost';
+    button.textContent = 'Select bulletin ' + (index + 1) + '\n' + exactJst(first.issuedAt);
+    button.onclick = () => {
+      if (followExpired || version !== sequenceRevision) return;
+      choose(index);
+    };
+    const info = document.createElement('p');
+    const start = Number.isInteger(trace.origin) ? 'Saved issuance' :
+      first.status === '発表警報・注意報はなし' ? 'No-warning report' : gapLabels[trace.cause];
+    info.textContent = start + ' · Bulletins ' + (index + 1) + '–' + (seq.last + 1) +
+      ' · Increases ' + seq.escalation + ' · Decreases ' + seq.downgrade +
+      ' · Cancellations ' + seq.cancellation;
+    item.append(info, button);
+    items.push(item);
+  }
+  list.replaceChildren(...items);
+  $('follow-sequence-count').textContent = items.length ? 'Saved sequences · ' + items.length : '';
+}
+
 function showSavedIssuance(rows, index, trace, choose) {
   const note = $('follow-origin'), jump = $('follow-select-origin'), inspect = $('follow-select-break');
   const linked = !!rows[index] && trace?.origin < index;
@@ -840,6 +882,7 @@ function clearBulletinReturn() {
 let clearFollowComparison;
 function expireFollow() {
   followExpired = true;
+  showSequenceList();
   clearMovements();
   clearFileCheck();
   showSavedDays();
@@ -1754,7 +1797,8 @@ if (municipalFollow) {
       checkMunicipalTimeline(rows);
       const previous = displayed[select.selectedIndex - 1] ?? interrupted;
       const selected = previous && rows.find(row => sameIssue(previous, row));
-      if (rows.length !== displayed.length || rows.some((row, index) => !sameIssue(row, displayed[index]))) {
+      const rowsChanged = rows.length !== displayed.length || rows.some((row, index) => !sameIssue(row, displayed[index]));
+      if (rowsChanged) {
         clearBulletinReturn();
         clearFileCheck();
         clearChangeCheck();
@@ -1782,9 +1826,16 @@ if (municipalFollow) {
       });
       const updatedOrigins = savedIssuances(rows, intervals);
       // A newly archived omission can break a link even with identical municipal rows.
-      if (($('follow-include-trace').checked || checkingAlternateTrace) && updatedOrigins.some((trace, i) =>
+      const linksChanged = updatedOrigins.some((trace, i) =>
         trace.origin !== origins[i]?.origin || trace.index !== origins[i]?.index ||
-        trace.cause !== origins[i]?.cause)) clearChangeCheck();
+        trace.cause !== origins[i]?.cause);
+      if (($('follow-include-trace').checked || checkingAlternateTrace) && linksChanged) clearChangeCheck();
+      // Preserve keyboard focus when an automatic refresh returns the same groups.
+      if (rowsChanged || linksChanged) showSequenceList(rows, updatedOrigins, index => {
+        $('follow-evidence').open = true;
+        if (select.selectedIndex === index + 1) select.focus();
+        else selectSaved(index + 1);
+      });
       origins = updatedOrigins;
       showMovements(rows, origins);
       compareList(data.start, data.end);
@@ -1813,6 +1864,7 @@ if (municipalFollow) {
       forget.hidden = !interrupted;
       invalidateReplay('The previous replay was cleared because the archive could not be read.');
       displayed = [];
+      showSequenceList();
       clearMovements();
       comparePreviousLevels();
       showSavedDays();
@@ -1973,6 +2025,7 @@ if (municipalFollow) {
     interrupted = undefined;
     forget.hidden = true;
     displayed = [];
+    showSequenceList();
     clearMovements();
     comparePreviousLevels();
     showSavedDays();

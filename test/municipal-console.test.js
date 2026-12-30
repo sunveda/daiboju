@@ -8,7 +8,7 @@ async function mountConsole(catalog = { scenarios: {} }, download = null, { cloc
   const controls = new Map([...html.matchAll(/ id="([^"]+)"/g)].map(([, id]) =>
     [id, { replaceChildren() { this.textContent = ''; }, removeAttribute(name) { delete this[name]; } }]));
   const get = id => controls.get(id);
-  for (const id of ['follow-absent-list', 'follow-current-list', 'follow-omissions-list']) {
+  for (const id of ['follow-absent-list', 'follow-current-list', 'follow-omissions-list', 'follow-sequence-list']) {
     if (get(id)) get(id).replaceChildren = function (...items) { this.items = items; };
   }
   const select = {
@@ -3229,7 +3229,7 @@ test('rebuilds issuance-filtered shortcuts when only omission evidence changes a
   assert.equal(get('follow-movement-counts').textContent, 'No reported changes match this filter.');
   assert.equal(stop.onclick, null);
   setUnlisted(1);
-  setQueue({ omissionTimes: [{ issuedAt: updated.issuedAt, count: 1 }] });
+  setQueue({ omissionTimes: [{ issuedAt: '2026-11-27T19:30:00+09:00', count: 1 }] });
   await refresh();
   assert.equal(filter.value, 'unlinked');
   assert.equal(get('follow-movement-counts').textContent, 'Increases 1 · Decreases 0 · Cancellations 1');
@@ -3252,5 +3252,80 @@ test('rebuilds issuance-filtered shortcuts when only omission evidence changes a
     await refresh();
     filter.value = 'linked';
     filter.onchange();
+  }
+});
+
+test('compare all saved sequences including groups without reported changes and no-warning boundaries', async () => {
+  const { get, calls, select, issued, updated, cancelled, setRows, setQueue, refresh } = await mountConsole();
+  const list = get('follow-sequence-list');
+  setQueue({ omissionTimes: [] });
+  const noWarning = { ...updated, id: 'none', status: '発表警報・注意報はなし', level: null };
+  setRows([issued, noWarning]);
+  await refresh();
+  assert.equal(get('follow-movements').hidden, true);
+  assert.equal(get('follow-sequences').hidden, false);
+  assert.equal(get('follow-sequence-count').textContent, 'Saved sequences · 2');
+  assert.match(list.items[0].children[0].textContent, /^Saved issuance · Bulletins 1–1 · Increases 0/);
+  assert.match(list.items[1].children[0].textContent, /^No-warning report · Bulletins 2–2/);
+  const stale = list.items[1].child.onclick;
+  setRows([issued, { ...updated, previousLevel: 3 }, { ...cancelled, previousLevel: 4 },
+    { ...updated, id: 'later', issuedAt: '2026-11-27T12:00:00Z', previousLevel: 5 }]);
+  await refresh();
+  stale();
+  assert.equal(select.value, '');
+  assert.equal(list.items.length, 2);
+  assert.match(list.items[0].children[0].textContent, /1–3 · Increases 1 · Decreases 0 · Cancellations 1$/);
+  assert.match(list.items[1].children[0].textContent, /^After cancellation · Bulletins 4–4 .*Decreases 1/);
+  const stable = list.items[1].child;
+  await refresh();
+  assert.equal(list.items[1].child, stable);
+  const before = calls.length;
+  get('follow-link-filter').value = 'linked';
+  get('follow-link-filter').onchange();
+  stable.onclick();
+  assert.equal(select.value, 'later');
+  assert.equal(select.focused, true);
+  assert.equal(get('follow-evidence').open, true);
+  assert.match(get('follow-sequence-summary').textContent, /4–4/);
+  select.focused = false;
+  stable.onclick();
+  assert.equal(select.focused, true);
+  assert.equal(calls.length, before);
+});
+
+test('rebuild sequence boundaries on omission changes alone and clear detached choices on failures or expiry', async () => {
+  const { get, select, issued, updated, cancelled, setRows, setQueue, setUnlisted, setFollowId, refresh } = await mountConsole();
+  const rows = [issued, { ...updated, previousLevel: 3 }, { ...cancelled, previousLevel: 4 }];
+  const list = get('follow-sequence-list');
+  setRows(rows);
+  setQueue({ omissionTimes: [] });
+  await refresh();
+  const old = list.items[0].child.onclick;
+  assert.equal(list.items.length, 1);
+  setUnlisted(1);
+  await refresh();
+  assert.match(list.items[1].children[0].textContent, /^Incomplete omission evidence/);
+  const incomplete = list.items[1].child.onclick;
+  setQueue({ omissionTimes: [{ issuedAt: '2026-11-27T19:30:00+09:00', count: 1 }] });
+  await refresh();
+  assert.equal(list.items.length, 2);
+  assert.match(list.items[1].children[0].textContent, /^Area omitted · Bulletins 2–3/);
+  old();
+  incomplete();
+  assert.equal(select.value, '');
+  for (const outcome of [[], null, 'expired']) {
+    const detached = list.items[1].child.onclick;
+    if (outcome === 'expired') setFollowId('different');
+    else setRows(outcome);
+    await refresh();
+    detached();
+    assert.equal(select.value, '');
+    assert.equal(get('follow-sequences').hidden, true);
+    assert.equal(get('follow-sequence-count').textContent, '');
+    assert.equal(list.items.length, 0);
+    if (outcome !== 'expired') {
+      setRows(rows);
+      await refresh();
+    }
   }
 });
