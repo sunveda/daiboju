@@ -101,3 +101,47 @@ export function checkMunicipalTimeline(rows) {
     lastTime = time;
   }
 }
+
+// Validate the local CLI snapshot before displaying even a filtered page.
+// Each product has its own positions, levels and download queue.
+export function checkJointHistory({ areaCode, municipality, products, timeline, start, end }) {
+  const validDay = day => typeof day === 'string' && /^\d{4}-\d\d-\d\d$/.test(day) &&
+    new Date(day).toISOString().slice(0, 10) === day;
+  const count = n => Number.isSafeInteger(n) && n >= 0;
+  if (typeof areaCode !== 'string' || !/^\d{7}$/.test(areaCode) ||
+      (municipality !== null && (municipality.code !== areaCode ||
+       typeof municipality.name !== 'string' || !municipality.name.trim())) ||
+      !validDay(start) || !validDay(end) || start > end || !Array.isArray(timeline))
+    throw new Error('Invalid archive selection');
+  let last = '';
+  for (const { issuedAt, rain, landslide } of timeline) {
+    if ((!rain && !landslide) || typeof issuedAt !== 'string' ||
+        !/^\d{4}-\d\d-\d\dT(?:[01]\d|2[0-3]):[0-5]\d:[0-5]\d(?:\.\d+)?\+09:00$/.test(issuedAt) ||
+        !validDay(issuedAt.slice(0, 10)) || issuedAt.slice(0, 10) < start ||
+        issuedAt.slice(0, 10) > end || issueInstant(issuedAt) <= last)
+      throw new Error('Invalid archive issue time');
+    last = issueInstant(issuedAt);
+  }
+  for (const key of ['rain', 'landslide']) {
+    const totals = products[key];
+    const rows = [];
+    let omitted = 0;
+    for (const entry of timeline) {
+      if (!(key in entry)) continue;
+      const { bulletin, unlistedReports } = entry[key];
+      if (!count(unlistedReports) || (bulletin === null && !unlistedReports))
+        throw new Error('Missing report evidence');
+      omitted += unlistedReports;
+      if (bulletin === null) continue;
+      if (!municipality || bulletin.position !== rows.length + 1 ||
+          bulletin.reportedChange !== reportedChange(bulletin))
+        throw new Error('Inconsistent bulletin');
+      rows.push({ ...bulletin, id: bulletin.bulletinId, issuedAt: entry.issuedAt });
+    }
+    checkMunicipalTimeline(rows);
+    if (totals.bulletinCount !== rows.length || totals.unlistedReports !== omitted ||
+        !count(totals.pendingDownloads) || !count(totals.retryPending) ||
+        totals.retryPending > totals.pendingDownloads)
+      throw new Error('Inconsistent product summary');
+  }
+}

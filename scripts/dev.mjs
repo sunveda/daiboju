@@ -47,6 +47,12 @@ if (process.argv.length > 2) {
     const history = load(converter, [timeline, code, '--', ...files]);
     SCENARIOS[`jma-local-${hazard}-history`] = archivedMunicipalHistory(history, hazard, true);
     console.log(`Archived ${hazard} history: ${history.bulletins.length} bulletin(s) for ${code}.`);
+  } else if (option === '--archive-timeline' && [3, 4].includes(args.length)) {
+    const [, , start, end = start] = args;
+    const history = load('archive_jma.py', ['drill-timeline', '--', ...args]);
+    const { configureJointHistory } = await import('../api/drill.js');
+    configureJointHistory({ ...history, start, end });
+    console.log('Archived municipal issue times:', history.timeline.length);
   } else if (option === '--volcano-history' && [3, 4].includes(args.length)) {
     const history = load('archive_jma.py', ['volcano-history', '--', ...args]);
     const { configureVolcanoArchive } = await import('../api/drill.js');
@@ -100,14 +106,14 @@ if (process.argv.length > 2) {
     SCENARIOS[`jma-local-${hazard}-history`] = scenario;
     console.log(`${scenario.label}. ${history.bulletins.length} bulletin(s), ${history.unlistedReports} report(s) in range omit this area.`);
   } else {
-    throw new Error('Usage: npm run dev -- --rain-report FILE or (--rain-history | --landslide-history) AREA_CODE FILE [FILE ...] or --archive-history DATABASE (rain | landslide) AREA_CODE START_DATE [END_DATE] or (--follow-archive | --collect-and-follow [--reserve-retry]) DATABASE (rain | landslide) AREA_CODE [START_DATE [END_DATE]] or --archive-areas DATABASE (rain | landslide) START_DATE [END_DATE] or --typhoon-history DATABASE AREA_CODE START_DATE [END_DATE] or --volcano-history DATABASE VOLCANO_CODE START_DATE [END_DATE]');
+    throw new Error('Usage: npm run dev -- --rain-report FILE or (--rain-history | --landslide-history) AREA_CODE FILE [FILE ...] or --archive-timeline DATABASE AREA_CODE START_DATE [END_DATE] or --archive-history DATABASE (rain | landslide) AREA_CODE START_DATE [END_DATE] or (--follow-archive | --collect-and-follow [--reserve-retry]) DATABASE (rain | landslide) AREA_CODE [START_DATE [END_DATE]] or --archive-areas DATABASE (rain | landslide) START_DATE [END_DATE] or --typhoon-history DATABASE AREA_CODE START_DATE [END_DATE] or --volcano-history DATABASE VOLCANO_CODE START_DATE [END_DATE]');
   }
 }
 
 const { createServer } = await import('../server.mjs');
 const server = createServer();
 function listen() {
-  const host = process.argv[2] === '--volcano-history' ? '127.0.0.1' : undefined;
+  const host = ['--volcano-history', '--archive-timeline'].includes(process.argv[2]) ? '127.0.0.1' : undefined;
   server.listen(Number(process.env.PORT), host, () =>
     console.log(`Daiboju dev server → http://${host ?? 'localhost'}:${server.address().port}`));
 }

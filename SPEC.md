@@ -553,6 +553,14 @@ Run the following read-only command against the [four-product archive](#collect-
 python3 scripts/archive_jma.py drill-timeline .jma-replay/bulletins.sqlite 4720900 2026-11-27 2026-11-28
 ~~~
 
+To inspect the same snapshot in a browser, start the loopback-only console with the following command and open [the local drill page](http://127.0.0.1:3000/demo.html).
+
+~~~sh
+npm run dev -- --archive-timeline .jma-replay/bulletins.sqlite 4720900 2026-11-27 2026-11-28
+~~~
+
+**DRILL · Rain and landslide archive** shows eight issue times per page. Filter for times with two listed bulletins, reported changes or cancellations, or reports omitting the area. The numbers refer to positions in each product’s own list. An omission can share an issue time with a listed bulletin. The snapshot is fixed at startup, with no browser-selected database, replay or delivery. Restart the console to read newer reports.
+
 The command reads both product indexes in one SQLite snapshot. It groups the saved evidence by issue instant in Japan time. An entry with both products has no implied order. Within each product, `bulletin.position` refers to its own one-based `drill-history` list over the same dates. The bulletin ID, reported change, issuance link and levels come only from that product. A rain cancellation cannot close a landslide sequence.
 
 A missing product key means this archive has no evidence for that product at that instant. A null bulletin with a positive `unlistedReports` count means the area was omitted. A listed bulletin and omissions can share a timestamp. The command never carries a level forward, infers an all-clear or sends a message. Check each product’s pending and retry counts separately. They cover all dates. The combined view fails if either history fails validation or the selected code has conflicting municipality names.
