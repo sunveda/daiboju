@@ -4573,6 +4573,10 @@ test('checking a different saved cutoff offers only an exact filtered pair and w
   assert.equal(details.open, false);
   assert.equal(get('joint-rain-diff').textContent, '');
   assert.equal(get('joint-landslide-diff').textContent, '');
+  for (const key of ['rain', 'landslide']) {
+    assert.equal(get('joint-' + key + '-first').textContent, '');
+    assert.equal(get('joint-' + key + '-first').hidden, true);
+  }
   assert.doesNotMatch(status.textContent, /Issue times in both/);
   stale();
   assert.equal(get('joint-count').textContent, initial);
@@ -4614,6 +4618,33 @@ test('verified pair comparison counts each issue time once and distinguishes the
   assert.equal(result.textContent, 'Exact match · Issue times 3 · Current warning status unknown.');
 });
 
+test('first report found only in a later saved file uses product positions and clears on a new check', async () => {
+  let saved;
+  const download = {
+    urls: { createObjectURL(blob) { saved = blob; return 'blob:pair'; } },
+    link: { click() {} }, schedule() {},
+  };
+  const { get } = await mountConsole({ scenarios: {}, jointHistory: staggeredPairs() }, download);
+  const select = i => get('joint-list').items[i].children[3].onclick();
+  select(6);
+  get('joint-save').onclick();
+  get('joint-back').onclick();
+  select(2);
+  const picker = get('joint-file');
+  picker.files = [saved];
+  await picker.onchange();
+  for (const key of ['rain', 'landslide']) {
+    const first = get('joint-' + key + '-first');
+    assert.equal(first.hidden, false);
+    assert.equal(first.textContent, 'First ' + key + ' report only in saved file · #4 · 2026-11-27 10:03:00 JST');
+  }
+  get('joint-save').onclick();
+  picker.files = [saved];
+  await picker.onchange();
+  assert.equal(get('joint-rain-first').textContent, '');
+  assert.equal(get('joint-landslide-first').hidden, true);
+});
+
 test('shared times do not imply shared reports when just one issuance restarts', async () => {
   let saved;
   const download = {
@@ -4636,6 +4667,8 @@ test('shared times do not imply shared reports when just one issuance restarts',
   assert.match(get('joint-result').textContent, /Issue times in both 7/);
   assert.equal(get('joint-rain-diff').textContent, 'Rain · In both 7 · Selected pair only 2 · Saved file only 0');
   assert.equal(get('joint-landslide-diff').textContent, 'Landslide · In both 0 · Selected pair only 1 · Saved file only 7');
+  assert.equal(get('joint-rain-first').textContent, 'First rain report only in selected pair · #8 · 2026-11-27 10:07:00 JST');
+  assert.equal(get('joint-landslide-first').textContent, 'First landslide report only in selected pair · #8 · 2026-11-27 10:08:00 JST\nFirst landslide report only in saved file · #1 · 2026-11-27 10:00:00 JST');
   details.open = true;
   get('joint-other').onclick();
   assert.equal(details.hidden, true);
