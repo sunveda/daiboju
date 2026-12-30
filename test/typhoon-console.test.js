@@ -636,6 +636,69 @@ test('filters shared increases and decreases by an inclusive minimum without cha
   assert.equal(minimum.value, '');
 });
 
+test('crossing a chosen probability requires one value below and one at or above it', async () => {
+  const {select,get,compare,downloads,lastRequest} = await openConsole([previous,current]);
+  select.value=current.source;
+  select.onchange();
+  const start='2020-12-31T12:00:00Z';
+  await compare(forecast(current,start,[30,29,75,80,100,...Array(35).fill(0)]),
+    forecast(previous,start,[28,30,30,100,77,...Array(35).fill(0)]));
+  const request=lastRequest();
+  const field=get('wind-crossing');
+  const include=get('wind-unchanged');
+  const largest=get('wind-largest');
+  const direction=get('wind-direction');
+  const save=get('wind-save');
+  const rows=()=>get('wind-differences').children.length;
+  const enter=value=>{field.value=value;field.oninput();};
+  const record=async()=>{
+    save.onclick();
+    return JSON.parse(await downloads.at(-1).file.text());
+  };
+  include.checked=true;
+  include.onchange();
+  assert.equal(rows(),40);
+  const stale=save.onclick;
+  enter('30');
+  stale();
+  assert.equal(downloads.length,0);
+  assert.equal(include.disabled,true);
+  const pair=await record();
+  assert.deepEqual(pair.periods.map(p=>p.changePoints),[2,-1]);
+  assert.equal(pair.filters.crossingPercent,30);
+  assert.equal(pair.countsBeforeChangeFilters.shared,40);
+  largest.checked=true;
+  largest.onchange();
+  assert.deepEqual((await record()).periods.map(p=>p.changePoints),[2]);
+  direction.value='lower';
+  direction.onchange();
+  assert.deepEqual((await record()).periods.map(p=>p.changePoints),[-1]);
+  enter('100');
+  assert.deepEqual((await record()).periods.map(p=>p.changePoints),[-20]);
+  for(const value of ['0','101','1.5']){
+    enter(value);
+    assert.equal(field.ariaInvalid,'true');
+    assert.equal(rows(),0);
+    assert.equal(save.disabled,true);
+    assert.equal(get('wind-file').disabled,true);
+  }
+  enter('1');
+  assert.equal(rows(),0);
+  assert.equal(field.ariaInvalid,null);
+  enter('');
+  direction.value='both';
+  direction.onchange();
+  largest.checked=false;
+  largest.onchange();
+  assert.equal(rows(),40);
+  assert.equal((await record()).filters.crossingPercent,undefined);
+  assert.equal(lastRequest(),request);
+  enter('30');
+  select.onchange();
+  assert.equal(field.value,'');
+  assert.equal(field.oninput,null);
+});
+
 test('filters direction before ranking ties and restores both directions on reset', async () => {
   const {select, get, compare, downloads, lastRequest} = await openConsole([previous,current]);
   select.value = current.source;
