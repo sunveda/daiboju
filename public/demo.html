@@ -116,7 +116,7 @@
   #joint-list div { margin-top: .3rem; }
   #joint-list .btn { display: block; max-width: 100%; margin-top: .4rem; }
   #joint-back[hidden] { display: none; }
-  #joint-filter, #joint-day { width: 100%; min-width: 0; }
+  #joint-filter, #joint-day, #joint-product { width: 100%; min-width: 0; }
   .lane h2 { margin-bottom: 2px; }
   .lane-sub { margin-bottom: 12px; }
 </style>
@@ -130,11 +130,20 @@
     <p id="joint-summary"></p>
     <p class="small muted">Saved reports only. Missing reports do not mean a warning ended. Each level comes from that report alone. This view sends no alerts.</p>
     <p id="joint-queues" class="small"></p>
+    <label for="joint-product">Match reports from</label>
+    <select id="joint-product" autocomplete="off" aria-controls="joint-list">
+      <option value="">Either product</option>
+      <option value="rain">Rain</option>
+      <option value="landslide">Landslide</option>
+    </select>
     <label for="joint-filter">Show issue times</label>
     <select id="joint-filter">
       <option value="all">All saved times</option>
       <option value="both">Both list the area</option>
       <option value="changes">Changes or cancellations</option>
+      <option value="escalation">Reported escalations</option>
+      <option value="downgrade">Reported downgrades</option>
+      <option value="cancellation">Cancellations</option>
       <option value="omissions">Area omitted</option>
       <option value="linked">Updates with a saved issuance</option>
       <option value="unlinked">Updates without a linked issuance</option>
@@ -494,6 +503,7 @@ function showJointArchive(history) {
     ({ origins, gaps } = checkJointHistory(history));
   } catch {
     $('joint-summary').textContent = 'Inconsistent archive. Recheck the saved reports before comparing them.';
+    $('joint-product').disabled = $('joint-day').disabled = true;
     $('joint-filter').disabled = $('joint-prev').disabled = $('joint-next').disabled = true;
     return;
   }
@@ -510,7 +520,7 @@ function showJointArchive(history) {
   const limit = 8;
   let page = 0;
   const back = $('joint-back');
-  const day = $('joint-day');
+  const day = $('joint-day'), product = $('joint-product');
   const dates = [...new Set(timeline.map(row => row.issuedAt.slice(0, 10)))];
   $('joint-dates').hidden = dates.length < 2;
   let sequence = null;
@@ -562,7 +572,7 @@ function showJointArchive(history) {
   }
   function render(restore = null) {
     back.hidden = !sequence;
-    filter.disabled = day.disabled = !!sequence;
+    filter.disabled = day.disabled = product.disabled = !!sequence;
     let returnButton;
     const times = timeline.filter(row => {
       // Compare verified origin objects within one product, never by time alone.
@@ -572,12 +582,22 @@ function showJointArchive(history) {
         return origins.get(b) === sequence.origin;
       }
       if (filter.value === 'both') return row.rain?.bulletin && row.landslide?.bulletin;
-      if (filter.value === 'changes') return hazards.some(key => row[key]?.bulletin?.reportedChange);
-      if (filter.value === 'omissions') return hazards.some(key => row[key]?.unlistedReports);
-      if (filter.value === 'linked') return hazards.some(key => row[key]?.bulletin?.link === 'linked');
-      if (filter.value === 'unlinked') return hazards.some(key => gaps.has(row[key]?.bulletin));
-      if (filter.value === 'boundaries') return hazards.some(key => boundaries.has(row[key]?.bulletin));
-      return true;
+      // Product and category must match the same report at a shared time.
+      return hazards.some(key => {
+        if ((product.value && product.value !== key) || !row[key]) return false;
+        const { bulletin, unlistedReports } = row[key];
+        switch (filter.value) {
+          case 'changes': return !!bulletin?.reportedChange;
+          case 'escalation':
+          case 'downgrade':
+          case 'cancellation': return bulletin?.reportedChange === filter.value;
+          case 'omissions': return unlistedReports > 0;
+          case 'linked': return bulletin?.link === 'linked';
+          case 'unlinked': return gaps.has(bulletin);
+          case 'boundaries': return boundaries.has(bulletin);
+          default: return true;
+        }
+      });
     });
     // The validated issue timestamps already use +09:00. Count each time
     // once even when both products contributed a report.
@@ -623,10 +643,11 @@ function showJointArchive(history) {
         const bulletin = row[key]?.bulletin;
         const origin = origins.get(bulletin);
         const gap = gaps.get(bulletin);
-        if (sequence?.gap && gap !== sequence.gap) {
+        const context = !sequence && product.value && product.value !== key;
+        if (context || (sequence?.gap && gap !== sequence.gap)) {
           detail.textContent = 'Context only · ' + detail.textContent;
         }
-        if (!sequence && (origin || gap)) {
+        if (!sequence && !context && (origin || gap)) {
           const button = document.createElement('button');
           button.type = 'button';
           button.className = 'btn ghost';
@@ -655,7 +676,7 @@ function showJointArchive(history) {
     page = restore.page;
     render(restore);
   };
-  filter.onchange = day.onchange = () => { page = 0; render(); };
+  filter.onchange = day.onchange = product.onchange = () => { page = 0; render(); };
   prev.onclick = () => { if (!prev.disabled) { page--; render(); } };
   next.onclick = () => { if (!next.disabled) { page++; render(); } };
   render();
