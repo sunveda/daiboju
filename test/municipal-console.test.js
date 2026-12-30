@@ -4391,6 +4391,15 @@ test('shared times span pages without counting omissions or dropping full trace 
   assert.equal(rows()[0].children[0].textContent, stamp);
   assert.equal(get('joint-list').start, 1);
   assert.equal(jumps()[0].textContent, 'Jump to landslide issuance #1');
+  assert.equal(jumps().at(-2).textContent, 'Show only changes and cancellations');
+  jumps().at(-2).onclick();
+  assert.equal(summary(), full + 'Showing only changes and cancellations. Counts cover the full trace.\nIssue times 1–1 of 1');
+  assert.equal(rows()[0].focused, true);
+  assert.equal(jumps().at(-2).textContent, 'Show only shared times');
+  jumps().at(-2).onclick();
+  assert.equal(summary(), full + 'Showing only shared times. Counts cover the full trace.\nIssue times 1–8 of 9');
+  assert.equal(rows()[0].focused, true);
+  assert.equal(rows()[0].children[0].textContent, stamp);
   jumps()[1].onclick();
   assert.equal(rows().length, 1);
   assert.equal(rows()[0].focused, true);
