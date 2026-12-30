@@ -138,6 +138,7 @@
       <option value="omissions">Area omitted</option>
       <option value="linked">Updates with a saved issuance</option>
       <option value="unlinked">Updates without a linked issuance</option>
+      <option value="boundaries">Reports explaining missing links</option>
     </select>
     <button type="button" class="btn ghost" id="joint-back" hidden>Back to issue times</button>
     <p id="joint-count" role="status"></p>
@@ -483,10 +484,10 @@ const { scenarios, bulletins = {}, municipalTimelines = {}, forecastAreas = {}, 
   return { scenarios: {} };
 });
 function showJointArchive(history) {
-  let origins;
+  let origins, gaps;
   $('joint-archive').hidden = false;
   try {
-    origins = checkJointHistory(history);
+    ({ origins, gaps } = checkJointHistory(history));
   } catch {
     $('joint-summary').textContent = 'Inconsistent archive. Recheck the saved reports before comparing them.';
     $('joint-filter').disabled = $('joint-prev').disabled = $('joint-next').disabled = true;
@@ -506,8 +507,11 @@ function showJointArchive(history) {
   let page = 0;
   const back = $('joint-back');
   let sequence = null;
+  const boundaries = new Set(Array.from(gaps.values(), gap => gap.bulletin));
   const breaks = {
-    no_linked_issuance: 'No linked issuance in this window',
+    no_initial_issuance: 'No initial issuance in this window',
+    after_cancellation: 'After cancellation',
+    no_warning: 'After an explicit no-warning report',
     area_omitted: 'Link interrupted by an area omission',
     unknown_previous_level: 'Cannot compare previous levels',
     previous_level_mismatch: 'Previous level differs from the saved level',
@@ -526,7 +530,12 @@ function showJointArchive(history) {
         const origin = origins.get(b);
         details.push('Linked to #' + origin.position + ' at ' +
           origin.issuedAt.slice(0, -6).replace('T', ' ') + ' JST');
-      } else if (breaks[b.link]) details.push(breaks[b.link]);
+      } else if (gaps.has(b)) {
+        const gap = gaps.get(b);
+        details.push('No linked issuance', breaks[gap.reason] + ' · see #' + gap.bulletin.position +
+          ' at ' + gap.issuedAt.slice(0, -6).replace('T', ' ') + ' JST');
+      }
+      if (boundaries.has(b)) details.push('Explains a missing link');
     }
     if (part.unlistedReports) details.push('Reports omitting this area · ' + part.unlistedReports);
     return details.join(' · ');
@@ -542,7 +551,8 @@ function showJointArchive(history) {
       if (filter.value === 'changes') return hazards.some(key => row[key]?.bulletin?.reportedChange);
       if (filter.value === 'omissions') return hazards.some(key => row[key]?.unlistedReports);
       if (filter.value === 'linked') return hazards.some(key => row[key]?.bulletin?.link === 'linked');
-      if (filter.value === 'unlinked') return hazards.some(key => breaks[row[key]?.bulletin?.link]);
+      if (filter.value === 'unlinked') return hazards.some(key => gaps.has(row[key]?.bulletin));
+      if (filter.value === 'boundaries') return hazards.some(key => boundaries.has(row[key]?.bulletin));
       return true;
     });
     const offset = page * limit;

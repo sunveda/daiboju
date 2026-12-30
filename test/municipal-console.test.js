@@ -3834,3 +3834,46 @@ test('paging one product never collects matching IDs or simultaneous reports fro
   assert.ok(rows()[1].children[2].child.focused);
   assert.equal(get('joint-list').start, 9);
 });
+
+test('the first gap persists through an unresolved cancellation, which starts the next gap', async () => {
+  const h = pairedArchive();
+  const b = h.timeline.map(row => row.rain.bulletin);
+  Object.assign(b[2], { status: '解除', level: null, reportedChange: 'cancellation' });
+  Object.assign(b[5], { status: '発表警報・注意報はなし', previousLevel: null, level: null, link: 'no_warning' });
+  Object.assign(b[7], { status: '発表', issuanceId: 'r7', link: 'issuance' });
+  Object.assign(b[8], { previousLevel: 4, reportedChange: 'downgrade', link: 'previous_level_mismatch' });
+  const { get, calls } = await mountConsole({ scenarios: {}, jointHistory: h });
+  const before = [...calls];
+  const filter = get('joint-filter');
+  const rows = () => get('joint-list').items;
+  const rain = i => rows()[i].children[1].textContent;
+  assert.match(rain(2), /cancellation.*No initial issuance.*see #1 at 2026-11-27 10:00:00 JST/);
+  assert.match(rain(4), /After cancellation.*see #3 at 2026-11-27 10:02:00 JST/);
+  assert.match(rain(6), /After an explicit no-warning report.*see #6/);
+  assert.doesNotMatch(rain(7), /missing link|No linked issuance/);
+  get('joint-next').onclick();
+  assert.match(rain(1), /Previous level differs.*see #9/);
+  assert.match(rows()[1].children[2].textContent, /No initial issuance.*see #1 at 2026-11-27 10:09:00 JST/);
+  filter.value = 'boundaries';
+  filter.onchange();
+  assert.equal(get('joint-prev').disabled, true);
+  assert.deepEqual(Array.from(rows(), item => item.children[0].textContent.slice(11, 16)),
+    ['10:00', '10:02', '10:05', '10:08', '10:09']);
+  assert.doesNotMatch(rain(4), /Explains a missing link/);
+  assert.match(rows()[4].children[2].textContent, /Explains a missing link/);
+  assert.deepEqual(calls, before);
+});
+
+test('linked cancellations explain later gaps without becoming unresolved themselves', async () => {
+  const { get } = await mountConsole({ scenarios: {}, jointHistory: linkedArchive() });
+  const filter = get('joint-filter');
+  filter.value = 'boundaries';
+  filter.onchange();
+  const items = get('joint-list').items;
+  assert.equal(items.length, 3);
+  assert.match(items[0].children[1].textContent, /#3.*Linked to #1.*Explains a missing link/);
+  assert.match(items[1].children[1].textContent, /Cannot compare previous levels.*see #6/);
+  filter.value = 'unlinked';
+  filter.onchange();
+  assert.match(get('joint-list').items[0].children[1].textContent, /#4.*After cancellation.*see #3/);
+});
