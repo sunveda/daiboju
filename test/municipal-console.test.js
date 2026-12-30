@@ -3790,7 +3790,7 @@ test('a stopped sequence includes its issuance and cancellation across filters a
   filter.value = 'changes';
   filter.onchange();
   assert.equal(rows().length, 2);
-  assert.equal(rows()[1].children[2].children.length, 0);
+  assert.equal(rows()[1].children[2].child.textContent, 'Trace landslide gap · #1');
   rows()[0].children[1].child.onclick();
   assert.equal(filter.disabled, true);
   assert.ok(back.focused);
@@ -3888,6 +3888,58 @@ test('the first gap persists through an unresolved cancellation, which starts th
   assert.doesNotMatch(rain(4), /Explains a missing link/);
   assert.match(rows()[4].children[2].textContent, /Explains a missing link/);
   assert.deepEqual(calls, before);
+});
+
+test('a cancellation belongs to its own gap and only explains the next gap', async () => {
+  const h = pairedArchive();
+  Object.assign(h.timeline[2].rain.bulletin, { status: '解除', level: null, reportedChange: 'cancellation' });
+  Object.assign(h.timeline[5].rain.bulletin, { status: '発表警報・注意報はなし', previousLevel: null, level: null, link: 'no_warning' });
+  const { get, calls } = await mountConsole({ scenarios: {}, jointHistory: h });
+  const before = [...calls];
+  const filter = get('joint-filter');
+  const back = get('joint-back');
+  const rows = () => get('joint-list').items;
+  const summary = () => get('joint-count').textContent;
+  filter.value = 'unlinked';
+  filter.onchange();
+  rows()[2].children[1].child.onclick();
+  assert.match(summary(), /No initial issuance in this window · Unresolved reports 3/);
+  assert.equal(rows().length, 3);
+  assert.doesNotMatch(rows()[2].children[1].textContent, /Context only/);
+  back.onclick();
+  rows()[3].children[1].child.onclick();
+  assert.match(summary(), /After cancellation · Unresolved reports 2/);
+  assert.doesNotMatch(summary(), /Reported escalations|from issuance/);
+  assert.equal(rows().length, 3);
+  assert.match(rows()[0].children[1].textContent, /^Context only · Rain · #3/);
+  assert.match(rows()[2].children[1].textContent, /^Rain · #5/);
+  assert.ok(filter.disabled && back.focused);
+  back.onclick();
+  assert.ok(rows()[3].children[1].child.focused);
+  assert.equal(filter.value, 'unlinked');
+  rows()[5].children[1].child.onclick();
+  assert.match(summary(), /After an explicit no-warning report · Unresolved reports 4/);
+  assert.match(rows()[0].children[1].textContent, /^Context only · Rain · #6/);
+  assert.equal(rows().length, 5);
+  assert.deepEqual(calls, before);
+});
+
+test('a missing issuance can span pages and excludes a simultaneous gap in the other product', async () => {
+  const { get } = await mountConsole({ scenarios: {}, jointHistory: pairedArchive() });
+  const rows = () => get('joint-list').items;
+  get('joint-next').onclick();
+  rows()[1].children[1].child.onclick();
+  assert.equal(rows().length, 8);
+  assert.match(get('joint-count').textContent, /Unresolved reports 10/);
+  get('joint-next').onclick();
+  assert.equal(rows().length, 2);
+  assert.ok(rows().every(row => row.children.length === 2 && !row.children[1].children.length));
+  get('joint-back').onclick();
+  assert.equal(get('joint-list').start, 9);
+  assert.ok(rows()[1].children[1].child.focused);
+  rows()[1].children[2].child.onclick();
+  assert.equal(rows().length, 1);
+  assert.match(get('joint-count').textContent, /Landslide .*Unresolved reports 1\n/);
 });
 
 test('linked cancellations explain later gaps without becoming unresolved themselves', async () => {
