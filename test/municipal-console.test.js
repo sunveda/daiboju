@@ -724,6 +724,80 @@ test('checks exact changes bytes locally and ignores superseded reads and revise
   assert.ok(calls.every(method => method === 'GET'));
 });
 
+test('traced changes preserve boundaries and invalidate checks on omission-only revisions', async () => {
+  let blob;
+  const download = {
+    urls: { createObjectURL(value) { blob = value; return 'blob:local'; } },
+    link: { click() {} }, schedule() {},
+  };
+  const { get, calls, setQueue, setUnlisted, setRows, issued, updated, cancelled, refresh } =
+    await mountConsole(undefined, download);
+  const option = get('follow-include-trace'), picker = get('follow-change-file');
+  const result = get('follow-change-result');
+  const check = file => { picker.files = [file]; return picker.onchange(); };
+  const save = async () => {
+    get('follow-save-movements').onclick();
+    const text = await blob.text();
+    assert.doesNotMatch(text, /private|archivePath|followId/);
+    return JSON.parse(text);
+  };
+  const issue = { ...issued, previousLevel: 2, archivePath: 'private' };
+  const rise = { ...updated, previousLevel: 3 };
+  const stop = { ...cancelled, previousLevel: 4 };
+  const post = { ...rise, id: 'post', issuedAt: '2026-11-27T11:10:00Z' };
+  const clear = { id: 'clear', status: '発表警報・注意報はなし', issuedAt: '2026-11-27T11:20:00Z', level: null };
+  setRows([issue, rise, stop, post, clear, { ...post, id: 'next', issuedAt: '2026-11-27T11:30:00Z' }]);
+  setQueue({ omissionTimes: [] });
+  await refresh();
+  const original = await save();
+  const v1 = blob;
+  await check(v1);
+  assert.match(result.textContent, /Exact match/);
+  option.checked = true;
+  option.onchange();
+  assert.equal(result.textContent, '');
+  assert.equal(get('follow-save-note').textContent, '');
+  const traced = await save();
+  assert.equal(traced.version, 2);
+  assert.equal(download.link.download, 'daiboju-drill-changes-rain-4720900-v2.json');
+  assert.deepEqual(traced.changes.slice(0, 3), original.changes.slice(0, 3).map(change =>
+    ({ ...change, issuanceId: issued.id, issuancePosition: 1 })));
+  assert.deepEqual(traced.changes.slice(3).map(row => row.issuanceGap), [
+    { reason: 'after_cancellation', position: 3, bulletinId: stop.id },
+    { reason: 'no_warning', position: 5, bulletinId: clear.id },
+  ]);
+  await check(v1);
+  assert.match(result.textContent, /Different/);
+  await check(blob);
+  await refresh();
+  assert.match(result.textContent, /Exact match/);
+  setUnlisted(1);
+  setQueue({ omissionTimes: [{ issuedAt: '2026-11-27T19:15:00+09:00', count: 1 }] });
+  await refresh();
+  assert.equal(result.textContent, '');
+  const omitted = await save();
+  for (const row of omitted.changes.slice(1, 3)) {
+    assert.equal(row.issuanceId, null);
+    assert.deepEqual(row.issuanceGap, { reason: 'area_omitted', position: 2, bulletinId: rise.id });
+  }
+  setQueue({});
+  await refresh();
+  assert.equal((await save()).changes[2].issuanceGap.reason, 'incomplete_omission_evidence');
+  let finish;
+  const pending = check({ size: blob.size, arrayBuffer: () => new Promise(resolve => { finish = resolve; }) });
+  option.checked = false;
+  option.onchange();
+  finish(await blob.arrayBuffer());
+  await pending;
+  assert.equal(result.textContent, '');
+  await check(v1);
+  assert.match(result.textContent, /Exact match/);
+  setRows(null);
+  await refresh();
+  assert.equal(option.onchange, null);
+  assert.ok(calls.every(method => method === 'GET'));
+});
+
 test('exports only the current reported movements and checks previous levels against the full list', async () => {
   let blob, clicks = 0, cleanup, revoked;
   const download = {
