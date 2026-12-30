@@ -2821,3 +2821,65 @@ test('local archive read history survives failures, ignores pauses and clears at
   assert.equal(checks(), '');
   assert.deepEqual(calls, Array(7).fill('GET'));
 });
+
+test('inspect the last saved row and counts without crossing a trace gap or a cancellation', async () => {
+  const { get, select, calls, refresh, setRows, setQueue, issued, updated, cancelled } = await mountConsole();
+  setQueue({ pendingDownloads: 0, omissionTimes: [] });
+  const end = get('follow-sequence-end'), totals = get('follow-sequence-summary');
+  const rows = [
+    { ...issued, previousLevel: 2 },
+    { ...updated, previousLevel: 3 },
+    { ...updated, id: 'steady', issuedAt: '2026-11-27T10:35:00Z', previousLevel: 4 },
+    { ...updated, id: 'gap', issuedAt: '2026-11-27T10:45:00Z', previousLevel: 5 },
+    { ...cancelled, previousLevel: 4 },
+    { ...updated, id: 'after', issuedAt: '2026-11-27T11:05:00Z', previousLevel: 4 },
+  ];
+  setRows(rows);
+  await refresh();
+  const before = calls.length;
+  assert.equal(totals.hidden, true);
+  get('follow-rise').onclick();
+  assert.equal(totals.textContent, 'Saved bulletins 1–3 · 3 total. Reported increases 2 · decreases 0 · cancellations 0.');
+  assert.match(end.textContent, /sequence · 3$/);
+  const stale = end.onclick;
+  end.onclick();
+  assert.equal(select.value, 'steady');
+  assert.equal(end.hidden, true);
+  get('follow-return').onclick();
+  assert.equal(select.value, issued.id);
+  get('follow-interruption').onclick();
+  assert.match(totals.textContent, /4–5 · 2 total.*increases 0 · decreases 1 · cancellations 1/);
+  end.onclick();
+  assert.equal(select.value, cancelled.id);
+  get('follow-latest').onclick();
+  assert.match(totals.textContent, /6–6 · 1 total/);
+  assert.equal(calls.length, before);
+  setRows(null);
+  await refresh();
+  stale();
+  assert.equal(totals.textContent, '');
+  assert.equal(end.onclick, null);
+  assert.equal(select.value, '');
+});
+
+test('keep no-warning boundaries separate from earlier saved issuances and new issuances', async () => {
+  const { get, select, refresh, setRows, issued, updated } = await mountConsole();
+  const summary = get('follow-sequence-summary');
+  const rows = [issued,
+    { ...updated, id: 'none', status: '発表警報・注意報はなし', level: null },
+    { ...updated, issuedAt: '2026-11-27T10:35:00Z', previousLevel: 3 },
+    { ...issued, id: 'new', issuedAt: '2026-11-27T10:45:00Z' }];
+  setRows(rows);
+  await refresh();
+  select.value = 'none';
+  select.onchange();
+  assert.match(summary.textContent, /2–3 · 2 total.*increases 1/);
+  get('follow-sequence-end').onclick();
+  assert.equal(select.value, updated.id);
+  assert.match(get('follow-origin').textContent, /no warnings/);
+  const back = get('follow-return').onclick;
+  setRows(rows.slice(0, 2));
+  await refresh();
+  back();
+  assert.equal(summary.hidden, true);
+});
