@@ -115,7 +115,7 @@
   #joint-list li { padding: .7rem 0; border-top: 1px solid var(--line); }
   #joint-list div { margin-top: .3rem; }
   #joint-list .btn { display: block; max-width: 100%; margin-top: .4rem; }
-  #joint-file { max-width: 100%; min-width: 0; }
+  #joint-open-file, #joint-file { max-width: 100%; min-width: 0; }
   #joint-back[hidden], #joint-pairs[hidden], #joint-jumps[hidden], #joint-save[hidden] { display: none; }
   #joint-count:focus, #joint-list li:focus { outline: 2px solid currentColor; outline-offset: 2px; }
   #joint-pairs, #joint-jumps { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 14rem), 1fr)); }
@@ -160,6 +160,12 @@
     <div id="joint-dates" hidden>
       <label for="joint-day">Issue date (JST)</label>
       <select id="joint-day" autocomplete="off" aria-controls="joint-list"></select>
+    </div>
+    <div id="joint-open" hidden>
+      <label for="joint-open-file">Open a saved paired trace (JSON)</label>
+      <p class="small" id="joint-open-hint">Find an exact match across all filtered pages. The file stays on this device.</p>
+      <input type="file" id="joint-open-file" accept=".json,application/json" aria-describedby="joint-open-hint">
+      <p class="small" id="joint-open-result" role="status"></p>
     </div>
     <button type="button" class="btn ghost" id="joint-back" hidden>Back to issue times</button>
     <p id="joint-count" role="status" tabindex="-1"></p>
@@ -701,6 +707,53 @@ function showJointArchive(history) {
       currentWarningStatus: 'unknown', areaCode, start, end, through: pair.issuedAt, timeline };
     return new Blob([JSON.stringify(report, null, 2) + '\n'], { type: 'application/json' });
   }
+  function matchMessage(count) {
+    return 'Exact match · Issue times ' + count + ' · Current warning status unknown.';
+  }
+  function openPair(sourceRows) {
+    const picker = $('joint-open-file'), note = $('joint-open-result');
+    const available = !sequence && !product.value && sourceRows.some(row => exportSizes.has(row));
+    $('joint-open').hidden = !available;
+    picker.value = '';
+    note.textContent = '';
+    let read = 0;
+    picker.onchange = !available ? null : async function locate() {
+      if (picker.onchange !== locate) return;
+      const n = ++read;
+      const current = () => picker.onchange === locate && read === n;
+      const file = picker.files?.[0];
+      picker.value = '';
+      note.textContent = file ? 'Checking…' : '';
+      if (!file) return;
+      const mismatch = 'No exact match in these results. Check the archive dates and filters.';
+      try {
+        // Only use the header as a hint. Generate all report data from the verified archive.
+        const header = await file.slice(0, 512).text();
+        if (!current()) return;
+        const through = /"through": "([^"]{1,40})"/.exec(header)?.[1];
+        const index = sourceRows.findIndex(row => row.issuedAt === through && exportSizes.has(row));
+        if (index < 0) {
+          note.textContent = mismatch;
+          return;
+        }
+        const pair = sourceRows[index];
+        const times = timeline.filter(row => hazards.some(key => inPair(row, key, pair)));
+        const same = await sameFileBytes(file, pairBlob(pair, times));
+        if (!current()) return;
+        if (!same) {
+          note.textContent = mismatch;
+          return;
+        }
+        sequence = { pair, sourceRows, page: Math.floor(index / limit) };
+        page = 0;
+        render();
+        $('joint-result').textContent = matchMessage(times.length);
+        $('joint-count').focus();
+      } catch {
+        if (current()) note.textContent = 'Could not read this file.';
+      }
+    };
+  }
   function pairDownload(pair, times) {
     const picker = $('joint-file'), result = $('joint-result');
     $('joint-check').hidden = !pair;
@@ -718,7 +771,7 @@ function showJointArchive(history) {
       let message;
       try {
         message = await sameFileBytes(file, pairBlob(pair, times))
-          ? 'Exact match · Issue times ' + times.length + ' · Current warning status unknown.'
+          ? matchMessage(times.length)
           : 'Does not match this paired trace.';
       } catch {
         message = 'Could not read this file.';
@@ -931,6 +984,7 @@ function showJointArchive(history) {
       (sequence?.origin ? '\n' + sequenceSummary(matches, sequence.key) : '');
     prev.disabled = !page;
     next.disabled = offset + limit >= matches.length;
+    openPair(matches);
     pairNavigation();
     pairDownload(sequence?.pair, times);
     // All filters preserve trace order. Offer a switch only if the rows would change.
