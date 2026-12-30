@@ -573,7 +573,7 @@ Use **Show only shared times** to see the three times with reports from both sel
 
 Choose **Show only changes and cancellations** to see issue times when either selected sequence records an escalation, downgrade or cancellation. A simultaneous continuation stays beside the changed report for context. A change in another issuance cannot add a time. Nago’s 13:47 trace has four such times, including the two changes at 13:47 on one row. This option appears only when it would show a nonempty subset. Choose **Show all trace times** to return before switching views. Totals, downloads and file checks still cover the full trace.
 
-In either narrowed view, choose **Show in full trace** beside an issue time to see the surrounding reports. This opens the page containing that time and focuses its row. The original pair, cutoff and return to the filtered archive stay the same.
+In either narrowed view, choose **Show in full trace** beside an issue time to see the surrounding reports. This opens the page containing that time and focuses its row. After inspecting other pages, choose **Return to shared times** or **Return to changes and cancellations** with that timestamp to focus the same row on its original filtered page. Choosing a new view clears the return point. The original pair, cutoff and return to the filtered archive stay the same.
 
 Choose **Download full paired trace (JSON)** to save both histories locally. The file covers all pages from each product’s own issuance through the selected pair, even while viewing only shared times. For Nago at 13:47 JST the file contains eleven issue times. No data is sent. **Back to issue times** closes the download control.
 

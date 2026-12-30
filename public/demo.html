@@ -751,7 +751,7 @@ function showJointArchive(history) {
         jump('Jump to ' + key + ' issuance #' + origin.position, start);
       }
       jump(bothChanged(sequence.pair) ? 'Jump to both changes' : 'Jump to selected reports', sequence.pair);
-      function switchView(label, view) {
+      function switchView(label, view, resume) {
         const toggle = document.createElement('button');
         toggle.type = 'button';
         toggle.className = 'btn ghost';
@@ -759,8 +759,9 @@ function showJointArchive(history) {
         toggle.setAttribute('aria-controls', 'joint-list');
         toggle.onclick = () => {
           sequence.view = view;
-          page = 0;
-          render(null, null, true);
+          sequence.resume = null;
+          page = resume?.page ?? 0;
+          render(null, resume?.row, !resume);
         };
         buttons.push(toggle);
       }
@@ -768,6 +769,12 @@ function showJointArchive(history) {
       else {
         if (canShowChanges) switchView('Show only changes and cancellations', 'changes');
         if (canShare) switchView('Show only shared times', 'shared');
+        const resume = sequence.resume;
+        if (resume) {
+          const name = resume.view === 'changes' ? 'changes and cancellations' : 'shared times';
+          const stamp = resume.row.issuedAt.slice(0, -6).replace('T', ' ') + ' JST';
+          switchView('Return to ' + name + ' · ' + stamp, resume.view, resume);
+        }
       }
     } else if (sequence && matches.length > 1) {
       const { key, bulletin } = sequence;
@@ -927,6 +934,7 @@ function showJointArchive(history) {
         context.setAttribute('aria-controls', 'joint-list');
         context.onclick = () => {
           // The narrowed rows keep their identity in the bounded pair.
+          sequence.resume = { view: sequence.view, row, page };
           page = Math.floor(times.indexOf(row) / limit);
           sequence.view = null;
           render(null, row);
