@@ -585,6 +585,14 @@ For example, select **Both list the area** in Nago. At 05:51 JST neither selecte
 
 Use **Check a paired trace (JSON)** in the paired drill to compare a saved file byte for byte with the full download for the selected pair, even when only shared times are visible. The browser keeps the file local and clears the result on a view change. An exact match confirms only the saved reports through that issue time. Current warning status remains unknown.
 
+To find the available export times in an archive, run this read-only command.
+
+```sh
+python3 scripts/archive_jma.py drill-timeline .jma-replay/bulletins.sqlite 4720900 2026-11-27 2026-11-28 --list-pairs
+```
+
+The `pairs` array lists exact JST issue times (`through`) in chronological order with each product's one-based position in the selected window (`rainPosition` and `landslidePosition`). Both reports must occur at the same time and each must link to its own issuance. Use the same archive, area, dates and `through` for export or verification. An empty array means there are no exportable pairs in this window. This drill cannot establish current warning status.
+
 To save the same full trace offline without opening the console, use **--export-pair** with the exact JST timestamp and a new file name.
 
 ~~~sh
