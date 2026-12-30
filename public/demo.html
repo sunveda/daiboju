@@ -79,6 +79,11 @@
   #wind-comparison label { margin-top: .75rem; }
   #wind-comparison label:has(input) { display: flex; align-items: baseline; gap: .4rem; }
   #wind-counts { margin-top: .5rem; }
+  #wind-days { margin: 1rem 0; }
+  #wind-day-list { padding: 0; list-style: none; margin: 0; }
+  #wind-day-list li { padding-block: .65rem; border-top: 1px solid var(--line); }
+  #wind-day-list button { min-height: 44px; max-width: 100%; white-space: normal; }
+  #wind-day-list p { margin: .3rem 0 0; font-variant-numeric: tabular-nums; }
   #wind-save { max-width: 100%; white-space: normal; }
   #wind-save-note:empty, #wind-check-note:empty { display: none; }
   #wind-file { box-sizing: border-box; max-width: 100%; }
@@ -324,6 +329,11 @@
       <h3>Changes from the earlier saved bulletin</h3>
       <p id="wind-baseline" class="small muted"></p>
       <p id="wind-origin" hidden><a id="wind-link" target="_blank" rel="noopener noreferrer">Open earlier JMA bulletin (XML)</a></p>
+      <details id="wind-days">
+        <summary>Changes by day (JST)</summary>
+        <p class="small muted">All shared periods before filtering, grouped by start date. The first and last days may be partial. Choose a date to inspect its periods with your current filters.</p>
+        <ul id="wind-day-list"></ul>
+      </details>
       <label for="wind-day">Comparison start date (JST)</label>
       <select id="wind-day" aria-controls="wind-changes wind-counts"></select>
       <label for="wind-minimum">Minimum change (percentage points)</label>
@@ -2177,6 +2187,8 @@ function clearResults() {
   $('wind-baseline').textContent = '';
   $('bulletin-detail').textContent = '';
   $('wind-comparison').hidden = true;
+  $('wind-days').open = false;
+  $('wind-day-list').replaceChildren();
   $('wind-day').onchange = null;
   $('wind-day').replaceChildren();
   $('wind-save').disabled = true;
@@ -2558,6 +2570,12 @@ function showWindChanges(earlier, selected) {
   }
   $('wind-baseline').textContent = `Earlier bulletin ${earlier.serial} · ${formatJst(earlier.issuedAt)} JST. Saved history may have gaps.`;
   const dates = new Set(shared.map(period => period.day));
+  function summarizePeriods(periods) {
+    const changed = periods.filter(period => period.delta !== 0);
+    const higher = changed.filter(period => period.delta > 0).length;
+    const peak = Math.max(0, ...changed.map(period => Math.abs(period.delta)));
+    return {changed, higher, peak};
+  }
   const filter = $('wind-day');
   const include = $('wind-unchanged');
   const minimum = $('wind-minimum');
@@ -2572,9 +2590,7 @@ function showWindChanges(earlier, selected) {
     save.onclick = null;
     note.textContent = '';
     const periods = shared.filter(period => !filter.value || period.day === filter.value);
-    const changed = periods.filter(period => period.delta !== 0);
-    const higher = changed.filter(period => period.delta > 0).length;
-    const peak = Math.max(0, ...changed.map(period => Math.abs(period.delta)));
+    const {changed, higher, peak} = summarizePeriods(periods);
     const raw = minimum.value || '';
     const threshold = Number(raw);
     const invalid = minimum.validity?.badInput ||
@@ -2665,6 +2681,27 @@ function showWindChanges(earlier, selected) {
       }
     };
   }
+  $('wind-day-list').replaceChildren(...Array.from(dates, day => {
+    const periods = shared.filter(period => period.day === day);
+    const {changed, higher, peak} = summarizePeriods(periods);
+    const item = document.createElement('li');
+    const choose = Object.assign(document.createElement('button'), {
+      type:'button', className:'btn ghost', textContent:day,
+    });
+    choose.onclick = () => {
+      if (filter.onchange !== showComparison) return;
+      filter.value = day;
+      showComparison();
+      filter.focus();
+    };
+    const counts = changed.length + ' of ' + periods.length + ' changed · ' + higher + ' higher · ' +
+      (changed.length - higher) + ' lower · ' + (periods.length - changed.length) + ' unchanged';
+    const difference = peak ? '. Largest difference: ' + peak + ' percentage point' + (peak === 1 ? '' : 's') : '';
+    item.append(choose, Object.assign(document.createElement('p'), {
+      className:'small', textContent:counts + difference + '.',
+    }));
+    return item;
+  }));
   minimum.oninput = showComparison;
   filter.onchange = include.onchange = largest.onchange = showComparison;
   showComparison();

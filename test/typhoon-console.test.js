@@ -706,6 +706,55 @@ test('exports only visible paired wind periods and retires stale downloads', asy
   assert.equal(lastRequest(),request);
 });
 
+test('summarizes all shared starts by JST day and jumps to a filtered date without a replay', async () => {
+  const {select, get, compare, downloads, lastRequest} = await openConsole([previous,current]);
+  select.value = current.source;
+  select.onchange();
+  const early = forecast(previous, '2020-12-31T18:00:00+09:00', [100,0,10,3,...Array(36).fill(5)]);
+  const late = forecast(current, '2020-12-31T12:00:00Z', [10,0,4,...Array(35).fill(5),4,100]);
+  await compare(late,early);
+  const request = lastRequest();
+  const groups = get('wind-day-list').children, day = get('wind-day');
+  day.focus = () => {day.focused=true;};
+  assert.equal(groups.length,6);
+  const labels = groups.map(item=>item.children[1].textContent);
+  assert.match(groups[0].children[0].textContent,/31 Dec 2020/);
+  assert.match(labels[0],/^1 of 1 changed · 1 higher · 0 lower · 0 unchanged. Largest difference: 10 percentage points/);
+  assert.match(labels[1],/^2 of 8 changed · 1 higher · 1 lower · 6 unchanged. Largest difference: 10 percentage points/);
+  assert.equal(labels[2],'0 of 8 changed · 0 higher · 0 lower · 8 unchanged.');
+  assert.match(labels.at(-1),/^1 of 6 changed · 0 higher · 1 lower · 5 unchanged. Largest difference: 1 percentage point\./);
+  const min = get('wind-minimum');
+  min.value = '10';
+  min.oninput();
+  get('wind-save').onclick();
+  get('wind-file').files = [downloads[0].file];
+  await get('wind-file').onchange();
+  assert.match(get('wind-check-note').textContent,/Exact match/);
+  const jump = groups[1].children[0].onclick;
+  jump();
+  assert.equal(day.value,day.children[2].value);
+  assert.equal(day.focused,true);
+  assert.equal(min.value,'10');
+  assert.equal(get('wind-differences').children.length,1);
+  assert.equal(get('wind-check-note').textContent,'');
+  get('wind-save').onclick();
+  const saved = JSON.parse(await downloads[1].file.text());
+  assert.equal(saved.filters.dateJst,'2021-01-01');
+  assert.equal(saved.periods[0].changePoints,-10);
+  groups[2].children[0].onclick();
+  assert.equal(get('wind-save').disabled,true);
+  assert.deepEqual(groups.map(item=>item.children[1].textContent),labels);
+  get('wind-days').open=true;
+  select.onchange();
+  assert.equal(get('wind-days').open,false);
+  assert.equal(get('wind-day-list').children.length,0);
+  day.focused=false;
+  jump();
+  assert.equal(day.focused,false);
+  assert.equal(get('wind-save').disabled,true);
+  assert.equal(lastRequest(),request);
+});
+
 test('checks only the current wind export bytes locally and ignores superseded file reads', async () => {
   const {select, get, compare, downloads, lastRequest} = await openConsole([previous,current]);
   select.value = current.source;
