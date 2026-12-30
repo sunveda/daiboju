@@ -222,7 +222,10 @@
           <div id="follow-days" hidden>
             <label for="follow-day">Saved issue date (JST)</label>
             <select id="follow-day"></select>
+            <p id="follow-day-summary" class="small" role="status" hidden></p>
             <button id="follow-first" type="button" class="btn ghost" disabled>Select first bulletin on date</button>
+            <button id="follow-last" type="button" class="btn ghost" hidden>Select last bulletin on date</button>
+            <button id="follow-day-change" type="button" class="btn ghost" hidden>Next reported change on date</button>
           </div>
           <details class="source-checksums small">
             <summary>Reopen a downloaded comparison</summary>
@@ -629,7 +632,48 @@ function showSavedDays(rows = []) {
     for (const [key, count] of counts) day.add(new Option(key + ' · ' + count + ' saved', key));
     day.value = counts.has(previous) ? previous : '';
   }
-  $('follow-first').disabled = !multi || !day.value;
+  showDayPlan(rows);
+}
+
+// Use the current archive and its original positions. Never infer a change
+// across a gap or treat the last saved entry as the end of an alert.
+function dayPlan(rows) {
+  const date = $('follow-day').value;
+  if (!date || followExpired || $('follow-days').hidden) return;
+  const first = rows.findIndex(row => issueDay(row) === date);
+  if (first < 0) return;
+  const counts = { escalation: 0, downgrade: 0, cancellation: 0 };
+  const changes = [];
+  let end = first;
+  while (end < rows.length && issueDay(rows[end]) === date) {
+    const type = reportedChange(rows[end]);
+    if (type) {
+      counts[type]++;
+      changes.push(end);
+    }
+    end++;
+  }
+  return { first, last: end - 1, counts, changes };
+}
+
+function showDayPlan(rows) {
+  const plan = dayPlan(rows);
+  $('follow-first').disabled = !plan;
+  $('follow-last').hidden = !plan || plan.first === plan.last;
+  $('follow-day-change').hidden = !plan?.changes.length;
+  const note = $('follow-day-summary');
+  note.hidden = !plan;
+  if (!plan) {
+    note.textContent = '';
+    return;
+  }
+  const { first, last, counts } = plan;
+  const span = first === last ? 'Saved bulletin ' + (first + 1) :
+    'Saved bulletins ' + (first + 1) + '–' + (last + 1);
+  note.textContent = span + ' · ' + exactJst(rows[first].issuedAt) +
+    (last === first ? '' : ' to ' + exactJst(rows[last].issuedAt)) +
+    '. Reported increases ' + counts.escalation + ' · decreases ' + counts.downgrade +
+    ' · cancellations ' + counts.cancellation + '. Saved records only.';
 }
 function compareSavedLevel(earlier, reported) {
   return Number.isInteger(earlier) && Number.isInteger(reported)
@@ -2032,16 +2076,21 @@ if (municipalFollow) {
     result.textContent = extras ? match + ' Extra fields were ignored.' : match;
   };
   const day = $('follow-day');
-  const first = $('follow-first');
-  day.onchange = () => { first.disabled = followExpired || $('follow-days').hidden || !day.value; };
-  first.onclick = () => {
-    if (followExpired || $('follow-days').hidden || first.disabled) return;
-    // Late additions can move the first bulletin even when the date remains.
-    const index = displayed.findIndex(row => issueDay(row) === day.value) + 1;
-    if (!index) return;
-    if (select.selectedIndex === index) select.focus();
-    else selectSaved(index);
-  };
+  day.onchange = () => showDayPlan(displayed);
+  function chooseOnDay(which) {
+    // Late additions can move either endpoint even when the date remains.
+    const plan = dayPlan(displayed);
+    if (!plan) return;
+    const index = which === 'change'
+      ? plan.changes.find(i => i > select.selectedIndex - 1) ?? plan.changes[0]
+      : plan[which];
+    if (index === undefined || (which === 'last' && plan.first === plan.last)) return;
+    if (select.selectedIndex === index + 1) select.focus();
+    else selectSaved(index + 1);
+  }
+  $('follow-first').onclick = () => chooseOnDay('first');
+  $('follow-last').onclick = () => chooseOnDay('last');
+  $('follow-day-change').onclick = () => chooseOnDay('change');
   previousButton.onclick = () => selectSaved(select.selectedIndex - 1);
   nextButton.onclick = () => {
     if (select.selectedIndex > 0) selectSaved(select.selectedIndex + 1);

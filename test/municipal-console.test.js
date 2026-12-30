@@ -2121,7 +2121,12 @@ test('archive failure and expiry retire saved date shortcuts', async () => {
     await refresh();
     assert.equal(day.options.length, 0);
     assert.equal(get('follow-days').hidden, true);
+    assert.equal(get('follow-day-summary').textContent, '');
+    assert.equal(get('follow-last').hidden, true);
+    assert.equal(get('follow-day-change').hidden, true);
     get('follow-first').onclick();
+    get('follow-last').onclick();
+    get('follow-day-change').onclick();
     assert.equal(select.value, '');
   }
   assert.deepEqual(calls, Array(6).fill('GET'));
@@ -3449,4 +3454,63 @@ test('an omission invalidates expanded and unopened intermediate shortcuts witho
   late.open = true;
   late.ontoggle();
   assert.equal(late.children.length, 1);
+});
+
+test('inspect JST day endpoints and cycle only explicit changes inside that day', async () => {
+  const { get, calls, select, issued, updated, cancelled, setRows, refresh } = await mountConsole();
+  const day = get('follow-day'), note = get('follow-day-summary');
+  const last = get('follow-last'), next = get('follow-day-change');
+  const rise = { ...updated, id: 'rise', issuedAt: '2026-11-27T15:00:00Z', previousLevel: 3 };
+  const fall = { ...updated, id: 'fall', issuedAt: '2026-11-28T00:00:00.000001+09:00', previousLevel: 4, level: 3 };
+  const end = { ...cancelled, issuedAt: '2026-11-28T02:00:00Z' };
+  setRows([issued, updated, rise, fall]);
+  await refresh();
+  day.value = '2026-11-27';
+  day.onchange();
+  // An adjacent level difference without a reported previous level is not a change.
+  assert.match(note.textContent, /Saved bulletins 1–2.*Reported increases 0 · decreases 0 · cancellations 0/);
+  assert.equal(next.hidden, true);
+  last.onclick();
+  assert.equal(select.value, 'update');
+  get('s1').textContent = 'existing preview';
+  day.value = '2026-11-28';
+  day.onchange();
+  assert.equal(select.value, 'update');
+  assert.equal(get('s1').textContent, 'existing preview');
+  assert.match(note.textContent, /3–4 · 2026-11-28 00:00:00 JST to 2026-11-28 00:00:00\.000001 JST/);
+  assert.match(note.textContent, /increases 1 · decreases 1 · cancellations 0/);
+  assert.equal(next.hidden, false);
+  next.onclick();
+  assert.equal(select.value, 'rise');
+  assert.equal(get('s1').textContent, '');
+  setRows([issued, updated, rise, fall, end]);
+  await refresh();
+  assert.match(note.textContent, /3–5.*cancellations 1/);
+  for (const id of ['fall', 'b', 'rise']) {
+    next.onclick();
+    assert.equal(select.value, id);
+  }
+  last.onclick();
+  assert.equal(select.value, 'b');
+  get('s1').textContent = 'same bulletin';
+  select.focused = false;
+  last.onclick();
+  assert.equal(select.focused, true);
+  assert.equal(get('s1').textContent, 'same bulletin');
+  setRows([issued, end]);
+  await refresh();
+  assert.match(note.textContent, /Saved bulletin 2 · .*cancellations 1/);
+  assert.equal(last.hidden, true);
+  get('follow-previous').onclick();
+  last.onclick();
+  assert.equal(select.value, 'a');
+  next.onclick();
+  assert.equal(select.value, 'b');
+  day.value = '';
+  day.onchange();
+  assert.equal(note.textContent, '');
+  assert.equal(note.hidden, true);
+  assert.equal(next.hidden, true);
+  // Initial configuration and timeline, followed by three explicit refreshes.
+  assert.deepEqual(calls, Array(5).fill('GET'));
 });
