@@ -3300,7 +3300,9 @@ test('rebuild sequence boundaries on omission changes alone and clear detached c
   setRows(rows);
   setQueue({ omissionTimes: [] });
   await refresh();
-  const old = list.items[0].child.onclick;
+  const last = list.items[0].children.find(node => node.tag === 'button' && node.textContent.startsWith('Last ·'));
+  assert.match(last.textContent, /^Last · bulletin 3/);
+  const old = last.onclick;
   assert.equal(list.items.length, 1);
   setUnlisted(1);
   await refresh();
@@ -3378,4 +3380,73 @@ test('a single bulletin offers one action and stale final shortcuts cannot cross
   }
   list.items[1].children[1].onclick();
   assert.equal(select.value, 'update');
+});
+
+test('expand intermediate reports once in order without inferring changes or replaying them', async () => {
+  const { get, calls, select, issued, updated, cancelled, setRows, setQueue, refresh } = await mountConsole();
+  const list = get('follow-sequence-list');
+  setQueue({ omissionTimes: [] });
+  setRows([issued,
+    { ...updated, previousLevel: 3, issuedAt: '2026-11-27T10:15:00.123456Z' },
+    { ...updated, id: 'same', previousLevel: 4 },
+    { ...updated, id: 'lower', issuedAt: '2026-11-27T10:45:00Z', level: 3, previousLevel: 4 },
+    { ...cancelled, previousLevel: 3 }]);
+  await refresh();
+  const before = calls.length;
+  const middle = list.items[0].children[3];
+  assert.equal(middle.tag, 'details');
+  assert.equal(middle.children.length, 1);
+  assert.equal(middle.children[0].textContent, 'Between endpoints · 3 saved · bulletins 2–4');
+  middle.ontoggle();
+  assert.equal(middle.children.length, 1);
+  middle.open = true;
+  middle.ontoggle();
+  assert.equal(middle.ontoggle, null);
+  assert.equal(select.value, '');
+  assert.equal(middle.children.length, 4);
+  const [, up, same, down] = middle.children;
+  assert.match(up.textContent, /^Reported increase · bulletin 2\n2026-11-27 19:15:00\.123456 JST\n継続 · Level 4\nReported previous level 3$/);
+  assert.match(same.textContent, /^Saved update · bulletin 3/);
+  assert.match(down.textContent, /^Reported decrease · bulletin 4/);
+  for (const [button, id] of [[down, 'lower'], [same, 'same'], [up, 'update']]) {
+    button.onclick();
+    assert.equal(select.value, id);
+    assert.equal(select.focused, true);
+    assert.equal(get('follow-evidence').open, true);
+  }
+  assert.equal(calls.length, before);
+  await refresh();
+  assert.equal(list.items[0].children[3], middle);
+  assert.equal(middle.open, true);
+});
+
+test('an omission invalidates expanded and unopened intermediate shortcuts without moving the selection', async () => {
+  const { get, select, issued, updated, cancelled, setRows, setUnlisted, setQueue, refresh } = await mountConsole();
+  const list = get('follow-sequence-list');
+  setRows([issued, { ...updated, previousLevel: 3 }, { ...cancelled, previousLevel: 4 }]);
+  setQueue({ omissionTimes: [] });
+  await refresh();
+  const old = list.items[0].children[3];
+  assert.equal(old.children[0].textContent, 'Between endpoints · 1 saved · bulletin 2');
+  old.open = true;
+  old.ontoggle();
+  const detached = old.children[1];
+  const split = async () => {
+    setUnlisted(1);
+    setQueue({ omissionTimes: [{ issuedAt: '2026-11-27T19:15:00+09:00', count: 1 }] });
+    await refresh();
+    assert.equal(list.items.length, 2);
+    assert.ok(list.items.every(item => item.children.every(node => node.tag !== 'details')));
+  };
+  await split();
+  detached.onclick();
+  assert.equal(select.value, '');
+  setUnlisted(0);
+  setQueue({ omissionTimes: [] });
+  await refresh();
+  const late = list.items[0].children[3];
+  await split();
+  late.open = true;
+  late.ontoggle();
+  assert.equal(late.children.length, 1);
 });

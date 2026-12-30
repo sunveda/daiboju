@@ -216,7 +216,7 @@
           </details>
           <details class="source-checksums small" id="follow-sequences" hidden>
             <summary id="follow-sequence-count"></summary>
-            <p>Compare all saved groups, including those without changes. Select the first or last saved bulletin to inspect its evidence without replaying it. These are archive boundaries only.</p>
+            <p>Compare all saved groups, including those without changes. Select a saved bulletin to inspect its evidence without replaying it. Expand Between endpoints for intervening reports. These are archive boundaries only.</p>
             <ol id="follow-sequence-list"></ol>
           </details>
           <div id="follow-days" hidden>
@@ -694,13 +694,15 @@ function showSequenceList(rows = [], traces = [], choose) {
     if (seq.first !== index) continue;
     const first = rows[index];
     const item = document.createElement('li');
-    function endpoint(position, label) {
+    function shortcut(position, label, intermediate = false) {
       const row = rows[position];
       const button = document.createElement('button');
       button.type = 'button';
       button.className = 'btn ghost';
       button.textContent = label + ' · bulletin ' + (position + 1) + '\n' + exactJst(row.issuedAt) +
         '\n' + row.status + (Number.isInteger(row.level) ? ' · Level ' + row.level : '');
+      if (intermediate && Number.isInteger(row.previousLevel))
+        button.textContent += '\nReported previous level ' + row.previousLevel;
       button.onclick = () => {
         if (followExpired || version !== sequenceRevision) return;
         choose(position);
@@ -713,8 +715,28 @@ function showSequenceList(rows = [], traces = [], choose) {
     info.textContent = start + ' · Bulletins ' + (index + 1) + '–' + (seq.last + 1) +
       ' · Increases ' + seq.escalation + ' · Decreases ' + seq.downgrade +
       ' · Cancellations ' + seq.cancellation;
-    item.append(info, endpoint(index, seq.last === index ? 'Only' : 'First'));
-    if (seq.last !== index) item.append(endpoint(seq.last, 'Last'));
+    item.append(info, shortcut(index, seq.last === index ? 'Only' : 'First'));
+    if (seq.last !== index) item.append(shortcut(seq.last, 'Last'));
+    const between = seq.last - index - 1;
+    if (between > 0) {
+      const middle = document.createElement('details');
+      const summary = document.createElement('summary');
+      summary.textContent = 'Between endpoints · ' + between + ' saved · ' +
+        (between === 1 ? 'bulletin ' + (index + 2) : 'bulletins ' + (index + 2) + '–' + seq.last);
+      middle.append(summary);
+      // Leave long groups collapsed and avoid building a second full timeline on every poll.
+      middle.ontoggle = () => {
+        if (!middle.open || followExpired || version !== sequenceRevision) return;
+        middle.ontoggle = null;
+        for (let i = index + 1; i < seq.last; i++) {
+          const type = reportedChange(rows[i]);
+          const label = type === 'escalation' ? 'Reported increase' :
+            type === 'downgrade' ? 'Reported decrease' : 'Saved update';
+          middle.append(shortcut(i, label, true));
+        }
+      };
+      item.append(middle);
+    }
     items.push(item);
   }
   list.replaceChildren(...items);
