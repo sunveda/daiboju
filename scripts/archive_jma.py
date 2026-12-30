@@ -1061,6 +1061,32 @@ def issuance_gaps(trace):
             gap = {"reason": "after_cancellation", "position": position, "bulletinId": step["bulletinId"]}
 
 
+def municipal_sequences(rows, trace):
+    """Partition an existing history by its saved issuance or first unresolved boundary."""
+    if len(rows) != len(trace):
+        raise ValueError("Municipal trace is incomplete")
+    sequences = []
+    for index, (row, step, gap) in enumerate(zip(rows, trace, issuance_gaps(trace))):
+        if row["id"] != step["bulletinId"]:
+            raise ValueError("Municipal trace is out of order")
+        previous = sequences[-1] if sequences else None
+        if (previous is None or previous["issuanceId"] != step["issuanceId"]
+                or previous.get("issuanceGap") != gap):
+            sequence = {"firstPosition": index + 1, "firstBulletinId": row["id"],
+                        "issuanceId": step["issuanceId"],
+                        "reportedChanges": {"escalation": 0, "downgrade": 0, "cancellation": 0}}
+            if gap is not None:
+                sequence["issuanceGap"] = gap
+            sequences.append(sequence)
+        current = sequences[-1]
+        first = current["firstPosition"] - 1
+        current.update(lastPosition=index + 1, lastBulletinId=row["id"], bulletinCount=index - first + 1,
+                       observedSpanSeconds=(bulletin_instant(row) - bulletin_instant(rows[first])).total_seconds())
+        if step["reportedChange"] is not None:
+            current["reportedChanges"][step["reportedChange"]] += 1
+    return sequences
+
+
 def find_drill_changes(snapshot, wanted, *, with_previous=False, trace_updates=False, issuance=None,
                        match_from=None, with_issuance=False, issuance_id=None):
     """Keep the same municipality groups, report identities and product queue snapshot."""
@@ -1298,6 +1324,8 @@ def main():
         if command == "drill-history":
             drill.add_argument("--trace-updates", action="store_true",
                                help="trace saved updates and cancellations to a municipal issuance, including omission times")
+            drill.add_argument("--sequence-summary", action="store_true",
+                               help="group the update trace by saved issuance or gap and count reported changes")
             drill.add_argument("--omission-times", action="store_true",
                                help="group saved reports omitting this municipality by issue time in JST")
             drill.add_argument("--allow-empty", action="store_true", help="return an empty timeline while awaiting a matching saved bulletin")
@@ -1465,13 +1493,16 @@ def main():
                 print(json.dumps({"reports": reports, "pendingDownloadsByProduct": pending}, ensure_ascii=False, indent=2))
                 return 0
             if args.command in ("drill-history", "drill-areas"):
-                trace_history = args.command == "drill-history" and (args.trace_updates or args.with_issuance)
+                trace_history = args.command == "drill-history" and (
+                    args.trace_updates or args.with_issuance or args.sequence_summary)
                 result = drill_history(db, args.hazard, getattr(args, "area_code", None), args.start, args.end or args.start,
                                        allow_empty=getattr(args, "allow_empty", False),
                                        omission_times=args.command == "drill-history" and
                                        (args.omission_times or trace_history))
                 if trace_history:
                     result["updateTrace"] = trace_municipal_updates(result, with_issuance=args.with_issuance)
+                    if args.sequence_summary:
+                        result["updateSequences"] = municipal_sequences(result["bulletins"], result["updateTrace"])
                 if args.command == "drill-areas" and args.find_change:
                     result = find_drill_changes(result, args.find_change, with_previous=args.with_previous,
                                                 trace_updates=args.trace_updates, issuance=args.issuance,

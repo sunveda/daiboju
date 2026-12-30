@@ -12,7 +12,7 @@ from datetime import date
 from pathlib import Path
 
 from archive_jma import (BASE, FEEDS, capture, drill_history, find_drill_changes, find_previous_mismatches, open_archive,
-                         trace_municipal_updates, weather_queue_snapshot)
+                         municipal_sequences, trace_municipal_updates, weather_queue_snapshot)
 from build_jma_rain_drill import PRODUCTS
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -67,6 +67,29 @@ class ArchiveDrillTests(unittest.TestCase):
             self.assertEqual(trace[4]["reportedChange"], "cancellation")
         self.assertEqual(trace_municipal_updates({"bulletins": [], "omissionTimes": []}), [])
 
+
+    def test_sequence_summary_keeps_the_first_gap_and_splits_after_cancellation(self):
+        statuses = ["発表", "継続", "継続", "解除", "継続", "発表", "発表"]
+        rows = [{"id": str(i), "issuedAt": f"2026-11-27T0{i}:00:00+09:00", "status": status,
+                 "level": None if status == "解除" else 3, "previousLevel": 3}
+                for i, status in enumerate(statuses)]
+        rows[0].update(issuedAt="2026-11-26T15:00:00.500000Z", previousLevel=2)
+        snapshot = {"bulletins": rows, "omissionTimes": [{"issuedAt": rows[2]["issuedAt"], "count": 1}]}
+        trace = trace_municipal_updates(snapshot)
+        groups = municipal_sequences(rows, trace)
+        self.assertEqual(groups, municipal_sequences(rows, trace_municipal_updates(snapshot, with_issuance=True)))
+        self.assertEqual([(s["firstPosition"], s["lastPosition"], s["issuanceId"]) for s in groups],
+                         [(1, 2, "0"), (3, 4, None), (5, 5, None), (6, 6, "5"), (7, 7, "6")])
+        self.assertEqual(groups[0]["observedSpanSeconds"], 3599.5)
+        self.assertEqual(groups[0]["reportedChanges"], {"escalation": 1, "downgrade": 0, "cancellation": 0})
+        self.assertEqual(groups[1]["issuanceGap"], {"position": 3, "bulletinId": "2", "reason": "area_omitted"})
+        self.assertEqual(groups[1]["reportedChanges"]["cancellation"], 1)
+        self.assertEqual(groups[2]["issuanceGap"], {"position": 4, "bulletinId": "3", "reason": "after_cancellation"})
+        self.assertEqual(groups[2]["observedSpanSeconds"], 0)
+        self.assertEqual(municipal_sequences([], []), [])
+        for invalid in [trace[:-1], trace[::-1]]:
+            with self.assertRaises(ValueError):
+                municipal_sequences(rows, invalid)
 
     def test_change_search_counts_areas_and_never_infers_changes_from_adjacent_rows(self):
         rows = [
@@ -426,6 +449,24 @@ class ArchiveDrillTests(unittest.TestCase):
                 expanded = json.loads(subprocess.check_output([sys.executable, ROOT / "scripts/archive_jma.py",
                     "drill-history", "--with-issuance", path, hazard, CODE, DAY.isoformat(), "2026-11-28"]))
                 self.assertEqual(path.read_bytes(), original)
+                summarized = json.loads(subprocess.check_output([sys.executable, ROOT / "scripts/archive_jma.py",
+                    "drill-history", "--sequence-summary", path, hazard, CODE, DAY.isoformat(), "2026-11-28"]))
+                self.assertEqual(path.read_bytes(), original)
+                groups = summarized.pop("updateSequences")
+                self.assertEqual(summarized, traced)
+                cursor = 0
+                for group in groups:
+                    self.assertEqual(group["firstPosition"], cursor + 1)
+                    chunk = traced["updateTrace"][cursor:group["lastPosition"]]
+                    self.assertEqual(group["firstBulletinId"], chunk[0]["bulletinId"])
+                    self.assertEqual(group["lastBulletinId"], chunk[-1]["bulletinId"])
+                    self.assertEqual(group["bulletinCount"], len(chunk))
+                    self.assertEqual({row["issuanceId"] for row in chunk}, {group["issuanceId"]})
+                    for change, count in group["reportedChanges"].items():
+                        self.assertEqual(count, sum(row["reportedChange"] == change for row in chunk))
+                    cursor = group["lastPosition"]
+                self.assertEqual(cursor, len(result["bulletins"]))
+                self.assertEqual(groups[-1]["reportedChanges"]["cancellation"], 1)
                 for index, step in enumerate(expanded["updateTrace"]):
                     evidence = step.pop("issuanceEvidence")
                     if evidence is not None:
