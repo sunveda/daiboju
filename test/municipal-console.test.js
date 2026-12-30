@@ -4148,7 +4148,7 @@ test('paired trace uses two verified issuances, excludes unrelated reports and r
   assert.deepEqual(calls, original);
 });
 
-test('paired drill download includes the full bounded trace, omits unrelated fields and expires on return', async () => {
+function pairedDownloadArchive() {
   const h = linkedArchive();
   const first = h.timeline[8], last = h.timeline[9];
   first.landslide = { unlistedReports: 0, bulletin: {
@@ -4158,6 +4158,67 @@ test('paired drill download includes the full bounded trace, omits unrelated fie
   last.landslide.unlistedReports = 0;
   Object.assign(last.landslide.bulletin, { position: 2, link: 'linked', issuanceId: 'start' });
   Object.assign(h.products.landslide, { bulletinCount: 2, unlistedReports: 2 });
+  return h;
+}
+
+test('paired file check uses exact local bytes and ignores stale reads and other cutoffs', async () => {
+  let saved;
+  const download = {
+    urls: { createObjectURL(blob) { saved = blob; return 'blob:pair'; } },
+    link: { click() {} }, schedule() {},
+  };
+  const { get, calls } = await mountConsole({ scenarios: {}, jointHistory: pairedDownloadArchive() }, download);
+  const original = [...calls];
+  const panel = get('joint-check'), picker = get('joint-file'), result = get('joint-result');
+  const check = file => { picker.files = file ? [file] : []; return picker.onchange(); };
+  assert.equal(panel.hidden, true);
+  get('joint-next').onclick();
+  const choose = i => get('joint-list').items[i].children[3].onclick();
+  choose(0);
+  assert.equal(panel.hidden, false);
+  get('joint-save').onclick();
+  const first = saved;
+  await check(first);
+  assert.match(result.textContent, /^Exact match.*Issue times 1.*unknown/);
+  await check();
+  assert.equal(result.textContent, '');
+  const bytes = new Uint8Array(await first.arrayBuffer());
+  bytes[1] ^= 1;
+  await check(new Blob([bytes]));
+  assert.match(result.textContent, /^Does not match/);
+  let read = false;
+  await check({ size: first.size + 1, async arrayBuffer() { read = true; } });
+  assert.equal(read, false);
+  assert.match(result.textContent, /^Does not match/);
+  await check({ size: first.size, async arrayBuffer() { throw Error('private'); } });
+  assert.match(result.textContent, /^Could not read/);
+  assert.doesNotMatch(result.textContent, /private/);
+  let finish;
+  const slow = { size: first.size, arrayBuffer: () => new Promise(resolve => { finish = resolve; }) };
+  const old = check(slow);
+  await check(new Blob([bytes]));
+  finish(await first.arrayBuffer());
+  await old;
+  assert.match(result.textContent, /^Does not match/);
+  const pending = check(slow);
+  get('joint-back').onclick();
+  assert.equal(panel.hidden, true);
+  assert.equal(picker.onchange, null);
+  assert.equal(result.textContent, '');
+  choose(1);
+  await check(first);
+  finish(await first.arrayBuffer());
+  await pending;
+  assert.match(result.textContent, /^Does not match/);
+  get('joint-save').onclick();
+  await check(saved);
+  assert.match(result.textContent, /^Exact match.*Issue times 2/);
+  assert.deepEqual(calls, original);
+});
+
+test('paired drill download includes the full bounded trace, omits unrelated fields and expires on return', async () => {
+  const h = pairedDownloadArchive();
+  const first = h.timeline[8], last = h.timeline[9];
   let blob, clicks = 0, cleanup, revoked;
   const download = {
     urls: {

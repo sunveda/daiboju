@@ -115,6 +115,7 @@
   #joint-list li { padding: .7rem 0; border-top: 1px solid var(--line); }
   #joint-list div { margin-top: .3rem; }
   #joint-list .btn { display: block; max-width: 100%; margin-top: .4rem; }
+  #joint-file { max-width: 100%; min-width: 0; }
   #joint-back[hidden], #joint-jumps[hidden], #joint-save[hidden] { display: none; }
   #joint-list li:focus { outline: 2px solid currentColor; outline-offset: 2px; }
   #joint-jumps { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 14rem), 1fr)); }
@@ -163,6 +164,12 @@
     <p id="joint-count" role="status"></p>
     <button type="button" class="btn ghost" id="joint-save" hidden>Download full paired trace (JSON)</button>
     <p class="small" role="status" id="joint-save-status"></p>
+    <div id="joint-check" hidden>
+      <label for="joint-file">Check a paired trace (JSON)</label>
+      <p class="small" id="joint-check-hint">Compare an unedited download with the full paired trace on this device. No file is uploaded.</p>
+      <input type="file" id="joint-file" accept=".json,application/json" aria-describedby="joint-check-hint">
+      <p class="small" id="joint-result" role="status"></p>
+    </div>
     <div id="joint-jumps" class="row" hidden></div>
     <p id="joint-totals" class="small" aria-live="polite" aria-atomic="true" hidden></p>
     <ol id="joint-list"></ol>
@@ -655,7 +662,49 @@ function showJointArchive(history) {
       'Saved reports only. Current warning status is unknown.');
     return lines.join('\n') + '\n';
   }
+  function pairBlob(pair, times) {
+    // Preserve original report positions, even when a product starts later.
+    const timeline = times.map(row => {
+      const entry = { issuedAt: row.issuedAt };
+      for (const key of hazards) {
+        if (!inPair(row, key, pair)) continue;
+        const { position, status, previousLevel, level, bulletinId,
+          issuanceId, link, reportedChange } = row[key].bulletin;
+        entry[key] = {
+          bulletin: { position, status, previousLevel, level, bulletinId, issuanceId, link, reportedChange },
+          unlistedReports: row[key].unlistedReports,
+        };
+      }
+      return entry;
+    });
+    const report = { kind: 'municipal-drill-paired-trace', version: 1, drill: true,
+      currentWarningStatus: 'unknown', areaCode, start, end, through: pair.issuedAt, timeline };
+    return new Blob([JSON.stringify(report, null, 2) + '\n'], { type: 'application/json' });
+  }
   function pairDownload(pair, times) {
+    const picker = $('joint-file'), result = $('joint-result');
+    $('joint-check').hidden = !pair;
+    picker.value = '';
+    result.textContent = '';
+    let read = 0;
+    picker.onchange = !pair ? null : async function checkPair() {
+      const current = () => picker.onchange === checkPair && sequence?.pair === pair;
+      if (!current()) return;
+      const n = ++read;
+      const file = picker.files?.[0];
+      picker.value = '';
+      result.textContent = file ? 'Checking…' : '';
+      if (!file) return;
+      let message;
+      try {
+        message = await sameFileBytes(file, pairBlob(pair, times))
+          ? 'Exact match · Issue times ' + times.length + ' · Current warning status unknown.'
+          : 'Does not match this paired trace.';
+      } catch {
+        message = 'Could not read this file.';
+      }
+      if (current() && n === read) result.textContent = message;
+    };
     const save = $('joint-save'), note = $('joint-save-status');
     save.hidden = !pair;
     note.textContent = '';
@@ -663,23 +712,7 @@ function showJointArchive(history) {
       if (save.onclick !== downloadTrace || sequence?.pair !== pair) return;
       let url;
       try {
-        // Preserve original report positions, even when a product starts later.
-        const timeline = times.map(row => {
-          const entry = { issuedAt: row.issuedAt };
-          for (const key of hazards) {
-            if (!inPair(row, key, pair)) continue;
-            const { position, status, previousLevel, level, bulletinId,
-              issuanceId, link, reportedChange } = row[key].bulletin;
-            entry[key] = {
-              bulletin: { position, status, previousLevel, level, bulletinId, issuanceId, link, reportedChange },
-              unlistedReports: row[key].unlistedReports,
-            };
-          }
-          return entry;
-        });
-        const report = { kind: 'municipal-drill-paired-trace', version: 1, drill: true,
-          currentWarningStatus: 'unknown', areaCode, start, end, through: pair.issuedAt, timeline };
-        const blob = new Blob([JSON.stringify(report, null, 2) + '\n'], { type: 'application/json' });
+        const blob = pairBlob(pair, times);
         url = URL.createObjectURL(blob);
         const link = document.createElement('a');
         link.href = url;
