@@ -2,6 +2,7 @@
 import hashlib
 import json
 import re
+import sqlite3
 import subprocess
 import sys
 import tempfile
@@ -12,7 +13,7 @@ from datetime import date
 from pathlib import Path
 
 from archive_jma import (BASE, FEEDS, GAP_REASONS, capture, drill_history, find_drill_changes, find_previous_mismatches, open_archive,
-                         municipal_sequences, trace_municipal_updates, weather_queue_snapshot)
+                         municipal_changes, municipal_sequences, trace_municipal_updates, weather_queue_snapshot)
 from build_jma_rain_drill import PRODUCTS
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -497,7 +498,7 @@ class ArchiveDrillTests(unittest.TestCase):
             self.assertEqual((pending, retries, oldest, list(documents)),
                              (1, 0, None, [("another", b"second"), ("retry", b"recovered"), ("saved", b"saved")]))
 
-    def test_collected_products_replay_the_published_lifecycles(self):
+    def collect_nago(self, path):
         reports = {RAIN: (FIXTURES / RAIN).read_bytes()}
         for filename in ("nago-landslide.zip", "nago-rain-followups.zip"):
             with zipfile.ZipFile(FIXTURES / filename) as archive:
@@ -514,13 +515,73 @@ class ArchiveDrillTests(unittest.TestCase):
         def fetch(url, modified=None):
             return (feed if url == FEEDS["weather"] else bodies[url]), None
 
+        with closing(open_archive(path)) as db:
+            for _ in range(2):
+                poll = capture(db, "weather", [p[0] for p in PRODUCTS.values()], 20, fetch)
+                self.assertEqual(poll["errors"], [])
+            self.assertEqual(poll["pending"], 0)
+        return bodies
+
+    def test_changes_preserve_unfiltered_boundaries_and_explicit_levels(self):
+        rows = [
+            {"id": str(i), "issuedAt": f"2026-11-27T0{i}:00:00+09:00", "status": status,
+             "previousLevel": before, "level": after, "sourceUrl": "private"}
+            for i, (status, before, after) in enumerate([
+                ("発表", None, 3), ("継続", 3, 3), ("継続", 2, 4), ("解除", 4, None), ("継続", 4, 3),
+            ])
+        ]
+        snapshot = {"bulletins": rows, "omissionTimes": [{"issuedAt": rows[1]["issuedAt"], "count": 1}]}
+        report = municipal_changes(snapshot, "rain", CODE, with_issuance=True)
+        self.assertNotIn("private", json.dumps(report))
+        rise, stop, fall = report["changes"]
+        self.assertEqual([row["position"] for row in report["changes"]], [3, 4, 5])
+        self.assertTrue(rise["previousLevelMismatch"])
+        self.assertIsNone(rise["issuanceId"])
+        self.assertEqual(rise["issuanceGap"], {"position": 2, "bulletinId": "1", "reason": "area_omitted"})
+        self.assertEqual(stop["issuanceGap"], rise["issuanceGap"])
+        self.assertEqual(fall["issuanceGap"], {"position": 4, "bulletinId": "3", "reason": "after_cancellation"})
+        with self.assertRaisesRegex(ValueError, "No reported changes"):
+            municipal_changes({"bulletins": rows[:2]}, "rain", CODE)
+
+    def test_check_changes_matches_browser_downloads_without_writing_the_archive(self):
+        # SHA-256 of the console downloads from the Nago fixtures, 27–28 November JST.
+        downloads = {
+            ("rain", 1): "8654e81987a48d7935a2ec67b789ef63769c66db456b46678264e832769de621",
+            ("rain", 2): "14dc4be40ef16cf02b4e392c665573ed2fd362fbcb67a12b1766e0e09b01dbdd",
+            ("landslide", 1): "5e27c34437250e2f0f54a01b9abdc18e056d01e66aa2bb54feced6f932df5a59",
+            ("landslide", 2): "eaa74224a5a68b2cf4335fcda08e159bb0c6e6865c0bdf353e6b30cd50117dce",
+        }
         with tempfile.TemporaryDirectory() as folder:
             path = Path(folder) / "archive.sqlite"
-            with closing(open_archive(path)) as db:
-                for _ in range(2):
-                    poll = capture(db, "weather", [p[0] for p in PRODUCTS.values()], 20, fetch)
-                    self.assertEqual(poll["errors"], [])
-                self.assertEqual(poll["pending"], 0)
+            saved = Path(folder) / "changes.json"
+            self.collect_nago(path)
+            original = path.read_bytes()
+            for (hazard, version), digest in downloads.items():
+                with closing(sqlite3.connect(path)) as db:
+                    snapshot = drill_history(db, hazard, CODE, DAY, date(2026, 11, 28), omission_times=True)
+                report = municipal_changes(snapshot, hazard, CODE, with_issuance=version == 2)
+                data = (json.dumps(report, ensure_ascii=False, indent=2) + "\n").encode()
+                self.assertEqual(hashlib.sha256(data).hexdigest(), digest)
+                saved.write_bytes(data)
+                cmd = [sys.executable, ROOT / "scripts/archive_jma.py", "drill-history", path, hazard,
+                       CODE, DAY.isoformat(), "2026-11-28", "--check-changes", saved]
+                if version == 2:
+                    cmd.append("--with-issuance")
+                self.assertEqual(json.loads(subprocess.check_output(cmd)), {
+                    "match": True, "version": version, "changes": 4 if hazard == "rain" else 3})
+                self.assertEqual(saved.read_bytes(), data)
+                for bad in (data[:-1], data + b"private", data.replace(b"4720900", b"4720901")):
+                    saved.write_bytes(bad)
+                    result = subprocess.run(cmd, capture_output=True)
+                    self.assertEqual(result.returncode, 1)
+                    self.assertEqual(result.stdout, b"")
+                    self.assertEqual(result.stderr.strip(), b"Different from the current changes export")
+            self.assertEqual(path.read_bytes(), original)
+
+    def test_collected_products_replay_the_published_lifecycles(self):
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / "archive.sqlite"
+            bodies = self.collect_nago(path)
             for hazard in PRODUCTS:
                 output = subprocess.check_output([sys.executable, ROOT / "scripts/archive_jma.py",
                     "drill-history", path, hazard, CODE, DAY.isoformat(), "2026-11-28"])

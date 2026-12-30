@@ -1064,6 +1064,15 @@ Use **Download reported changes (JSON)** in that panel to save the current snaps
 
 Select **Include issuance links in the changes file** to download version 2 with the suffix `-v2.json`. A traced change adds `issuanceId` and the one-based `issuancePosition`. An unlinked change adds a null `issuanceId` and an `issuanceGap` with the position, bulletin ID and reason from the archive inspector table above. A cancellation keeps its own link. A later update can point back to that cancellation. The console also reports `incomplete_omission_evidence` when it cannot verify the omission breakdown. This file describes only the saved drill snapshot.
 
+To check a download offline, select the same archive, hazard, municipality and JST window used by the console. Use `--with-issuance` for version 2 only.
+
+```sh
+python3 scripts/archive_jma.py drill-history .jma-replay/bulletins.sqlite rain 4720900 2026-11-27 2026-11-28 --check-changes daiboju-drill-changes-rain-4720900.json
+python3 scripts/archive_jma.py drill-history .jma-replay/bulletins.sqlite rain 4720900 2026-11-27 2026-11-28 --check-changes daiboju-drill-changes-rain-4720900-v2.json --with-issuance
+```
+
+On an exact byte match the command prints `match`, `version` and the number of changes. It exits nonzero if the file differs, the archive cannot be read or there are no changes to export. Reformatting the JSON also breaks the match. Both files stay local and unchanged. A match covers only the exported fields. Different windows can produce identical files. The check cannot establish complete archive coverage or current conditions.
+
 Choose the same version to check a saved file. Switching versions clears any check in progress. A revised link also clears a version 2 result even when the municipality’s bulletins stayed the same. Leave the option off for the original version 1 file.
 
 Use **Check a downloaded changes file** to compare that file byte for byte with a fresh export of the displayed changes. A different file size ends the check before any file content is read. Formatting differences count. The result covers only the exported fields. It cannot establish the source of a file or the completeness of the archive. Revising the timeline or losing the reader clears the result. The browser leaves the selection unchanged and sends no file or replay request.

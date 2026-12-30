@@ -1061,6 +1061,52 @@ def issuance_gaps(trace):
             gap = {"reason": "after_cancellation", "position": position, "bulletinId": step["bulletinId"]}
 
 
+def municipal_changes(snapshot, hazard, area_code, *, with_issuance=False):
+    """Rebuild the local console download, including its JSON field order."""
+    rows = snapshot["bulletins"]
+    trace = trace_municipal_updates(snapshot, with_issuance=True) if with_issuance else None
+    counts = {"escalation": 0, "downgrade": 0, "cancellation": 0}
+    changes = []
+    for index, row in enumerate(rows):
+        kind = reported_change(row)
+        if not kind:
+            continue
+        counts[kind] += 1
+        previous = rows[index - 1] if index else None
+        change = {
+            "position": index + 1, "type": kind,
+            "bulletin": {k: row[k] for k in ("id", "issuedAt", "status", "level", "previousLevel")},
+            "previousLevelMismatch": previous_level_mismatch(previous, row),
+        }
+        if trace is not None:
+            step = trace[index]
+            change["issuanceId"] = step["issuanceId"]
+            if step["issuanceId"] is not None:
+                change["issuancePosition"] = step["issuanceEvidence"]["position"]
+            else:
+                gap = step["issuanceGap"]
+                change["issuanceGap"] = {k: gap[k] for k in ("position", "bulletinId", "reason")}
+        changes.append(change)
+    if not changes:
+        raise ValueError("No reported changes to download in this drill window")
+    return {
+        "kind": "municipal-drill-changes", "version": 2 if with_issuance else 1,
+        "hazard": hazard, "areaCode": area_code, "savedBulletins": len(rows),
+        "counts": counts, "changes": changes,
+    }
+
+
+def check_changes_file(path, report):
+    # Match the browser's byte comparison. Never parse or print the supplied file.
+    expected = (json.dumps(report, ensure_ascii=False, indent=2) + "\n").encode("utf-8")
+    if not path.is_file():
+        raise ValueError("Expected a local changes file")
+    with path.open("rb") as saved:
+        if saved.read(len(expected) + 1) != expected:
+            raise ValueError("Different from the current changes export")
+    return {"match": True, "version": report["version"], "changes": len(report["changes"])}
+
+
 def municipal_sequences(rows, trace):
     """Partition an existing history by its saved issuance or first unresolved boundary."""
     if len(rows) != len(trace):
@@ -1356,6 +1402,8 @@ def main():
         if command == "drill-history":
             drill.add_argument("--trace-updates", action="store_true",
                                help="trace saved updates and cancellations to a municipal issuance, including omission times")
+            drill.add_argument("--check-changes", type=Path, metavar="FILE",
+                               help="check a console changes download against this window (add --with-issuance for v2)")
             drill.add_argument("--sequence-summary", action="store_true",
                                help="group the update trace by saved issuance or gap and count reported changes")
             drill.add_argument("--omission-times", action="store_true",
@@ -1413,6 +1461,9 @@ def main():
             parser.error("provide one --issuance-id with 64 lowercase hexadecimal digits")
         if args.issuance == "unresolved":
             parser.error("--issuance-id cannot select unresolved changes")
+    if args.command == "drill-history" and args.check_changes and (
+            args.sequence_summary or args.trace_updates or args.omission_times or args.allow_empty):
+        parser.error("--check-changes supports only --with-issuance and the archive selection")
     if args.command == "drill-areas" and args.with_issuance and not args.find_change:
         parser.error("--with-issuance requires --find-change")
     if args.command == "drill-areas" and args.with_previous and not args.find_change:
@@ -1549,6 +1600,10 @@ def main():
                                        allow_empty=getattr(args, "allow_empty", False),
                                        omission_times=args.command == "drill-history" and
                                        (args.omission_times or trace_history))
+                if args.command == "drill-history" and args.check_changes:
+                    report = municipal_changes(result, args.hazard, args.area_code, with_issuance=args.with_issuance)
+                    print(json.dumps(check_changes_file(args.check_changes, report)))
+                    return 0
                 if trace_history:
                     result["updateTrace"] = trace_municipal_updates(result, with_issuance=args.with_issuance)
                     if args.sequence_summary:
