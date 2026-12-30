@@ -40,10 +40,16 @@ async function mountConsole(catalog = { scenarios: {} }, download = null) {
   let queue = { pendingDownloads: 0, retryPending: 0 };
   let start = '2026-11-27', end = '2026-11-28';
   let followId = 'original';
-  let refresh, replay;
+  let refresh, replay, visibility;
   const calls = [];
   await runConsole({
-    window: {}, URL: download?.urls ?? URL, Blob, setTimeout: download?.schedule, location: { href: 'https://daiboju.test/demo' }, document: { getElementById: get, querySelectorAll: () => [], createElement: tag => tag === 'a' && download ? download.link : tag === 'select' ? {
+    window: {}, URL: download?.urls ?? URL, Blob, setTimeout: download?.schedule, location: { href: 'https://daiboju.test/demo' }, document: { getElementById: get,
+      addEventListener(name, fn) {
+        if (name === 'visibilitychange') visibility = hidden => {
+          this.hidden = hidden;
+          return fn();
+        };
+      }, querySelectorAll: () => [], createElement: tag => tag === 'a' && download ? download.link : tag === 'select' ? {
       setAttribute(name, value) { this[name] = value; },
       options: [],
       replaceChildren() { this.options = []; this.value = ''; },
@@ -68,7 +74,7 @@ async function mountConsole(catalog = { scenarios: {} }, download = null) {
     },
   });
   await setImmediate();
-  return { get, calls, select, issued, updated, cancelled, refresh,
+  return { get, calls, select, issued, updated, cancelled, refresh, visibility,
     setRange(from, through) { start = from; end = through; },
     setQueue(value) { queue = value; },
     setUnlisted(value) { unlistedReports = value; },
@@ -1812,6 +1818,63 @@ test('one municipal snapshot can contain distinct issue times in the same millis
     assert.equal(get('follow-choices').hidden, true);
   }
   assert.ok(calls.every(method => method === 'GET'));
+});
+
+test('visible-only archive checks resume once and leave manual pause and selection intact', async () => {
+  const {get,calls,select,issued,updated,refresh,setRows,visibility} = await mountConsole();
+  const choice = get('follow-visible-only');
+  const pause = get('follow-pause');
+  assert.equal(choice.checked,false);
+  await visibility(true);
+  await refresh();
+  await visibility(false);
+  assert.equal(calls.length,3);
+  get('follow-latest').onclick();
+  choice.checked = true;
+  choice.onchange();
+  setRows([issued,updated]);
+  await visibility(true);
+  await refresh();
+  await refresh();
+  assert.equal(calls.length,3);
+  await visibility(false);
+  await visibility(false);
+  assert.equal(calls.length,4);
+  assert.equal(select.value,'a');
+  assert.match(get('follow-position').textContent,/1 of 2/);
+  pause.onclick();
+  await visibility(true);
+  await refresh();
+  await visibility(false);
+  assert.equal(calls.length,4);
+  await get('follow-refresh').onclick();
+  await pause.onclick();
+  assert.deepEqual(calls, Array(6).fill('GET'));
+});
+
+test('returning to the archive coalesces with an active check and cannot revive an expired reader', async () => {
+  const {get,calls,issued,refresh,setRows,visibility,setFollowId} = await mountConsole();
+  const choice = get('follow-visible-only');
+  choice.checked = true;
+  choice.onchange();
+  let finish;
+  setRows(new Promise(resolve => { finish=resolve; }));
+  const pending = refresh();
+  await visibility(true);
+  await visibility(false);
+  assert.equal(calls.length,3);
+  finish([issued]);
+  await pending;
+  await visibility(true);
+  setFollowId('replaced');
+  await visibility(false);
+  assert.equal(choice.checked,false);
+  assert.equal(get('follow-visibility').hidden,true);
+  assert.equal(get('follow-visibility-help').hidden,true);
+  await visibility(true);
+  await visibility(false);
+  await refresh();
+  assert.deepEqual(calls,Array(4).fill('GET'));
 });
 
 test('pausing automatic checks preserves selection and allows manual checks and resume', async () => {
