@@ -5203,3 +5203,59 @@ test('linked cancellations explain later gaps without becoming unresolved themse
   filter.onchange();
   assert.match(get('joint-list').items[0].children[1].textContent, /#4.*After cancellation.*see #3/);
 });
+
+test('date-specific drill stages stay within JST and follow the validated archive without replaying', async () => {
+  const { get, calls, select, issued, updated, cancelled, setRows, setQueue, refresh, setFollowId } = await mountConsole();
+  const day = get('follow-day'), note = get('follow-day-stages');
+  const both = get('follow-day-both'), none = get('follow-day-none');
+  const start = { ...issued, id: 'midnight', issuedAt: '2026-11-27T15:00:00Z' };
+  const last = { ...issued, id: 'later', issuedAt: '2026-11-28T04:00:00+09:00' };
+  const end = { ...cancelled, issuedAt: '2026-11-28T06:00:00+09:00' };
+  const rows = [issued, updated, start, last, end];
+  const entries = rows.map(row => ({ id: row.id, stages: row.status === '発表' ? [1, 2] : [] }));
+  setRows(rows);
+  setQueue({ replayPlan: entries });
+  await refresh();
+  assert.equal(note.hidden, true);
+  get('follow-with-stages').onclick();
+  get('s1').textContent = 'preview';
+  day.value = '2026-11-28';
+  day.onchange();
+  assert.equal(note.textContent, 'Drill on 2026-11-28 JST · 2 with both stages · 1 without stages');
+  assert.equal(note.hidden, false);
+  assert.equal(select.value, issued.id);
+  assert.equal(get('s1').textContent, 'preview');
+  for (const row of [start, last, start, end]) {
+    (row === end ? none : both).onclick();
+    assert.equal(select.value, row.id);
+    assert.equal(select.focused, true);
+    assert.equal(get('s1').textContent, '');
+  }
+  assert.equal(none.hidden, true);
+  const late = { ...updated, id: 'late', issuedAt: '2026-11-28T01:01:00+09:00' };
+  setRows([...rows.slice(0, 3), late, last, end]);
+  setQueue({ replayPlan: [...entries.slice(0, 3), { id: late.id, stages: [] }, ...entries.slice(3)] });
+  await refresh();
+  assert.equal(note.textContent, 'Drill on 2026-11-28 JST · 2 with both stages · 2 without stages');
+  none.onclick();
+  assert.equal(select.value, late.id);
+  day.value = '2026-11-27';
+  day.onchange();
+  assert.equal(note.textContent, 'Drill on 2026-11-27 JST · 1 with both stages · 1 without stages');
+  both.onclick();
+  assert.equal(select.value, issued.id);
+  assert.equal(both.hidden, true);
+  for (const replayPlan of [entries, undefined]) {
+    setQueue({ replayPlan });
+    await refresh();
+    assert.equal(note.hidden, true);
+    assert.equal(note.textContent, '');
+    assert.equal(none.hidden, true);
+    none.onclick();
+    assert.equal(select.value, issued.id);
+  }
+  setFollowId('expired');
+  await refresh();
+  assert.equal(note.hidden, true);
+  assert.ok(calls.every(method => method === 'GET'));
+});
