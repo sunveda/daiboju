@@ -585,6 +585,8 @@ For example, select **Both list the area** in Nago. At 05:51 JST neither selecte
 
 Use **Check a paired trace (JSON)** in the paired drill to compare a saved file byte for byte with the full download for the selected pair, even when only shared times are visible. The browser keeps the file local and clears the result on a view change. An exact match confirms only the saved reports through that issue time. Current warning status remains unknown.
 
+Choose **Either product** and **Exportable pairs** to find issue times when each report links to its own saved issuance. You can narrow the list by JST date. Trace both reports or changes to download the pair, including earlier evidence from the selected window. Switching to a single product resets this filter to **All saved times**.
+
 To find the available export times in an archive, run this read-only command.
 
 ```sh
