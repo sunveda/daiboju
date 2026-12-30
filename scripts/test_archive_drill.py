@@ -11,8 +11,9 @@ import zipfile
 from contextlib import closing
 from datetime import date
 from pathlib import Path
+from unittest.mock import patch
 
-from archive_jma import (BASE, FEEDS, GAP_REASONS, capture, check_comparison_file, drill_history, find_drill_changes, find_previous_mismatches, open_archive,
+from archive_jma import (BASE, FEEDS, GAP_REASONS, capture, check_comparison_file, drill_history, drill_timeline, find_drill_changes, find_previous_mismatches, open_archive,
                          municipal_changes, municipal_days, municipal_sequences, trace_municipal_updates, weather_queue_snapshot)
 from build_jma_rain_drill import PRODUCTS
 
@@ -706,6 +707,98 @@ class ArchiveDrillTests(unittest.TestCase):
                 run = subprocess.run(cmd + args + ["--daily-summary"] + extra, capture_output=True)
                 self.assertEqual((run.returncode, run.stdout), (2, b""))
             self.assertEqual(path.read_bytes(), original)
+
+    def test_joint_timeline_reconciles_both_products_without_crossing_issuances(self):
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / "archive.sqlite"
+            self.collect_nago(path)
+            before = path.read_bytes()
+            cmd = [sys.executable, ROOT / "scripts/archive_jma.py", "drill-timeline", path, CODE, DAY.isoformat()]
+            result = json.loads(subprocess.check_output(cmd + ["2026-11-28"]))
+            self.assertEqual(result["municipality"], {"name": "名護市", "code": CODE})
+            timeline = result["timeline"]
+            self.assertEqual(len(timeline), 19)
+            by_time = {row["issuedAt"]: row for row in timeline}
+            self.assertEqual(list(by_time), sorted(by_time))
+            self.assertEqual(len(by_time), 19)
+            self.assertEqual(sum("rain" in r and "landslide" in r for r in timeline), 5)
+            self.assertEqual(set(timeline[1]), {"issuedAt", "rain"})
+            self.assertEqual(timeline[0]["rain"]["bulletin"]["link"], "issuance")
+            self.assertEqual(timeline[0]["landslide"]["bulletin"]["link"], "no_linked_issuance")
+            simultaneous = by_time["2026-11-27T13:47:00+09:00"]
+            self.assertEqual(simultaneous["rain"]["bulletin"]["reportedChange"], "cancellation")
+            self.assertEqual(simultaneous["landslide"]["bulletin"]["reportedChange"], "downgrade")
+            self.assertEqual(timeline[-1]["landslide"]["bulletin"]["reportedChange"], "cancellation")
+            self.assertNotIn("rain", timeline[-1])
+            for hazard in ("rain", "landslide"):
+                original = json.loads((ROOT / f"api/_lib/jma-nago-{hazard}-history.json").read_text())
+                listed = [r[hazard]["bulletin"] for r in timeline if hazard in r]
+                self.assertEqual(result["products"][hazard]["bulletinCount"], len(original["bulletins"]))
+                self.assertEqual([r["bulletinId"] for r in listed], [r["id"] for r in original["bulletins"]])
+                self.assertEqual([r["position"] for r in listed], list(range(1, len(listed) + 1)))
+            single = json.loads(subprocess.check_output(cmd))
+            self.assertEqual(single["timeline"], timeline[:-2])
+            self.assertEqual(path.read_bytes(), before)
+
+    def test_joint_timeline_keeps_omissions_and_equal_instants_separate(self):
+        rain = (FIXTURES / RAIN).read_bytes()
+        utc = rain.replace(b"2026-11-27T02:00:00+09:00", b"2026-11-26T17:00:00Z")
+        with closing(open_archive(":memory:")) as db:
+            self.assertEqual(drill_timeline(db, CODE, DAY, DAY)["timeline"], [])
+            for name, body in [("first", utc), ("same", utc), ("absent", rain.replace(CODE.encode(), b"4720999"))]:
+                db.execute("INSERT INTO entries(feed,title,url) VALUES('weather',?,?)", (PRODUCTS["rain"][0], name))
+                db.execute("INSERT INTO reports VALUES(?,?)", (name, body))
+            row, = drill_timeline(db, CODE, DAY, DAY)["timeline"]
+            self.assertEqual(row["issuedAt"], "2026-11-27T02:00:00+09:00")
+            self.assertEqual(row["rain"]["bulletin"]["position"], 1)
+            self.assertEqual(row["rain"]["unlistedReports"], 1)
+            self.assertNotIn("landslide", row)
+            absent = drill_timeline(db, "0123456", DAY, DAY)
+            self.assertIsNone(absent["municipality"])
+            self.assertEqual(absent["timeline"][0]["rain"], {"bulletin": None, "unlistedReports": 3})
+            self.assertTrue(db.in_transaction)
+            for code, end in [("123", DAY), (CODE, date(2026, 11, 26))]:
+                with self.assertRaises(ValueError):
+                    drill_timeline(db, code, DAY, end)
+
+    def test_joint_timeline_rejects_conflicts_or_a_broken_second_product(self):
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / "archive.sqlite"
+            with zipfile.ZipFile(FIXTURES / "nago-landslide.zip") as archive:
+                landslide = archive.read("20261126170037_0_VPWW56_471000.xml")
+            with closing(open_archive(path)) as db:
+                for hazard in ("rain", "landslide"):
+                    db.execute("INSERT INTO entries(feed,title,url) VALUES('weather',?,?)", (PRODUCTS[hazard][0], hazard))
+                db.execute("INSERT INTO reports VALUES('rain',?)", ((FIXTURES / RAIN).read_bytes(),))
+                for data, error in [(landslide.replace("名護市".encode(), b"other"), b"Inconsistent municipality"),
+                                    (b"malformed", b"landslide:")]:
+                    db.execute("INSERT OR REPLACE INTO reports VALUES('landslide',?)", (data,))
+                    db.commit()
+                    run = subprocess.run([sys.executable, ROOT / "scripts/archive_jma.py", "drill-timeline",
+                                          path, CODE, DAY.isoformat()], capture_output=True)
+                    self.assertEqual((run.returncode, run.stdout), (1, b""))
+                    self.assertIn(error, run.stderr)
+
+    def test_joint_timeline_reads_both_indexes_before_a_concurrent_commit_is_visible(self):
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / "archive.sqlite"
+            with closing(open_archive(path)) as db, closing(sqlite3.connect(path)) as collector:
+                db.execute("PRAGMA journal_mode=WAL")
+                def capture_between_reads(conn, title):
+                    result = weather_queue_snapshot(conn, title)
+                    if title == PRODUCTS["rain"][0]:
+                        collector.execute("INSERT INTO entries VALUES('weather', ?, 'later', 32)",
+                                          (PRODUCTS["landslide"][0],))
+                        collector.commit()
+                    return result
+                with patch("archive_jma.weather_queue_snapshot", side_effect=capture_between_reads):
+                    result = drill_timeline(db, CODE, DAY, DAY)
+                self.assertEqual(result["products"]["landslide"]["pendingDownloads"], 0)
+                self.assertFalse(db.in_transaction)
+                updated = drill_timeline(db, CODE, DAY, DAY)
+                self.assertEqual(updated["products"]["landslide"]["retryPending"], 1)
+                self.assertEqual(updated["products"]["rain"]["pendingDownloads"], 0)
+                self.assertEqual(updated["timeline"], [])
 
     def test_collected_products_replay_the_published_lifecycles(self):
         with tempfile.TemporaryDirectory() as folder:
