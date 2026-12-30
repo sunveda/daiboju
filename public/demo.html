@@ -251,6 +251,8 @@
             <p id="follow-prior-entry"></p>
             <div id="follow-evidence-note"></div>
             <div id="follow-between" role="status" hidden></div>
+            <p id="follow-sequence-summary" role="status" hidden></p>
+            <button id="follow-sequence-end" type="button" class="btn ghost" hidden></button>
             <p id="follow-origin" role="status" hidden></p>
             <button id="follow-select-origin" type="button" class="btn ghost" hidden>Select saved issuance</button>
             <button id="follow-select-break" type="button" class="btn ghost" hidden>Select first unverified update</button>
@@ -620,7 +622,7 @@ function interruption(previous, row, index, omissions) {
 }
 
 function savedIssuances(rows, omissions) {
-  let trace = null;
+  let trace = null, sequence;
   return rows.map((row, index) => {
     if (row.status === '発表') trace = { origin: index, changes: [] };
     else if (row.status === '発表警報・注意報はなし') trace = null;
@@ -629,8 +631,19 @@ function savedIssuances(rows, omissions) {
       if (reason) trace = { reason, index, changes: [] };
     }
     // Index changes once per sequence, including a cancellation before closing it.
-    if (trace && reportedChange(row)) trace.changes.push(index);
-    const result = trace;
+    // A no-warning row starts an unresolved group, including any following
+    // unlinked updates. Keep its boundary separate from the first update.
+    if (!sequence || row.status === '発表' || !trace ||
+        (trace.index === index && rows[index - 1]?.status !== '発表警報・注意報はなし')) {
+      sequence = { first: index, escalation: 0, downgrade: 0, cancellation: 0 };
+    }
+    sequence.last = index;
+    const type = reportedChange(row);
+    if (type) {
+      sequence[type]++;
+      trace?.changes.push(index);
+    }
+    const result = { ...trace, sequence };
     if (row.status === '解除') trace = null;
     return result;
   });
@@ -640,6 +653,16 @@ function showSavedIssuance(rows, index, trace, choose) {
   const note = $('follow-origin'), jump = $('follow-select-origin'), inspect = $('follow-select-break');
   const linked = !!rows[index] && trace?.origin < index;
   const interrupted = !!rows[index] && !!trace?.reason;
+  const summary = $('follow-sequence-summary'), end = $('follow-sequence-end');
+  const sequence = rows[index] && trace?.sequence;
+  summary.hidden = !sequence;
+  const counts = sequence ? 'Saved bulletins ' + (sequence.first + 1) + '–' + (sequence.last + 1) +
+    ' · ' + (sequence.last - sequence.first + 1) + ' total. Reported increases ' + sequence.escalation +
+    ' · decreases ' + sequence.downgrade + ' · cancellations ' + sequence.cancellation + '.' : '';
+  if (summary.textContent !== counts) summary.textContent = counts;
+  end.hidden = !sequence || sequence.last === index;
+  end.textContent = end.hidden ? '' : 'Last saved bulletin in this sequence · ' + (sequence.last + 1);
+  end.onclick = end.hidden ? null : () => choose(sequence.last);
   const move = $('follow-sequence-change');
   const changes = trace?.changes ?? [];
   const next = changes.find(position => position > index) ?? changes[0];
