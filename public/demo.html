@@ -186,6 +186,9 @@
         <details id="follow-omissions" class="small" hidden>
           <summary>Show reports that omitted this area</summary>
           <p>Select a matching bulletin to inspect it without replaying it. If none matches, you can inspect the nearest earlier or later saved entry for this area. An omission alone tells us nothing about cancellation or a level change.</p>
+          <label id="follow-omission-date-label" hidden>Omission issue date (JST)
+            <select id="follow-omission-date" autocomplete="off" aria-controls="follow-omissions-list"></select>
+          </label>
           <label><input type="checkbox" id="follow-unmatched"> Only show times without a matching saved bulletin</label>
           <p id="follow-omission-counts" role="status"></p>
           <ol id="follow-omissions-list" tabindex="0" aria-label="Issue times of reports omitting this municipality"></ol>
@@ -511,13 +514,13 @@ function showOmissions(data, choose) {
   const list = $('follow-omissions-list');
   const filter = $('follow-unmatched');
   const counts = $('follow-omission-counts');
-  const unmatched = [];
+  const dates = $('follow-omission-date');
+  const dateLabel = $('follow-omission-date-label');
   // A strict interval ends at the next listed bulletin. A report at the
   // same instant as either endpoint is handled by the matching shortcut.
   const between = new Map();
   const ties = new Set();
   const byDay = new Map();
-  let unmatchedReports = 0;
   const items = [];
   let total = 0;
   let previous = '';
@@ -557,7 +560,7 @@ function showOmissions(data, choose) {
         const exact = kind === 'matching';
         omissionTargets.set(jump, { instant, kind, row });
         if (focused?.instant === instant && focused.kind === kind && sameIssue(focused.row, row)) {
-          replacement = { jump, exact };
+          replacement = { jump, exact, day };
         }
         item.append(jump);
       }
@@ -573,8 +576,6 @@ function showOmissions(data, choose) {
       } else {
         shortcut(listed[cursor - 1]?.row, 'earlier');
         shortcut(listed[cursor]?.row, 'later');
-        unmatched.push(item);
-        unmatchedReports += count;
         if (cursor > 0 && cursor < listed.length) {
           const gap = between.get(cursor) ?? { reports: 0, times: 0, first: issuedAt };
           gap.times++;
@@ -583,22 +584,38 @@ function showOmissions(data, choose) {
           between.set(cursor, gap);
         }
       }
-      items.push(item);
+      items.push({ item, day, count, matching: listed[cursor]?.instant === instant });
     }
   }
   panel.hidden = !items.length || items.length !== data.omissionTimes.length ||
     !Number.isSafeInteger(total) || total !== data.unlistedReports;
   if (panel.hidden) {
     panel.open = false;
+    dateLabel.hidden = true;
+    dates.onchange = null;
+    dates.replaceChildren();
+    dates.value = '';
     filter.checked = false;
     filter.onchange = null;
     counts.textContent = '';
     list.replaceChildren();
     list.hidden = true;
   } else {
+    const previousDate = dates.value;
+    dateLabel.hidden = byDay.size < 2;
+    const keys = dateLabel.hidden ? [] : ['', ...byDay.keys()];
+    if (dates.options.length !== keys.length || keys.some((key, i) => dates.options[i].value !== key)) {
+      dates.replaceChildren(...keys.map(key => new Option(key || 'All dates', key)));
+      dates.value = !dateLabel.hidden && byDay.has(previousDate) ? previousDate : '';
+    }
     function showTimes() {
-      const shown = filter.checked ? unmatched : items;
-      const reports = filter.checked ? unmatchedReports : total;
+      const shown = [];
+      let reports = 0;
+      for (const { item, day, count, matching } of items) {
+        if ((dates.value && dates.value !== day) || (filter.checked && matching)) continue;
+        shown.push(item);
+        reports += count;
+      }
       const text = 'Showing ' + shown.length + ' of ' + items.length +
         (items.length === 1 ? ' issue time · ' : ' issue times · ') +
         reports + ' of ' + total + (total === 1 ? ' report' : ' reports');
@@ -606,11 +623,13 @@ function showOmissions(data, choose) {
       list.replaceChildren(...shown);
       list.hidden = !shown.length;
     }
+    dates.onchange = showTimes;
     filter.onchange = showTimes;
     showTimes();
   }
   if (focused && !followExpired) {
-    if (!panel.hidden && replacement && (!filter.checked || !replacement.exact)) {
+    if (!panel.hidden && replacement && (!filter.checked || !replacement.exact) &&
+        (!dates.value || replacement.day === dates.value)) {
       replacement.jump.focus({ preventScroll: true });
     } else $('follow-refresh').focus();
   }
