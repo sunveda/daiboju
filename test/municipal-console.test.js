@@ -4056,6 +4056,48 @@ test('paired changes require two explicit categories and count only the selected
   }
 });
 
+test('two saved sequences can end on a continuation without implying two changes', async () => {
+  const h = linkedArchive();
+  const rows = h.timeline;
+  rows[8].landslide = { unlistedReports: 0, bulletin: {
+    position: 1, status: '発表', previousLevel: null, level: 2, reportedChange: null,
+    bulletinId: 'start', link: 'issuance', issuanceId: 'start',
+  } };
+  rows[9].landslide.unlistedReports = 0;
+  Object.assign(rows[9].landslide.bulletin, { position: 2, link: 'linked', issuanceId: 'start' });
+  Object.assign(h.products.landslide, { bulletinCount: 2, unlistedReports: 2 });
+  const { get, calls } = await mountConsole({ scenarios: {}, jointHistory: h });
+  const original = [...calls];
+  const list = () => get('joint-list').items;
+  const choose = (id, value) => { get(id).value = value; get(id).onchange(); };
+  choose('joint-filter', 'both');
+  const trace = index => list()[index].children[3];
+  assert.equal(trace(0).textContent, 'Trace both reports');
+  trace(0).onclick();
+  const summary = () => get('joint-count').textContent;
+  assert.equal(list().length, 1);
+  assert.equal(summary().split('No reported change · Saved reports 1').length - 1, 2);
+  assert.doesNotMatch(summary(), /cancellation|null/);
+  get('joint-back').onclick();
+  assert.equal(trace(0).focused, true);
+  trace(1).onclick();
+  assert.match(summary(), /Rain · Issuance #9 to #10 · No reported change · Saved reports 2/);
+  assert.match(summary(), /Landslide · Issuance #1 to #2 · cancellation · Saved reports 2/);
+  assert.match(summary(), /Issue times with both reports 2 · With both changes 0/);
+  const jump = get('joint-jumps').items.at(-1);
+  assert.equal(jump.textContent, 'Jump to selected reports');
+  jump.onclick();
+  assert.equal(list()[1].focused, true);
+  get('joint-back').onclick();
+  assert.equal(trace(1).focused, true);
+  choose('joint-product', 'rain');
+  assert.equal(trace(1), undefined);
+  choose('joint-product', '');
+  choose('joint-filter', 'paired');
+  assert.equal(list().length, 0);
+  assert.deepEqual(calls, original);
+});
+
 test('paired trace uses two verified issuances, excludes unrelated reports and returns to its page', async () => {
   const h = linkedArchive();
   const last = h.timeline[9];
