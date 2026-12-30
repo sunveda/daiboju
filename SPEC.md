@@ -591,7 +591,7 @@ To find the available export times in an archive, run this read-only command.
 python3 scripts/archive_jma.py drill-timeline .jma-replay/bulletins.sqlite 4720900 2026-11-27 2026-11-28 --list-pairs
 ```
 
-The `pairs` array lists exact JST issue times (`through`) in chronological order with each product's one-based position in the selected window (`rainPosition` and `landslidePosition`). Both reports must occur at the same time and each must link to its own issuance. Use the same archive, area, dates and `through` for export or verification. An empty array means there are no exportable pairs in this window. This drill cannot establish current warning status.
+The `pairs` array lists exact JST issue times (`through`) in chronological order with each product's one-based position in the selected window (`rainPosition` and `landslidePosition`). Both reports must occur at the same time and each must link to its own issuance. The `issueTimes` field previews the number of distinct times in that export. It includes earlier times with just one of the selected issuances and counts shared times once. Use the same archive, area, dates and `through` for export or verification. An empty array means there are no exportable pairs in this window. This drill cannot establish current warning status.
 
 To save the same full trace offline without opening the console, use **--export-pair** with the exact JST timestamp and a new file name.
 

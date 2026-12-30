@@ -14,7 +14,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 from archive_jma import (BASE, FEEDS, GAP_REASONS, capture, check_comparison_file, drill_history, drill_timeline, find_drill_changes, find_previous_mismatches, open_archive,
-                         municipal_changes, municipal_days, municipal_sequences, trace_municipal_updates, weather_queue_snapshot)
+                         list_pairs, municipal_changes, municipal_days, municipal_sequences, paired_trace, trace_municipal_updates, weather_queue_snapshot)
 from build_jma_rain_drill import PRODUCTS
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -790,6 +790,21 @@ class ArchiveDrillTests(unittest.TestCase):
                 self.assertNotIn(b"Traceback", run.stderr)
             self.assertEqual(path.read_bytes(), before)
 
+    def test_pair_counts_track_each_issuance_when_only_one_changes(self):
+        timeline = []
+        for index, (rain, slide) in enumerate([
+                ("a", "b"), ("a", None), ("c", "b"), (None, "d"), ("c", "d"), ("c", "d")]):
+            row = {"issuedAt": f"2026-11-27T00:0{index}:00+09:00"}
+            for hazard, origin in (("rain", rain), ("landslide", slide)):
+                row[hazard] = {"bulletin": {"position": index + 1, "issuanceId": origin} if origin else None}
+            timeline.append(row)
+        snapshot = {"areaCode": CODE, "timeline": timeline}
+        pairs = list_pairs(snapshot, DAY, DAY)["pairs"]
+        self.assertEqual([item["issueTimes"] for item in pairs], [1, 2, 3, 4])
+        for item in pairs:
+            _, count = paired_trace(snapshot, DAY, DAY, item["through"])
+            self.assertEqual(item["issueTimes"], count)
+
     def test_list_pairs_only_offers_cutoffs_with_two_linked_reports(self):
         with tempfile.TemporaryDirectory() as folder:
             path = Path(folder) / "archive.sqlite"
@@ -800,8 +815,9 @@ class ArchiveDrillTests(unittest.TestCase):
             args = cmd + [DAY.isoformat(), "2026-11-28", "--list-pairs"]
             listing = json.loads(subprocess.check_output(args))
             pairs = [
-                dict(through=f"2026-11-27T{clock}:00+09:00", rainPosition=rain, landslidePosition=slide)
-                for clock, rain, slide in [("05:51", 9, 6), ("10:19", 12, 7), ("13:47", 13, 8)]
+                dict(through=f"2026-11-27T{clock}:00+09:00", rainPosition=rain, landslidePosition=slide,
+                     issueTimes=count)
+                for clock, rain, slide, count in [("05:51", 9, 6, 7), ("10:19", 12, 7, 10), ("13:47", 13, 8, 11)]
             ]
             self.assertEqual(listing, dict(kind="municipal-drill-pair-list", version=1, drill=True,
                                            currentWarningStatus="unknown", areaCode=CODE,
@@ -821,6 +837,7 @@ class ArchiveDrillTests(unittest.TestCase):
                 target = path.parent / f"pair-{pair['rainPosition']}.json"
                 receipt = json.loads(subprocess.check_output(args[:-1] + ["--export-pair", pair["through"], target]))
                 self.assertEqual(receipt["through"], pair["through"])
+                self.assertEqual(receipt["issueTimes"], pair["issueTimes"])
                 last = json.loads(target.read_bytes())["timeline"][-1]
                 for hazard in ("rain", "landslide"):
                     self.assertEqual(last[hazard]["bulletin"]["position"], pair[hazard + "Position"])

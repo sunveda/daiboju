@@ -1434,11 +1434,23 @@ def linked_pair(row):
 
 def list_pairs(snapshot, start, end):
     pairs = []
+    totals = Counter()
+    shared = Counter()
     for row in snapshot["timeline"]:
+        for hazard in ("rain", "landslide"):
+            report = row.get(hazard, {}).get("bulletin")
+            if report and report["issuanceId"] is not None:
+                totals[hazard, report["issuanceId"]] += 1
         reports = linked_pair(row)
         if reports:
+            # Each trace spans both issuance histories up to this cutoff.
+            # Count joint times only once, and only for this exact pair.
+            rain = reports["rain"]["issuanceId"]
+            slide = reports["landslide"]["issuanceId"]
+            shared[rain, slide] += 1
+            count = totals["rain", rain] + totals["landslide", slide] - shared[rain, slide]
             pairs.append({"through": row["issuedAt"], "rainPosition": reports["rain"]["position"],
-                          "landslidePosition": reports["landslide"]["position"]})
+                          "landslidePosition": reports["landslide"]["position"], "issueTimes": count})
     return {"kind": "municipal-drill-pair-list", "version": 1, "drill": True,
             "currentWarningStatus": "unknown", "areaCode": snapshot["areaCode"],
             "start": start.isoformat(), "end": end.isoformat(), "pairs": pairs}
@@ -1615,7 +1627,7 @@ def main():
     combined.add_argument("end", type=date.fromisoformat, nargs="?", help="last JST issue date (inclusive)")
     pair = combined.add_mutually_exclusive_group()
     pair.add_argument("--list-pairs", action="store_true",
-                      help="list JST cutoffs and report positions available for paired drill export")
+                      help="list JST cutoffs, report positions and issue time counts for paired drill export")
     pair.add_argument("--check-pair", nargs=2, metavar=("THROUGH", "FILE"),
                       help="check the exact paired drill download at a saved JST issue time offline")
     pair.add_argument("--export-pair", nargs=2, metavar=("THROUGH", "FILE"),
