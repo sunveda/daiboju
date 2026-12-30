@@ -3514,3 +3514,45 @@ test('inspect JST day endpoints and cycle only explicit changes inside that day'
   // Initial configuration and timeline, followed by three explicit refreshes.
   assert.deepEqual(calls, Array(5).fill('GET'));
 });
+
+test('JST day coverage separates omitted reports, distinct times and exact ties without replay', async () => {
+  const { get, calls, select, issued, setRows, refresh, setQueue, setUnlisted } = await mountConsole();
+  const day = get('follow-day'), note = get('follow-day-summary');
+  const groups = [
+    { issuedAt: '2026-11-27T19:00:00+09:00', count: 2 },
+    { issuedAt: '2026-11-27T19:00:00.000001+09:00', count: 1 },
+    { issuedAt: '2026-11-28T00:00:00+09:00', count: 3 },
+  ];
+  setUnlisted(6);
+  setQueue({ pendingDownloads: 0, omissionTimes: groups });
+  await refresh();
+  assert.deepEqual(day.options.slice(1).map(option => option.text), [
+    '2026-11-27 · 1 saved · 3 omitted this area', '2026-11-28 · 0 saved · 3 omitted this area',
+  ]);
+  get('follow-latest').onclick();
+  get('s1').textContent = 'existing preview';
+  day.value = '2026-11-27';
+  day.onchange();
+  assert.match(note.textContent, /3 reports omitted this area at 2 issue times.*saved bulletins: 1/);
+  day.value = '2026-11-28';
+  day.onchange();
+  assert.match(note.textContent, /No saved bulletin.*3 reports omitted this area at 1 issue time.*saved bulletins: 0/);
+  assert.equal(get('follow-first').disabled, true);
+  for (const id of ['follow-first', 'follow-last', 'follow-day-change']) get(id).onclick();
+  assert.equal(select.value, 'a');
+  assert.equal(get('s1').textContent, 'existing preview');
+  setRows([issued, { ...issued, id: 'late', issuedAt: '2026-11-27T15:00:00Z' }]);
+  await refresh();
+  assert.match(note.textContent, /Saved bulletin 2.*saved bulletins: 1/);
+  assert.equal(get('follow-first').disabled, false);
+  // A change to omission evidence alone must invalidate the previous summary.
+  setUnlisted(7);
+  await refresh();
+  assert.match(note.textContent, /Omission counts unavailable/);
+  assert.doesNotMatch(note.textContent, /3 reports/);
+  setQueue({ pendingDownloads: 0, omissionTimes: [] });
+  setUnlisted(0);
+  await refresh();
+  assert.match(note.textContent, /No omissions recorded/);
+  assert.deepEqual(calls, Array(6).fill('GET'));
+});

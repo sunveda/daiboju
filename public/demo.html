@@ -516,6 +516,7 @@ function showOmissions(data, choose) {
   // same instant as either endpoint is handled by the matching shortcut.
   const between = new Map();
   const ties = new Set();
+  const byDay = new Map();
   let unmatchedReports = 0;
   const items = [];
   let total = 0;
@@ -560,7 +561,12 @@ function showOmissions(data, choose) {
         }
         item.append(jump);
       }
+      const daily = byDay.get(day) ?? { reports: 0, times: 0, matching: 0 };
+      daily.reports += count;
+      daily.times++;
+      byDay.set(day, daily);
       if (listed[cursor]?.instant === instant) {
+        daily.matching++;
         ties.add(cursor);
         item.textContent += ' · Another saved report lists this area';
         shortcut(listed[cursor].row, 'matching');
@@ -610,13 +616,13 @@ function showOmissions(data, choose) {
   }
   // Discard the entire partial index on a malformed or incomplete breakdown.
   if (!panel.hidden || (data?.unlistedReports === 0 && Array.isArray(data.omissionTimes) &&
-      data.omissionTimes.length === 0)) return { between, ties };
+      data.omissionTimes.length === 0)) return { between, ties, byDay };
 }
 
 function issueDay(row) {
   return exactJst(row.issuedAt).slice(0, 10);
 }
-function showSavedDays(rows = []) {
+function showSavedDays(rows = [], intervals) {
   const day = $('follow-day');
   const previous = day.value;
   const counts = new Map();
@@ -624,15 +630,27 @@ function showSavedDays(rows = []) {
     const key = issueDay(row);
     counts.set(key, (counts.get(key) ?? 0) + 1);
   }
+  // A report can omit the area for an entire date. Offer no jump on such dates.
+  if (rows.length && intervals) {
+    for (const key of intervals.byDay.keys()) if (!counts.has(key)) counts.set(key, 0);
+  }
   const multi = counts.size > 1;
   $('follow-days').hidden = !multi;
-  day.replaceChildren();
+  const choices = multi ? [['', 'Choose a date']] : [];
   if (multi) {
-    day.add(new Option('Choose a date', ''));
-    for (const [key, count] of counts) day.add(new Option(key + ' · ' + count + ' saved', key));
-    day.value = counts.has(previous) ? previous : '';
+    for (const key of [...counts.keys()].sort()) {
+      const reports = intervals?.byDay.get(key)?.reports;
+      choices.push([key, key + ' · ' + counts.get(key) + ' saved' +
+        (reports ? ' · ' + reports + ' omitted this area' : '')]);
+    }
   }
-  showDayPlan(rows);
+  if (day.options.length !== choices.length || choices.some(([key, label], index) =>
+      day.options[index].value !== key || day.options[index].text !== label)) {
+    day.replaceChildren();
+    for (const [key, label] of choices) day.add(new Option(label, key));
+    day.value = multi && counts.has(previous) ? previous : '';
+  }
+  showDayPlan(rows, intervals);
 }
 
 // Use the current archive and its original positions. Never infer a change
@@ -656,15 +674,23 @@ function dayPlan(rows) {
   return { first, last: end - 1, counts, changes };
 }
 
-function showDayPlan(rows) {
+function showDayPlan(rows, intervals) {
+  const daily = intervals?.byDay.get($('follow-day').value);
+  const coverage = !intervals ? ' Omission counts unavailable.' :
+    !daily ? ' No omissions recorded for this date.' :
+    ' ' + daily.reports + (daily.reports === 1 ? ' report omitted' : ' reports omitted') +
+    ' this area at ' + daily.times + (daily.times === 1 ? ' issue time' : ' issue times') +
+    '. Times also listed in saved bulletins: ' + daily.matching +
+    '. An omission does not establish a level change or cancellation.';
   const plan = dayPlan(rows);
   $('follow-first').disabled = !plan;
   $('follow-last').hidden = !plan || plan.first === plan.last;
   $('follow-day-change').hidden = !plan?.changes.length;
   const note = $('follow-day-summary');
-  note.hidden = !plan;
+  const omissionsOnly = !plan && daily && !followExpired && !$('follow-days').hidden;
+  note.hidden = !plan && !omissionsOnly;
   if (!plan) {
-    note.textContent = '';
+    note.textContent = omissionsOnly ? 'No saved bulletin for this area on this date.' + coverage : '';
     return;
   }
   const { first, last, counts } = plan;
@@ -673,7 +699,7 @@ function showDayPlan(rows) {
   note.textContent = span + ' · ' + exactJst(rows[first].issuedAt) +
     (last === first ? '' : ' to ' + exactJst(rows[last].issuedAt)) +
     '. Reported increases ' + counts.escalation + ' · decreases ' + counts.downgrade +
-    ' · cancellations ' + counts.cancellation + '. Saved records only.';
+    ' · cancellations ' + counts.cancellation + '. Saved records only.' + coverage;
 }
 function compareSavedLevel(earlier, reported) {
   return Number.isInteger(earlier) && Number.isInteger(reported)
@@ -1877,7 +1903,6 @@ if (municipalFollow) {
         clearBulletinReturn();
         clearFileCheck();
         clearChangeCheck();
-        showSavedDays(rows);
         select.replaceChildren(new Option('Choose a saved bulletin', ''));
         for (const row of rows) select.add(new Option(issueLabel(row), row.id));
         select.value = selected?.id ?? '';
@@ -1899,6 +1924,7 @@ if (municipalFollow) {
         if (select.selectedIndex === index + 1) select.focus();
         else selectSaved(index + 1);
       });
+      showSavedDays(rows, intervals);
       const updatedOrigins = savedIssuances(rows, intervals);
       // A newly archived omission can break a link even with identical municipal rows.
       const linksChanged = updatedOrigins.some((trace, i) =>
@@ -2076,7 +2102,7 @@ if (municipalFollow) {
     result.textContent = extras ? match + ' Extra fields were ignored.' : match;
   };
   const day = $('follow-day');
-  day.onchange = () => showDayPlan(displayed);
+  day.onchange = () => showDayPlan(displayed, intervals);
   function chooseOnDay(which) {
     // Late additions can move either endpoint even when the date remains.
     const plan = dayPlan(displayed);
