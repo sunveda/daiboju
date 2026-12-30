@@ -4076,7 +4076,7 @@ test('paired trace uses two verified issuances, excludes unrelated reports and r
   trace().onclick();
   const jumps = () => get('joint-jumps').items;
   assert.deepEqual(jumps().map(button => button.textContent),
-    ['Jump to rain issuance #9', 'Jump to landslide issuance #1', 'Jump to both changes']);
+    ['Jump to rain issuance #9', 'Jump to landslide issuance #1', 'Jump to both changes', 'Show only shared times']);
   for (const [index, row] of [[0, 1], [1, 0], [2, 2]]) {
     jumps()[index].onclick();
     assert.equal(list()[row].focused, true);
@@ -4091,6 +4091,10 @@ test('paired trace uses two verified issuances, excludes unrelated reports and r
   assert.match(list()[0].children[1].textContent, /^Landslide · #1/);
   assert.match(list()[1].children[1].textContent, /^Rain · #9/);
   assert.equal(list()[2].children.length, 3);
+  jumps().at(-1).onclick();
+  assert.equal(list().length, 1);
+  assert.equal(list()[0].focused, true);
+  assert.deepEqual(jumps().map(button => button.textContent), ['Jump to both changes', 'Show all trace times']);
   assert.equal(get('joint-totals').hidden, true);
   get('joint-back').onclick();
   assert.equal(get('joint-list').start, 9);
@@ -4099,6 +4103,44 @@ test('paired trace uses two verified issuances, excludes unrelated reports and r
   get('joint-product').onchange();
   get('joint-next').onclick();
   assert.equal(trace(), undefined);
+  assert.deepEqual(calls, original);
+});
+
+test('shared times span pages without counting omissions or dropping full trace totals', async () => {
+  const h = pairedArchive();
+  for (const [i, row] of h.timeline.entries()) {
+    const b = row.rain.bulletin;
+    Object.assign(b, { status: i ? '継続' : '発表', link: i ? 'linked' : 'issuance', issuanceId: 'r0' });
+    if (i === 9) Object.assign(b, { status: '解除', level: null, reportedChange: 'cancellation' });
+    if (i) row.landslide = { unlistedReports: 0, bulletin: {
+      ...b, position: i, status: i === 1 ? '発表' : b.status, previousLevel: i === 1 ? null : 3,
+      link: i === 1 ? 'issuance' : 'linked', bulletinId: 'l' + i, issuanceId: 'l1',
+    } };
+  }
+  Object.assign(h.products.landslide, { bulletinCount: 9, unlistedReports: 2 });
+  const { get, calls } = await mountConsole({ scenarios: {}, jointHistory: h });
+  const original = [...calls];
+  const rows = () => get('joint-list').items;
+  const jumps = () => get('joint-jumps').items;
+  const summary = () => get('joint-count').textContent;
+  get('joint-next').onclick();
+  rows().at(-1).children[3].onclick();
+  get('joint-next').onclick();
+  const full = summary().split('Issue times 9–10')[0];
+  assert.match(full, /Saved reports 10/);
+  jumps().at(-1).onclick();
+  assert.equal(summary(), full + 'Showing only shared times. Counts cover the full trace.\nIssue times 1–8 of 9');
+  assert.equal(rows()[0].focused, true);
+  assert.match(rows()[0].children[1].textContent, /^Rain · #2 /);
+  assert.equal(jumps()[0].textContent, 'Jump to landslide issuance #1');
+  jumps()[1].onclick();
+  assert.equal(rows().length, 1);
+  assert.equal(rows()[0].focused, true);
+  assert.equal(get('joint-next').disabled, true);
+  jumps().at(-1).onclick();
+  assert.equal(summary(), full + 'Issue times 1–8 of 10');
+  assert.equal(rows()[0].focused, true);
+  assert.equal(jumps()[0].textContent, 'Jump to rain issuance #1');
   assert.deepEqual(calls, original);
 });
 
@@ -4125,6 +4167,7 @@ test('paired report counts stop at the chosen time and distinguish shared update
   const counts = 'Saved reports 9\nReported escalations 1 · Downgrades 0 · Cancellations 0';
   assert.equal(summary().split(counts).length - 1, 2);
   assert.match(summary(), /Issue times with both reports 9 · With both changes 1/);
+  assert.equal(get('joint-jumps').items.length, 3);
   get('joint-next').onclick();
   assert.equal(summary().split(counts).length - 1, 2);
   assert.match(summary(), /Issue times 9–9 of 9/);
