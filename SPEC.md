@@ -577,6 +577,8 @@ The version 1 `municipal-drill-paired-trace` file marks `drill` true and `curren
 
 For example, select **Both list the area** in Nago. At 05:51 JST neither selected report records a change. At 10:19 JST only rain records a downgrade. In each trace, **Jump to selected reports** focuses the pair at that time. **No reported change** describes the selected report alone. It says nothing about the current warning.
 
+Use **Check a paired trace (JSON)** in the paired drill to compare a saved file byte for byte with the full download for the selected pair, even when only shared times are visible. The browser keeps the file local and clears the result on a view change. An exact match confirms only the saved reports through that issue time. Current warning status remains unknown.
+
 To check an unedited download offline, supply the same archive, municipality and JST dates. Choose the exact saved issue time independently. For example, for the 13:47 Nago pair run the following command.
 
 ~~~sh
