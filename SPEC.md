@@ -577,6 +577,14 @@ The version 1 `municipal-drill-paired-trace` file marks `drill` true and `curren
 
 For example, select **Both list the area** in Nago. At 05:51 JST neither selected report records a change. At 10:19 JST only rain records a downgrade. In each trace, **Jump to selected reports** focuses the pair at that time. **No reported change** describes the selected report alone. It says nothing about the current warning.
 
+To check an unedited download offline, supply the same archive, municipality and JST dates. Choose the exact saved issue time independently. For example, for the 13:47 Nago pair run the following command.
+
+~~~sh
+python3 scripts/archive_jma.py drill-timeline .jma-replay/bulletins.sqlite 4720900 2026-11-27 2026-11-28 --check-pair 2026-11-27T13:47:00+09:00 daiboju-drill-pair-4720900-r13-l8.json
+~~~
+
+The read-only command rebuilds both sequences from their respective issuances through that time. It compares the complete UTF-8 file, including indentation and the final newline. A match returns a short drill receipt with the area, cutoff and issue time count. A missing issuance, a different window or any byte difference fails the check. Changed archive evidence or reformatting can cause a mismatch. A match only confirms agreement with this local archive. Current warning status remains unknown.
+
 In a combined trace use **Jump to rain issuance**, **Jump to landslide issuance** or, when both changes are recorded, **Jump to both changes**. In an individual sequence or gap with multiple times, jump to the first or last time. **Selected report** also appears when you opened the trace from a report between those endpoints. The controls move focus to the saved issue time on its own page, leaving the original archive page and filters available on return.
 
 **Matching reports across all pages** counts the reports that match the product, category and JST date. One issue time can include a rain cancellation and a landslide downgrade. Under **Changes or cancellations** those count separately, while **Cancellations** counts only the rain report in that example. **All saved times** separates reports listing the area from reports omitting it, including multiple omissions at the same time. **Area omitted** counts only those omissions. Context reports are excluded. Opening a sequence or tracing a gap hides the totals until you return.

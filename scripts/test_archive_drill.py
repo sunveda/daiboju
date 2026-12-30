@@ -740,6 +740,56 @@ class ArchiveDrillTests(unittest.TestCase):
             self.assertEqual(single["timeline"], timeline[:-2])
             self.assertEqual(path.read_bytes(), before)
 
+    def test_check_pair_download_uses_each_issuance_and_a_fixed_cutoff(self):
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / "archive.sqlite"
+            self.collect_nago(path)
+            before = path.read_bytes()
+            cmd = [sys.executable, ROOT / "scripts/archive_jma.py", "drill-timeline", path,
+                   CODE, DAY.isoformat(), "2026-11-28"]
+            rows = json.loads(subprocess.check_output(cmd))["timeline"]
+            receipt = Path(folder) / "pair.json"
+            for clock, rain, slide, count in [("10:19:00", 12, 7, 10), ("13:47:00", 13, 8, 11)]:
+                stamp = f"2026-11-27T{clock}+09:00"
+                selected = []
+                for row in rows:
+                    entry = {"issuedAt": row["issuedAt"]}
+                    for key, start, end in [("rain", 5, rain), ("landslide", 4, slide)]:
+                        if key in row and start <= row[key]["bulletin"]["position"] <= end:
+                            entry[key] = row[key]
+                    if len(entry) > 1:
+                        selected.append(entry)
+                saved = dict(kind="municipal-drill-paired-trace", version=1, drill=True,
+                             currentWarningStatus="unknown", areaCode=CODE, start=DAY.isoformat(),
+                             end="2026-11-28", through=stamp, timeline=selected)
+                data = (json.dumps(saved, ensure_ascii=False, indent=2) + "\n").encode()
+                receipt.write_bytes(data)
+                check = cmd + ["--check-pair", stamp, receipt]
+                run = subprocess.run(check, capture_output=True)
+                self.assertEqual(run.returncode, 0, run.stderr)
+                self.assertEqual(json.loads(run.stdout), dict(match=True, version=1, drill=True,
+                                 currentWarningStatus="unknown", areaCode=CODE, through=stamp, issueTimes=count))
+                self.assertEqual(receipt.read_bytes(), data)
+            for content in (data[:-1], data + b"private", data.replace(b'"version": 1', b'"version": true'),
+                            data.replace(b'"position": 5', b'"position": 4'), data.replace(b'unknown', b'private'),
+                            data.replace(b'2026-11-28', b'2026-11-29')):
+                receipt.write_bytes(content)
+                run = subprocess.run(check, capture_output=True)
+                self.assertNotEqual(run.returncode, 0)
+                self.assertEqual(run.stdout, b"")
+                self.assertIn(b"does not match", run.stderr)
+                self.assertNotIn(b"private", run.stderr)
+            receipt.write_bytes(data)
+            for bad in (cmd[:-1] + check[-3:], cmd + ["--check-pair", rows[0]["issuedAt"], receipt],
+                        cmd + ["--check-pair", rows[-1]["issuedAt"], receipt],
+                        cmd + ["--check-pair", "private", receipt], cmd + ["--check-pair", stamp, folder]):
+                run = subprocess.run(bad, capture_output=True)
+                self.assertNotEqual(run.returncode, 0)
+                self.assertEqual(run.stdout, b"")
+                self.assertNotIn(b"private", run.stderr)
+                self.assertNotIn(b"Traceback", run.stderr)
+            self.assertEqual(path.read_bytes(), before)
+
     def test_joint_timeline_keeps_omissions_and_equal_instants_separate(self):
         rain = (FIXTURES / RAIN).read_bytes()
         utc = rain.replace(b"2026-11-27T02:00:00+09:00", b"2026-11-26T17:00:00Z")

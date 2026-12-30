@@ -1421,6 +1421,42 @@ def drill_timeline(db, area_code, start, end):
     }
 
 
+def check_pair_file(path, snapshot, start, end, through):
+    """Rebuild a browser download using only the archive and the requested cutoff."""
+    if not path.is_file():
+        raise ValueError("Expected a local paired trace file")
+    rows = snapshot["timeline"]
+    stop = next((i for i, row in enumerate(rows) if row["issuedAt"] == through), None)
+    if stop is None:
+        raise ValueError("Expected an exact saved JST issue time in this window")
+    origins = {}
+    for hazard in ("rain", "landslide"):
+        report = rows[stop].get(hazard, {}).get("bulletin")
+        if not report or report["issuanceId"] is None:
+            raise ValueError("Both selected reports need a linked issuance")
+        origins[hazard] = report["issuanceId"]
+
+    timeline = []
+    for row in rows[:stop + 1]:
+        entry = {"issuedAt": row["issuedAt"]}
+        for hazard, origin in origins.items():
+            report = row.get(hazard, {}).get("bulletin")
+            if report and report["issuanceId"] == origin:
+                entry[hazard] = row[hazard]
+        if len(entry) > 1:
+            timeline.append(entry)
+    result = {"kind": "municipal-drill-paired-trace", "version": 1, "drill": True,
+              "currentWarningStatus": "unknown", "areaCode": snapshot["areaCode"],
+              "start": start.isoformat(), "end": end.isoformat(), "through": through, "timeline": timeline}
+    expected = (json.dumps(result, ensure_ascii=False, indent=2) + "\n").encode("utf-8")
+    # Match the exact download, including formatting and the final newline.
+    with path.open("rb") as source:
+        if source.read(len(expected) + 1) != expected:
+            raise ValueError("Paired trace does not match this archive, date window and cutoff")
+    return {"match": True, "version": 1, "drill": True, "currentWarningStatus": "unknown",
+            "areaCode": snapshot["areaCode"], "through": through, "issueTimes": len(timeline)}
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     commands = parser.add_subparsers(dest="command", required=True)
@@ -1555,6 +1591,8 @@ def main():
     combined.add_argument("area_code", help="seven-digit JMA municipal area code")
     combined.add_argument("start", type=date.fromisoformat, help="first JST issue date (YYYY-MM-DD)")
     combined.add_argument("end", type=date.fromisoformat, nargs="?", help="last JST issue date (inclusive)")
+    combined.add_argument("--check-pair", nargs=2, metavar=("THROUGH", "FILE"),
+                          help="check the exact paired drill download at a saved JST issue time offline")
     flashes = commands.add_parser("weather-flashes", help="show prefectural weather flashes and legacy record-rain reports")
     flashes.add_argument("database")
     flashes.add_argument("start", type=date.fromisoformat, help="first JST issue date (YYYY-MM-DD)")
@@ -1774,7 +1812,11 @@ def main():
                 print(json.dumps({"reports": reports, "pendingDownloadsByProduct": pending}, ensure_ascii=False, indent=2))
                 return 0
             if args.command == "drill-timeline":
-                result = drill_timeline(db, args.area_code, args.start, args.end or args.start)
+                end = args.end or args.start
+                result = drill_timeline(db, args.area_code, args.start, end)
+                if args.check_pair:
+                    through, filename = args.check_pair
+                    result = check_pair_file(Path(filename), result, args.start, end, through)
                 print(json.dumps(result, ensure_ascii=False))
                 return 0
             if args.command in ("drill-history", "drill-areas"):
