@@ -4560,10 +4560,19 @@ test('checking a different saved cutoff offers only an exact filtered pair and w
   assert.match(status.textContent, /^Does not match.*another pair/);
   assert.match(status.textContent, /Issue times in both 0 · Selected pair only 1 · Saved file only 2/);
   assert.equal(get('joint-count').textContent, initial);
+  const details = get('joint-differences');
+  assert.equal(details.hidden, false);
+  assert.equal(get('joint-rain-diff').textContent, 'Rain · In both 0 · Selected pair only 1 · Saved file only 1');
+  assert.equal(get('joint-landslide-diff').textContent, 'Landslide · In both 0 · Selected pair only 1 · Saved file only 2');
+  details.open = true;
   const stale = open.onclick;
   await check(new Blob([(await saved.text()).replace('"drill": true', '"drill": null')]));
   assert.equal(open.hidden, true);
   assert.equal(open.onclick, null);
+  assert.equal(details.hidden, true);
+  assert.equal(details.open, false);
+  assert.equal(get('joint-rain-diff').textContent, '');
+  assert.equal(get('joint-landslide-diff').textContent, '');
   assert.doesNotMatch(status.textContent, /Issue times in both/);
   stale();
   assert.equal(get('joint-count').textContent, initial);
@@ -4603,6 +4612,37 @@ test('verified pair comparison counts each issue time once and distinguishes the
   assert.match(result.textContent, /Current warning status unknown/);
   get('joint-other').onclick();
   assert.equal(result.textContent, 'Exact match · Issue times 3 · Current warning status unknown.');
+});
+
+test('shared times do not imply shared reports when just one issuance restarts', async () => {
+  let saved;
+  const download = {
+    urls: { createObjectURL(blob) { saved = blob; return 'blob:pair'; } },
+    link: { click() {} }, schedule() {},
+  };
+  const { get, calls } = await mountConsole({ scenarios: {}, jointHistory: staggeredPairs() }, download);
+  const before = [...calls];
+  const select = i => get('joint-list').items[i].children[3].onclick();
+  select(6);
+  get('joint-save').onclick();
+  get('joint-back').onclick();
+  get('joint-next').onclick();
+  select(0);
+  const picker = get('joint-file'), details = get('joint-differences');
+  assert.equal(details.hidden, true);
+  picker.files = [saved];
+  await picker.onchange();
+  assert.equal(details.hidden, false);
+  assert.match(get('joint-result').textContent, /Issue times in both 7/);
+  assert.equal(get('joint-rain-diff').textContent, 'Rain · In both 7 · Selected pair only 2 · Saved file only 0');
+  assert.equal(get('joint-landslide-diff').textContent, 'Landslide · In both 0 · Selected pair only 1 · Saved file only 7');
+  details.open = true;
+  get('joint-other').onclick();
+  assert.equal(details.hidden, true);
+  assert.equal(details.open, false);
+  assert.equal(get('joint-rain-diff').textContent, '');
+  assert.equal(get('joint-landslide-diff').textContent, '');
+  assert.deepEqual(calls, before);
 });
 
 test('a pending alternative pair cannot outlive the selected trace', async () => {

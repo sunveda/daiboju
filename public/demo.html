@@ -17,7 +17,7 @@
   .bulletin-choice select { margin-bottom: 8px; }
   .scen select[id$="-bulletin"] { padding-inline: 8px; font-size: 1rem; }
   .source-checksums { margin: 10px 0; padding: 0 10px; border: 1px solid var(--line); border-radius: 10px; }
-  .source-checksums summary { cursor: pointer; padding: 10px 0; min-height: 44px; font-weight: 700; }
+  .source-checksums summary, #joint-differences summary { cursor: pointer; padding: 10px 0; min-height: 44px; font-weight: 700; }
   .source-checksums p { border-top: 1px solid var(--line); padding: 8px 0; white-space: pre-line;
     font: .875rem/1.45 ui-monospace, monospace; }
   #volcano-search { width: 100%; min-width: 0; min-height: 44px; padding: 8px; font: inherit; box-sizing: border-box; margin: 4px 0 12px; }
@@ -177,6 +177,12 @@
       <p class="small" id="joint-check-hint">Compare an unedited download with the full paired trace on this device. No file is uploaded.</p>
       <input type="file" id="joint-file" accept=".json,application/json" aria-describedby="joint-check-hint">
       <p class="small" id="joint-result" role="status"></p>
+      <details id="joint-differences" hidden>
+        <summary>Compare saved reports by product</summary>
+        <p class="small">A shared issue time can include different products. Each history starts at its own issuance.</p>
+        <p class="small" id="joint-rain-diff"></p>
+        <p class="small" id="joint-landslide-diff"></p>
+      </details>
       <button type="button" id="joint-other" aria-describedby="joint-result" class="btn ghost" aria-controls="joint-count joint-list" hidden></button>
     </div>
     <div id="joint-jumps" class="row" hidden></div>
@@ -761,8 +767,11 @@ function showJointArchive(history) {
   }
   function pairDownload(pair, times) {
     const picker = $('joint-file'), result = $('joint-result');
-    const other = $('joint-other');
+    const other = $('joint-other'), details = $('joint-differences');
     function clearOffer() {
+      details.hidden = true;
+      details.open = false;
+      for (const key of hazards) $('joint-' + key + '-diff').textContent = '';
       other.hidden = true;
       other.onclick = null;
       other.textContent = '';
@@ -799,6 +808,19 @@ function showJointArchive(history) {
         result.textContent += ' Exact match for another pair in these results.' +
           ' Issue times in both ' + shared + ' · Selected pair only ' + (selected.size - shared) +
           ' · Saved file only ' + (match.times.length - shared) + '. Current warning status unknown.';
+        // Both exports come from this timeline. A row can belong to just one product in either pair.
+        for (const key of hazards) {
+          let both = 0, selectedOnly = 0, fileOnly = 0;
+          for (const row of timeline) {
+            const here = inPair(row, key, pair), there = inPair(row, key, match.pair);
+            if (here && there) both++;
+            else if (here) selectedOnly++;
+            else if (there) fileOnly++;
+          }
+          $('joint-' + key + '-diff').textContent = names[key] + ' · In both ' + both +
+            ' · Selected pair only ' + selectedOnly + ' · Saved file only ' + fileOnly;
+        }
+        details.hidden = false;
         other.textContent = 'Open matching pair · ' +
           match.pair.issuedAt.slice(0, -6).replace('T', ' ') + ' JST';
         other.onclick = () => { if (active()) showSavedPair(match); };
