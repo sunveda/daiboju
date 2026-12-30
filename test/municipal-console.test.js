@@ -4535,6 +4535,69 @@ function staggeredPairs() {
   return h;
 }
 
+test('checking a different saved cutoff offers only an exact filtered pair and waits for a click', async () => {
+  let saved;
+  const download = {
+    urls: { createObjectURL(blob) { saved = blob; return 'blob:pair'; } },
+    link: { click() {} }, schedule() {},
+  };
+  const { get, calls } = await mountConsole({ scenarios: {}, jointHistory: staggeredPairs() }, download);
+  const callsBefore = [...calls];
+  const select = i => get('joint-list').items[i].children[3].onclick();
+  const picker = get('joint-file'), open = get('joint-other'), status = get('joint-result');
+  const check = file => { picker.files = [file]; return picker.onchange(); };
+  get('joint-next').onclick();
+  select(1);
+  get('joint-save').onclick();
+  get('joint-back').onclick();
+  get('joint-prev').onclick();
+  select(0);
+  assert.equal(open.hidden, true);
+  const initial = get('joint-count').textContent;
+  await check(saved);
+  assert.equal(open.hidden, false);
+  assert.equal(open.textContent, 'Open matching pair · 2026-11-28 00:00:00 JST');
+  assert.match(status.textContent, /^Does not match.*another pair/);
+  assert.equal(get('joint-count').textContent, initial);
+  const stale = open.onclick;
+  await check(new Blob([(await saved.text()).replace('"drill": true', '"drill": null')]));
+  assert.equal(open.hidden, true);
+  assert.equal(open.onclick, null);
+  stale();
+  assert.equal(get('joint-count').textContent, initial);
+  await check(saved);
+  open.onclick();
+  assert.match(get('joint-count').textContent, /^Through 2026-11-28 00:00:00 JST/);
+  assert.match(status.textContent, /^Exact match.*Issue times 2.*unknown/);
+  assert.equal(open.hidden, true);
+  assert.equal(get('joint-count').focused, true);
+  get('joint-back').onclick();
+  assert.equal(get('joint-list').items[1].children[3].focused, true);
+  get('joint-day').value = '2026-11-27';
+  get('joint-day').onchange();
+  select(0);
+  await check(saved);
+  assert.equal(open.hidden, true);
+  assert.doesNotMatch(status.textContent, /another pair/);
+  assert.deepEqual(calls, callsBefore);
+});
+
+test('a pending alternative pair cannot outlive the selected trace', async () => {
+  const { get } = await mountConsole({ scenarios: {}, jointHistory: staggeredPairs() });
+  get('joint-list').items[0].children[3].onclick();
+  const picker = get('joint-file');
+  let finish, started;
+  const ready = new Promise(resolve => { started = resolve; });
+  picker.files = [{ size: 2, slice: () => ({text: () => new Promise(resolve => { finish = resolve; started(); })}) }];
+  const pending = picker.onchange();
+  await ready;
+  get('joint-pairs').items[0].onclick();
+  finish('{"through": "2026-11-28T00:00:00+09:00"}');
+  await pending;
+  assert.equal(get('joint-other').hidden, true);
+  assert.equal(get('joint-result').textContent, '');
+});
+
 test('reopens only byte-identical paired files among the filtered times, with focus on the matching page', async () => {
   let saved;
   const download = {
