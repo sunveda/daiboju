@@ -147,7 +147,7 @@
       <option value="omissions">Area omitted</option>
       <option value="linked">Updates with a saved issuance</option>
       <option value="unlinked">Updates without a linked issuance</option>
-      <option value="boundaries">Reports explaining missing links</option>
+      <option value="boundaries">Reports behind gaps</option>
     </select>
     <div id="joint-dates" hidden>
       <label for="joint-day">Issue date (JST)</label>
@@ -525,7 +525,7 @@ function showJointArchive(history) {
   const dates = [...new Set(timeline.map(row => row.issuedAt.slice(0, 10)))];
   $('joint-dates').hidden = dates.length < 2;
   let sequence = null;
-  const boundaries = new Set(Array.from(gaps.values(), gap => gap.bulletin));
+  const boundaries = new Map(Array.from(gaps.values(), gap => [gap.bulletin, gap]));
   const breaks = {
     no_initial_issuance: 'No initial issuance in this window',
     after_cancellation: 'After cancellation',
@@ -677,21 +677,30 @@ function showJointArchive(history) {
         if (context || (sequence?.gap && gap !== sequence.gap)) {
           detail.textContent = 'Context only · ' + detail.textContent;
         }
-        if (!sequence && !context && (origin || gap)) {
+        function addTrace(label, selectedOrigin, selectedGap) {
           const button = document.createElement('button');
           button.type = 'button';
           button.className = 'btn ghost';
-          button.textContent = origin ? 'Show ' + key + ' sequence · #' + origin.position :
-            'Trace ' + key + ' gap · #' + gap.bulletin.position;
-          button.setAttribute('aria-label', button.textContent + ' from report #' + bulletin.position);
+          button.textContent = label;
+          button.setAttribute('aria-label', label + ' from report #' + bulletin.position);
           button.onclick = () => {
-            sequence = { key, origin, gap, page, bulletin };
+            sequence = { key, origin: selectedOrigin, gap: selectedGap, page, bulletin };
             page = 0;
             render();
             back.focus();
           };
-          if (restore?.key === key && restore.bulletin === bulletin) returnButton = button;
+          if (restore?.key === key && restore.bulletin === bulletin &&
+              restore.gap === selectedGap) returnButton = button;
           detail.append(button);
+        }
+        if (!sequence && !context && bulletin) {
+          // A cancellation may belong to a sequence or a different gap.
+          // Only offer the later trace if a saved update actually refers back.
+          const later = boundaries.get(bulletin);
+          if (later && later !== gap)
+            addTrace('Trace ' + key + ' gap after #' + bulletin.position, undefined, later);
+          if (origin) addTrace('Show ' + key + ' sequence · #' + origin.position, origin, undefined);
+          if (gap) addTrace('Trace ' + key + ' gap · #' + gap.bulletin.position, undefined, gap);
         }
         item.append(detail);
       }
