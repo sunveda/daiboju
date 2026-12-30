@@ -632,6 +632,21 @@ class ArchiveDrillTests(unittest.TestCase):
                 self.assertEqual(json.loads(subprocess.check_output(cmd)), {
                     "match": True, "version": version, "changes": 4 if hazard == "rain" else 3})
                 self.assertEqual(saved.read_bytes(), data)
+                opposite = cmd[:-1] if version == 2 else [*cmd, "--with-issuance"]
+                result = subprocess.run(opposite, capture_output=True)
+                hint = (b"Matches version 1. Remove --with-issuance and check again." if version == 1
+                        else b"Matches version 2. Add --with-issuance and check again.")
+                self.assertEqual(result.returncode, 1)
+                self.assertEqual(result.stdout, b"")
+                self.assertEqual(result.stderr.strip(), b"Different from the current changes export. " + hint)
+                self.assertEqual(saved.read_bytes(), data)
+                # A full prefix, a trailing byte and a last-byte substitution must never produce a hint.
+                for bad in (data[:-1], data + b"x", data[:-1] + b"x"):
+                    saved.write_bytes(bad)
+                    result = subprocess.run(opposite, capture_output=True)
+                    self.assertEqual(result.returncode, 1)
+                    self.assertEqual(result.stdout, b"")
+                    self.assertEqual(result.stderr.strip(), b"Different from the current changes export")
                 for bad in (data[:-1], data + b"private", data.replace(b"4720900", b"4720901")):
                     saved.write_bytes(bad)
                     result = subprocess.run(cmd, capture_output=True)
