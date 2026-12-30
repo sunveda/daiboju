@@ -80,7 +80,8 @@
   #wind-comparison label:has(input) { display: flex; align-items: baseline; gap: .4rem; }
   #wind-counts { margin-top: .5rem; }
   #wind-save { max-width: 100%; white-space: normal; }
-  #wind-save-note:empty { display: none; }
+  #wind-save-note:empty, #wind-check-note:empty { display: none; }
+  #wind-file { box-sizing: border-box; max-width: 100%; }
   @media (max-width: 420px) {
     #wind-changes th, #wind-changes td, #wind-single th, #wind-single td { padding-inline: .15rem; }
     #wind-changes thead th, #wind-single table { font-size: .8rem; }
@@ -332,6 +333,10 @@
       <p id="wind-counts" role="status"></p>
       <button type="button" id="wind-save" class="btn ghost" disabled>Save visible comparison (JSON)</button>
       <p class="small" id="wind-save-note" role="status"></p>
+      <label for="wind-file">Check a saved comparison (JSON)</label>
+      <p id="wind-check-hint" class="small muted">Compare the exact file with the visible rows, filters and bulletins on this device. Nothing is uploaded.</p>
+      <input type="file" id="wind-file" accept=".json,application/json" aria-describedby="wind-check-hint" disabled>
+      <p class="small" id="wind-check-note" role="status"></p>
       <table id="wind-changes"><caption id="wind-caption">Changed three-hour periods (JST)</caption>
         <thead><tr><th scope="col">Period</th><th scope="col">Earlier</th><th scope="col">Selected</th></tr></thead>
         <tbody id="wind-differences"></tbody>
@@ -2177,6 +2182,7 @@ function clearResults() {
   $('wind-save').disabled = true;
   $('wind-save').onclick = null;
   $('wind-save-note').textContent = '';
+  clearWindCheck();
   $('wind-minimum').oninput = null;
   $('wind-minimum').value = '';
   $('wind-minimum').removeAttribute('aria-invalid');
@@ -2509,6 +2515,14 @@ function matchesWind(result, expected) {
     ['source', 'issuedAt', 'eventId', 'serial', 'infoType', 'status', 'storm'].every(k => actual[k] === expected[k]);
 }
 
+function clearWindCheck() {
+  const picker = $('wind-file');
+  picker.value = '';
+  picker.disabled = true;
+  picker.onchange = null;
+  $('wind-check-note').textContent = '';
+}
+
 function showWindChanges(earlier, selected) {
   const step = 3 * 3600000;
   const from = Date.parse(selected.forecastStart);
@@ -2553,6 +2567,7 @@ function showWindChanges(earlier, selected) {
   const save = $('wind-save');
   const note = $('wind-save-note');
   function showComparison() {
+    clearWindCheck();
     save.disabled = true;
     save.onclick = null;
     note.textContent = '';
@@ -2608,12 +2623,36 @@ function showWindChanges(earlier, selected) {
       })),
     };
     save.disabled = false;
+    function windFile() {
+      return new Blob([JSON.stringify(snapshot, null, 2) + '\n'], {type:'application/json'});
+    }
+    const picker = $('wind-file'), result = $('wind-check-note');
+    let reading = 0;
+    picker.disabled = false;
+    // Each render gets its own handler. Discard late reads from previous
+    // comparisons as well as earlier choices within this comparison.
+    picker.onchange = async function checkWind() {
+      if (picker.onchange !== checkWind) return;
+      const file = picker.files?.[0], request = ++reading;
+      picker.value = '';
+      result.textContent = '';
+      if (!file) return;
+      const current = () => picker.onchange === checkWind && reading === request;
+      try {
+        result.textContent = 'Checking this file locally…';
+        const same = await sameFileBytes(file, windFile());
+        if (current()) result.textContent = same
+          ? 'Exact match with the visible comparison export.'
+          : 'Different from the visible export. Check the bulletins, filters and file.';
+      } catch {
+        if (current()) result.textContent = 'Could not check this file. Try again.';
+      }
+    };
     save.onclick = function downloadWind() {
       if (save.onclick !== downloadWind || save.disabled) return;
       let url;
       try {
-        const blob = new Blob([JSON.stringify(snapshot, null, 2) + '\n'], {type:'application/json'});
-        url = URL.createObjectURL(blob);
+        url = URL.createObjectURL(windFile());
         const link = document.createElement('a');
         link.href = url;
         link.download = 'daiboju-drill-wind-' + snapshot.areaCode + '.json';
