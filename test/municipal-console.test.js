@@ -24,6 +24,7 @@ async function mountConsole(catalog = { scenarios: {} }, download = null, { cloc
     for (const control of group.children) if (control.id) controls.set(control.id, control);
   };
   controls.set('follow-bulletin', select);
+  controls.set('joint-day', { options: [], value: '', replaceChildren(...items) { this.options = items; this.value = ''; } });
   controls.set('follow-omission-date', {
     options: [], value: '',
     replaceChildren(...items) { this.options = items; this.value = ''; },
@@ -3888,6 +3889,64 @@ test('the first gap persists through an unresolved cancellation, which starts th
   assert.doesNotMatch(rain(4), /Explains a missing link/);
   assert.match(rows()[4].children[2].textContent, /Explains a missing link/);
   assert.deepEqual(calls, before);
+});
+
+test('issue dates count matching times once and keep cross-midnight gaps intact', async () => {
+  const h = pairedArchive();
+  h.end = '2026-11-28';
+  h.timeline[9].issuedAt = '2026-11-28T00:00:00+09:00';
+  const { get, calls } = await mountConsole({ scenarios: {}, jointHistory: h });
+  const before = [...calls];
+  const day = get('joint-day');
+  const filter = get('joint-filter');
+  const rows = () => get('joint-list').items;
+  const labels = () => Array.from(day.options, o => o.text);
+  assert.deepEqual(labels(), ['All dates (10)', '2026-11-27 (9)', '2026-11-28 (1)']);
+  get('joint-next').onclick();
+  day.value = h.end;
+  day.onchange();
+  assert.equal(get('joint-list').start, 1);
+  assert.equal(rows().length, 1);
+  assert.match(rows()[0].children[0].textContent, /2026-11-28 00:00:00 JST/);
+  filter.value = 'omissions';
+  filter.onchange();
+  assert.deepEqual(labels(), ['All dates (2)', '2026-11-27 (1)', '2026-11-28 (1)']);
+  assert.equal(day.value, h.end);
+  rows()[0].children[1].child.onclick();
+  assert.ok(day.disabled && filter.disabled);
+  assert.equal(rows().length, 8);
+  assert.match(get('joint-count').textContent, /Unresolved reports 10/);
+  get('joint-back').onclick();
+  assert.equal(day.disabled, false);
+  assert.equal(day.value, h.end);
+  assert.equal(filter.value, 'omissions');
+  assert.ok(rows()[0].children[1].child.focused);
+  filter.value = 'linked';
+  filter.onchange();
+  assert.equal(day.value, h.end);
+  assert.deepEqual(labels(), ['All dates (0)', '2026-11-27 (0)', '2026-11-28 (0)']);
+  assert.equal(rows().length, 0);
+  assert.match(get('joint-count').textContent, /2026-11-28/);
+  assert.deepEqual(calls, before);
+});
+
+test('day selection pauses for a linked sequence and resumes on the saved day', async () => {
+  const h = linkedArchive();
+  h.end = '2026-11-28';
+  h.timeline[9].issuedAt = '2026-11-28T00:00:00+09:00';
+  const { get } = await mountConsole({ scenarios: {}, jointHistory: h });
+  const day = get('joint-day');
+  day.value = h.end;
+  day.onchange();
+  get('joint-list').items[0].children[1].child.onclick();
+  assert.ok(day.disabled);
+  assert.match(get('joint-count').textContent, /2026-11-27 10:08:00 · Last saved report 2026-11-28 00:00:00 JST/);
+  get('joint-back').onclick();
+  assert.equal(get('joint-list').items.length, 1);
+  assert.equal(day.value, h.end);
+  day.value = '';
+  day.onchange();
+  assert.equal(get('joint-list').items.length, 8);
 });
 
 test('a cancellation belongs to its own gap and only explains the next gap', async () => {

@@ -116,7 +116,7 @@
   #joint-list div { margin-top: .3rem; }
   #joint-list .btn { display: block; max-width: 100%; margin-top: .4rem; }
   #joint-back[hidden] { display: none; }
-  #joint-filter { width: 100%; min-width: 0; }
+  #joint-filter, #joint-day { width: 100%; min-width: 0; }
   .lane h2 { margin-bottom: 2px; }
   .lane-sub { margin-bottom: 12px; }
 </style>
@@ -140,6 +140,10 @@
       <option value="unlinked">Updates without a linked issuance</option>
       <option value="boundaries">Reports explaining missing links</option>
     </select>
+    <div id="joint-dates" hidden>
+      <label for="joint-day">Issue date (JST)</label>
+      <select id="joint-day" autocomplete="off" aria-controls="joint-list"></select>
+    </div>
     <button type="button" class="btn ghost" id="joint-back" hidden>Back to issue times</button>
     <p id="joint-count" role="status"></p>
     <ol id="joint-list"></ol>
@@ -506,6 +510,9 @@ function showJointArchive(history) {
   const limit = 8;
   let page = 0;
   const back = $('joint-back');
+  const day = $('joint-day');
+  const dates = [...new Set(timeline.map(row => row.issuedAt.slice(0, 10)))];
+  $('joint-dates').hidden = dates.length < 2;
   let sequence = null;
   const boundaries = new Set(Array.from(gaps.values(), gap => gap.bulletin));
   const breaks = {
@@ -555,9 +562,9 @@ function showJointArchive(history) {
   }
   function render(restore = null) {
     back.hidden = !sequence;
-    filter.disabled = !!sequence;
+    filter.disabled = day.disabled = !!sequence;
     let returnButton;
-    const matches = timeline.filter(row => {
+    const times = timeline.filter(row => {
       // Compare verified origin objects within one product, never by time alone.
       if (sequence) {
         const b = row[sequence.key]?.bulletin;
@@ -572,6 +579,20 @@ function showJointArchive(history) {
       if (filter.value === 'boundaries') return hazards.some(key => boundaries.has(row[key]?.bulletin));
       return true;
     });
+    // The validated issue timestamps already use +09:00. Count each time
+    // once even when both products contributed a report.
+    const selectedDay = !sequence && day.value;
+    if (!sequence && dates.length > 1) {
+      const counts = new Map();
+      for (const row of times) {
+        const key = row.issuedAt.slice(0, 10);
+        counts.set(key, (counts.get(key) ?? 0) + 1);
+      }
+      day.replaceChildren(new Option('All dates (' + times.length + ')', ''),
+        ...dates.map(key => new Option(key + ' (' + (counts.get(key) ?? 0) + ')', key)));
+      day.value = selectedDay;
+    }
+    const matches = selectedDay ? times.filter(row => row.issuedAt.slice(0, 10) === selectedDay) : times;
     const offset = page * limit;
     const visible = matches.slice(offset, offset + limit);
     let label = '';
@@ -582,7 +603,9 @@ function showJointArchive(history) {
     } else if (sequence) {
       label = names[sequence.key] + ' from issuance #' + sequence.origin.position + ' · ';
     }
-    $('joint-count').textContent = !matches.length ? 'No matching issue times in this archive.' : label +
+    const empty = selectedDay ? 'No matching issue times on ' + selectedDay + ' JST.' :
+      'No matching issue times in this archive.';
+    $('joint-count').textContent = !matches.length ? empty : label +
       'Issue times ' + (offset + 1) + '–' + (offset + visible.length) + ' of ' + matches.length +
       (sequence?.origin ? '\n' + sequenceSummary(matches, sequence.key) : '');
     prev.disabled = !page;
@@ -632,7 +655,7 @@ function showJointArchive(history) {
     page = restore.page;
     render(restore);
   };
-  filter.onchange = () => { page = 0; render(); };
+  filter.onchange = day.onchange = () => { page = 0; render(); };
   prev.onclick = () => { if (!prev.disabled) { page--; render(); } };
   next.onclick = () => { if (!next.disabled) { page++; render(); } };
   render();
