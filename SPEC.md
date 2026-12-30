@@ -906,6 +906,14 @@ With `--issuance unresolved`, use `issuanceGap.position` and `issuanceGap.bullet
 | `area_omitted` | The first municipal row whose link crosses another report omitting this area, including a tied endpoint |
 | `unknown_previous_level` or `previous_level_mismatch` | The row where adjacent levels could not be compared or disagreed |
 
+Start with `--gap-summary` to compare all six reasons in one scan.
+
+```sh
+python3 scripts/archive_jma.py drill-areas .jma-replay/bulletins.sqlite rain 2026-11-27 2026-11-28 --find-change any --gap-summary
+```
+
+This selects unresolved changes and adds `gapSummary` alongside the matching timelines. Each reason counts distinct `municipalities` and individual `escalation`, `downgrade` and `cancellation` changes after the change and date filters. Two escalations shared by three municipalities count as six escalations and three municipalities. A municipality may have several reasons. Use `matchingMunicipalities` for the overall distinct count. All six reasons appear, including zero counts. Omit `--gap-reason`, `--issuance-id` and `--issuance traced` for this overview.
+
 To isolate one kind of interruption, add `--gap-reason` with one reason from the table. The filter implies `--issuance unresolved` and returns `gapReason` alongside `issuanceFilter`. A change can inherit an earlier break even when that bulletin did not change level or predates `--match-from`. The command still scans the full evidence window. It rejects an issuance ID or a traced-only filter with this option. Supply `--issuance` at most once.
 
 ```sh
