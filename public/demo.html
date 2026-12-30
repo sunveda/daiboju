@@ -238,6 +238,8 @@
               <button type="button" class="btn ghost" id="follow-gap-unknown" hidden></button>
               <button type="button" class="btn ghost" id="follow-gap-mismatch" hidden></button>
             </div>
+            <label><input type="checkbox" id="follow-include-trace" autocomplete="off"> Include issuance links in the changes file (version 2)</label>
+            <p>For each change, include the saved issuance or the first break in its history. Use the same setting when checking the file.</p>
             <button type="button" class="btn ghost" id="follow-save-movements">Download reported changes (JSON)</button>
             <p class="small" id="follow-save-note" role="status"></p>
             <label for="follow-change-file">Check a downloaded changes file</label>
@@ -775,7 +777,25 @@ const gapLabels = {
   unknown: 'Missing level',
   mismatch: 'Previous level differs',
 };
+// Match the archive inspector's gap positions. After a cancellation or a
+// no-warning report, the boundary itself precedes the first unlinked update.
+function changeTrace(rows, trace) {
+  if (Number.isInteger(trace.origin))
+    return { issuanceId: rows[trace.origin].id, issuancePosition: trace.origin + 1 };
+  const reasons = {
+    start: 'no_initial_issuance', cancel: 'after_cancellation', clear: 'no_warning',
+    incomplete: 'incomplete_omission_evidence', omitted: 'area_omitted',
+    unknown: 'unknown_previous_level', mismatch: 'previous_level_mismatch',
+  };
+  const boundary = trace.cause === 'cancel' || trace.cause === 'clear';
+  const index = boundary ? trace.index - 1 : trace.index;
+  return { issuanceId: null, issuanceGap: {
+    position: index + 1, bulletinId: rows[index].id, reason: reasons[trace.cause],
+  } };
+}
 function clearMovements() {
+  $('follow-include-trace').checked = false;
+  $('follow-include-trace').onchange = null;
   clearChangeCheck();
   $('follow-change-file').onchange = null;
   $('follow-movements').hidden = true;
@@ -1241,10 +1261,19 @@ if (municipalFollow) {
     const note = $('follow-save-note');
     note.textContent = '';
     const { hazard, areaCode } = municipalFollow;
+    const includeTrace = $('follow-include-trace');
+    includeTrace.onchange = () => {
+      clearChangeCheck();
+      note.textContent = '';
+    };
     function changeFile() {
-      const report = { kind: 'municipal-drill-changes', version: 1, hazard, areaCode,
+      const traced = includeTrace.checked;
+      const report = { kind: 'municipal-drill-changes', version: traced ? 2 : 1, hazard, areaCode,
         savedBulletins: rows.length, counts: { escalation: rises.length, downgrade: falls.length,
-          cancellation: cancelled.length }, changes };
+          cancellation: cancelled.length },
+        changes: traced ? changes.map(change => ({
+          ...change, ...changeTrace(rows, traces[change.position - 1]),
+        })) : changes };
       return new Blob([JSON.stringify(report, null, 2) + '\n'], { type: 'application/json' });
     }
     const picker = $('follow-change-file');
@@ -1278,7 +1307,8 @@ if (municipalFollow) {
         url = URL.createObjectURL(blob);
         const link = document.createElement('a');
         link.href = url;
-        link.download = 'daiboju-drill-changes-' + hazard + '-' + areaCode + '.json';
+        const suffix = includeTrace.checked ? '-v2.json' : '.json';
+        link.download = 'daiboju-drill-changes-' + hazard + '-' + areaCode + suffix;
         link.click();
         note.textContent = 'Download requested for ' + changes.length + ' saved changes.';
       } catch {
@@ -1709,7 +1739,12 @@ if (municipalFollow) {
         if (select.selectedIndex === index + 1) select.focus();
         else selectSaved(index + 1);
       });
-      origins = savedIssuances(rows, intervals);
+      const updatedOrigins = savedIssuances(rows, intervals);
+      // A newly archived omission can break a link even with identical municipal rows.
+      if ($('follow-include-trace').checked && updatedOrigins.some((trace, i) =>
+        trace.origin !== origins[i]?.origin || trace.index !== origins[i]?.index ||
+        trace.cause !== origins[i]?.cause)) clearChangeCheck();
+      origins = updatedOrigins;
       showMovements(rows, origins);
       compareList(data.start, data.end);
       updatePosition();
