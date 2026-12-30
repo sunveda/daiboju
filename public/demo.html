@@ -336,6 +336,12 @@
       </details>
       <label for="wind-day">Comparison start date (JST)</label>
       <select id="wind-day" aria-controls="wind-changes wind-counts"></select>
+      <label for="wind-direction">Change direction</label>
+      <select id="wind-direction" aria-controls="wind-changes wind-counts">
+        <option value="both">Both directions</option>
+        <option value="higher">Increases only</option>
+        <option value="lower">Decreases only</option>
+      </select>
       <label for="wind-minimum">Minimum change (percentage points)</label>
       <input id="wind-minimum" type="number" min="1" max="100" step="1" inputmode="numeric" placeholder="Any change" aria-controls="wind-changes wind-counts" aria-describedby="wind-counts">
       <label><input type="checkbox" id="wind-unchanged" aria-controls="wind-changes wind-counts"> Include unchanged periods</label>
@@ -2198,6 +2204,8 @@ function clearResults() {
   $('wind-minimum').oninput = null;
   $('wind-minimum').value = '';
   $('wind-minimum').removeAttribute('aria-invalid');
+  $('wind-direction').onchange = null;
+  $('wind-direction').value = 'both';
   $('wind-unchanged').onchange = null;
   $('wind-unchanged').checked = false;
   $('wind-unchanged').disabled = false;
@@ -2577,6 +2585,7 @@ function showWindChanges(earlier, selected) {
     return {changed, higher, peak};
   }
   const filter = $('wind-day');
+  const direction = $('wind-direction');
   const include = $('wind-unchanged');
   const minimum = $('wind-minimum');
   const largest = $('wind-largest');
@@ -2595,7 +2604,8 @@ function showWindChanges(earlier, selected) {
     const threshold = Number(raw);
     const invalid = minimum.validity?.badInput ||
       (raw !== '' && (!Number.isInteger(threshold) || threshold < 1 || threshold > 100));
-    include.disabled = largest.checked || raw !== '' || invalid;
+    const side = ['higher', 'lower'].includes(direction.value) ? direction.value : null;
+    include.disabled = !!side || largest.checked || raw !== '' || invalid;
     minimum.ariaInvalid = invalid ? 'true' : null;
     if (invalid) {
       $('wind-differences').replaceChildren();
@@ -2604,12 +2614,17 @@ function showWindChanges(earlier, selected) {
       return;
     }
     const showAll = include.checked && !include.disabled;
-    const shown = showAll ? periods : changed.filter(period =>
-      Math.abs(period.delta) >= threshold && (!largest.checked || Math.abs(period.delta) === peak));
+    const candidates = side ? changed.filter(period => side === 'higher' ? period.delta > 0 : period.delta < 0) : changed;
+    const rankedPeak = side ? summarizePeriods(candidates).peak : peak;
+    const shown = showAll ? periods : candidates.filter(period =>
+      Math.abs(period.delta) >= threshold && (!largest.checked || Math.abs(period.delta) === rankedPeak));
     const difference = peak ? ` Largest difference was ${peak} percentage point${peak === 1 ? '' : 's'}.` : '';
-    $('wind-counts').textContent = `${changed.length} of ${periods.length} shared periods changed. ${higher} higher, ${changed.length - higher} lower.${difference} Showing ${shown.length}. Only identical time windows are compared.`;
-    $('wind-caption').textContent = largest.checked ? 'Largest changes in three-hour periods (JST)'
-      : (showAll ? 'Shared' : 'Changed') + ' three-hour periods (JST)';
+    const change = side === 'higher' ? 'increase' : 'decrease';
+    const scope = side ? ' ' + change + (shown.length === 1 ? '' : 's') : '';
+    $('wind-counts').textContent = `${changed.length} of ${periods.length} shared periods changed. ${higher} higher, ${changed.length - higher} lower.${difference} Showing ${shown.length}${scope}. Only identical time windows are compared.`;
+    const caption = side ? (side === 'higher' ? 'Increases' : 'Decreases') : 'Changes';
+    $('wind-caption').textContent = largest.checked ? 'Largest ' + caption.toLowerCase() + ' in three-hour periods (JST)'
+      : side ? caption + ' in three-hour periods (JST)' : (showAll ? 'Shared' : 'Changed') + ' three-hour periods (JST)';
     $('wind-differences').replaceChildren(...shown.map(period => period.tr));
     $('wind-changes').hidden = !shown.length;
     if (!shown.length || !/^[0-9]{6}$/.test(selected.area.code)) return;
@@ -2629,6 +2644,7 @@ function showWindChanges(earlier, selected) {
         minimumChangePoints: threshold || null,
         largestOnly: !!largest.checked,
         includeUnchanged: !!showAll,
+        ...(side ? {direction:side} : {}),
       },
       countsBeforeChangeFilters: {
         shared: periods.length, higher, lower: changed.length - higher, unchanged: periods.length - changed.length,
@@ -2703,7 +2719,7 @@ function showWindChanges(earlier, selected) {
     return item;
   }));
   minimum.oninput = showComparison;
-  filter.onchange = include.onchange = largest.onchange = showComparison;
+  filter.onchange = direction.onchange = include.onchange = largest.onchange = showComparison;
   showComparison();
   $('wind-comparison').hidden = false;
   $('wind-baseline').textContent += ' SHA-256 ' + earlier.sourceSha256;

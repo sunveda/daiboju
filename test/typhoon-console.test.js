@@ -636,6 +636,68 @@ test('filters shared increases and decreases by an inclusive minimum without cha
   assert.equal(minimum.value, '');
 });
 
+test('filters direction before ranking ties and restores both directions on reset', async () => {
+  const {select, get, compare, downloads, lastRequest} = await openConsole([previous,current]);
+  select.value = current.source;
+  select.onchange();
+  const start = '2020-12-31T12:00:00Z';
+  await compare(forecast(current, start, [15,8,8,9,...Array(36).fill(10)]),
+    forecast(previous, start, Array(40).fill(10)));
+  const request = lastRequest();
+  const direction = get('wind-direction');
+  const include = get('wind-unchanged');
+  const largest = get('wind-largest');
+  const min = get('wind-minimum');
+  const save = get('wind-save');
+  const count = () => get('wind-differences').children.length;
+  const choose = value => {
+    direction.value = value;
+    direction.onchange();
+  };
+  include.checked = true;
+  include.onchange();
+  assert.equal(count(),40);
+  const old = save.onclick;
+  choose('lower');
+  assert.equal(include.disabled,true);
+  assert.equal(count(),3);
+  old();
+  assert.equal(downloads.length,0);
+  largest.checked = true;
+  largest.onchange();
+  assert.equal(count(),2);
+  save.onclick();
+  const lower = JSON.parse(await downloads[0].file.text());
+  assert.equal(lower.filters.direction,'lower');
+  assert.equal(lower.filters.includeUnchanged,false);
+  assert.deepEqual(lower.periods.map(p=>p.changePoints),[-2,-2]);
+  assert.deepEqual(lower.countsBeforeChangeFilters,{shared:40,higher:1,lower:3,unchanged:36});
+  min.value = '3';
+  min.oninput();
+  assert.equal(count(),0);
+  assert.equal(save.disabled,true);
+  assert.equal(get('wind-file').disabled,true);
+  choose('higher');
+  assert.equal(count(),1);
+  save.onclick();
+  const higher = JSON.parse(await downloads[1].file.text());
+  assert.match(get('wind-counts').textContent,/Showing 1 increase\./);
+  assert.equal(higher.filters.direction,'higher');
+  assert.deepEqual(higher.periods.map(p=>p.changePoints),[5]);
+  min.value = '';
+  min.oninput();
+  largest.checked = false;
+  largest.onchange();
+  choose('both');
+  assert.equal(include.disabled,false);
+  assert.equal(count(),40);
+  assert.equal(lastRequest(),request);
+  choose('lower');
+  select.onchange();
+  assert.equal(direction.value,'both');
+  assert.equal(direction.onchange,null);
+});
+
 test('exports only visible paired wind periods and retires stale downloads', async () => {
   const {select, get, compare, downloads, lastRequest} = await openConsole([previous,current]);
   select.value = current.source;
