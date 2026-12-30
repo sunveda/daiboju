@@ -2335,7 +2335,7 @@ test('a saved municipal comparison reopens only the matching displayed pair rega
   assert.equal(select.focused, true);
   assert.equal(select.value, end.id);
   assert.deepEqual(download(), { ...saved, position: 3 });
-  assert.match(result.textContent, /new position/);
+  assert.match(result.textContent, /new position.*Extra fields were ignored/);
   await refresh();
   assert.match(result.textContent, /new position/);
   get('follow-previous').onclick();
@@ -2359,6 +2359,49 @@ test('a saved municipal comparison reopens only the matching displayed pair rega
   assert.match(result.textContent, /preceding report/);
   assert.equal(select.value, '');
   assert(calls.every(method => method === 'GET'));
+});
+
+test('optional comparison field checks cover the pair and envelope without exposing file data', async () => {
+  const { get, select, calls, issued, updated, setRows, refresh } = await mountConsole();
+  setRows([issued, updated]);
+  await refresh();
+  const toggle = get('follow-known-fields'), input = get('follow-file');
+  const link = get('follow-download'), result = get('follow-file-result');
+  const read = async snapshot => {
+    input.files = [{ size: 512, text: async () => JSON.stringify(snapshot) }];
+    await input.onchange();
+    assert.doesNotMatch(result.textContent, /PRIVATE|constructor|__proto__/);
+    return result.textContent;
+  };
+  get('follow-latest').onclick();
+  const pair = JSON.parse(decodeURIComponent(link.href.split(',')[1]));
+  get('follow-previous').onclick();
+  const first = JSON.parse(decodeURIComponent(link.href.split(',')[1]));
+  const before = link.href, initial = calls.length;
+  toggle.checked = true;
+  toggle.onchange();
+  for (const bad of [
+    { ...pair, PRIVATE: null },
+    { ...pair, bulletin: { ...pair.bulletin, constructor: 'PRIVATE' } },
+    { ...pair, precedingBulletin: { ...pair.precedingBulletin, ['__proto__']: { PRIVATE: true } } },
+  ]) {
+    assert.match(await read(bad), /extra fields.*Selection unchanged/);
+    assert.equal(select.value, issued.id);
+    assert.equal(link.href, before);
+  }
+  const moved = Object.fromEntries(Object.entries({ ...pair, position: 9 }).reverse());
+  assert.match(await read(moved), /matched at a new position/);
+  assert.equal(select.value, updated.id);
+  assert.match(await read(first), /matched the displayed archive/);
+  assert.equal(select.value, issued.id);
+  toggle.checked = false;
+  toggle.onchange();
+  assert.equal(result.textContent, '');
+  assert.equal(select.value, issued.id);
+  assert.match(await read({ ...pair, PRIVATE: 'PRIVATE' }), /Extra fields were ignored/);
+  assert.equal(select.value, updated.id);
+  assert.doesNotMatch(decodeURIComponent(link.href), /PRIVATE/);
+  assert.equal(calls.length, initial);
 });
 
 test('comparison reads reject repeated names in one object, including escaped equivalents', async () => {
@@ -2397,7 +2440,7 @@ test('comparison reads reject repeated names in one object, including escaped eq
 });
 
 test('late municipal comparison reads cannot change a newer selection, file or archive', async () => {
-  for (const event of ['selection', 'file', 'failed', 'expired', 'changed']) {
+  for (const event of ['selection', 'file', 'failed', 'expired', 'changed', 'fields']) {
     const { get, select, issued, updated, setRows, setFollowId, refresh } = await mountConsole();
     const input = get('follow-file'), result = get('follow-file-result');
     get('follow-latest').onclick();
@@ -2415,6 +2458,9 @@ test('late municipal comparison reads cannot change a newer selection, file or a
       input.files = [{ size: 1, text: async () => '{' }];
       await input.onchange();
       assert.match(result.textContent, /Cannot read/);
+    } else if (event === 'fields') {
+      get('follow-known-fields').checked = true;
+      get('follow-known-fields').onchange();
     } else {
       if (event === 'expired') setFollowId('another');
       else setRows(event === 'failed' ? null : [issued, { ...updated, level: 3 }]);
