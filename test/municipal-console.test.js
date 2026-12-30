@@ -4012,6 +4012,8 @@ test('paired changes require two explicit categories and count only the selected
         assert.equal(get('joint-pair-note').hidden, filter === 'both');
         const items = get('joint-list').items;
         assert.equal(items.length, count);
+        // The landslide cancellation has no verified origin in this fixture.
+        if (count) assert.equal(items[0].children.length, 3);
         const totals = get('joint-totals').textContent;
         if (!count) {
           assert.equal(totals, '');
@@ -4024,6 +4026,42 @@ test('paired changes require two explicit categories and count only the selected
     }
     assert.deepEqual(calls, original);
   }
+});
+
+test('paired trace uses two verified issuances, excludes unrelated reports and returns to its page', async () => {
+  const h = linkedArchive();
+  const last = h.timeline[9];
+  Object.assign(last.rain.bulletin, { level: 4, reportedChange: 'escalation' });
+  h.timeline[7].landslide = { unlistedReports: 0, bulletin: {
+    position: 1, status: '発表', previousLevel: null, level: 2, reportedChange: null,
+    bulletinId: 'start', link: 'issuance', issuanceId: 'start',
+  } };
+  last.landslide.unlistedReports = 0;
+  Object.assign(last.landslide.bulletin, { position: 2, link: 'linked', issuanceId: 'start' });
+  Object.assign(h.products.landslide, { bulletinCount: 2, unlistedReports: 2 });
+  const { get, calls } = await mountConsole({ scenarios: {}, jointHistory: h });
+  const original = [...calls];
+  const list = () => get('joint-list').items;
+  get('joint-next').onclick();
+  const trace = () => list().at(-1).children[3];
+  assert.equal(trace().textContent, 'Trace both changes');
+  trace().onclick();
+  assert.match(get('joint-count').textContent, /Rain · Issuance #9 to #10 · escalation/);
+  assert.match(get('joint-count').textContent, /Landslide · Issuance #1 to #2 · cancellation/);
+  assert.equal(list().length, 3);
+  assert.equal(list()[0].children.length, 2);
+  assert.match(list()[0].children[1].textContent, /^Landslide · #1/);
+  assert.match(list()[1].children[1].textContent, /^Rain · #9/);
+  assert.equal(list()[2].children.length, 3);
+  assert.equal(get('joint-totals').hidden, true);
+  get('joint-back').onclick();
+  assert.equal(get('joint-list').start, 9);
+  assert.equal(trace().focused, true);
+  get('joint-product').value = 'rain';
+  get('joint-product').onchange();
+  get('joint-next').onclick();
+  assert.equal(trace(), undefined);
+  assert.deepEqual(calls, original);
 });
 
 test('reported changes exclude adjacent guesses and count a shared cancellation only once', async () => {
