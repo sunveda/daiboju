@@ -79,6 +79,8 @@
   #wind-comparison label { margin-top: .75rem; }
   #wind-comparison label:has(input) { display: flex; align-items: baseline; gap: .4rem; }
   #wind-counts { margin-top: .5rem; }
+  #wind-save { max-width: 100%; white-space: normal; }
+  #wind-save-note:empty { display: none; }
   @media (max-width: 420px) {
     #wind-changes th, #wind-changes td, #wind-single th, #wind-single td { padding-inline: .15rem; }
     #wind-changes thead th, #wind-single table { font-size: .8rem; }
@@ -328,6 +330,8 @@
       <label><input type="checkbox" id="wind-unchanged" aria-controls="wind-changes wind-counts"> Include unchanged periods</label>
       <label><input type="checkbox" id="wind-largest" aria-controls="wind-changes wind-counts"> Show only the largest changes</label>
       <p id="wind-counts" role="status"></p>
+      <button type="button" id="wind-save" class="btn ghost" disabled>Save visible comparison (JSON)</button>
+      <p class="small" id="wind-save-note" role="status"></p>
       <table id="wind-changes"><caption id="wind-caption">Changed three-hour periods (JST)</caption>
         <thead><tr><th scope="col">Period</th><th scope="col">Earlier</th><th scope="col">Selected</th></tr></thead>
         <tbody id="wind-differences"></tbody>
@@ -2170,6 +2174,9 @@ function clearResults() {
   $('wind-comparison').hidden = true;
   $('wind-day').onchange = null;
   $('wind-day').replaceChildren();
+  $('wind-save').disabled = true;
+  $('wind-save').onclick = null;
+  $('wind-save-note').textContent = '';
   $('wind-minimum').oninput = null;
   $('wind-minimum').value = '';
   $('wind-minimum').removeAttribute('aria-invalid');
@@ -2528,7 +2535,7 @@ function showWindChanges(earlier, selected) {
     }
     tr.append(heading, Object.assign(document.createElement('td'), {textContent:previous + '%'}),
       Object.assign(document.createElement('td'), {textContent:value + '%'}));
-    shared.push({day: jstDay.format(start), delta: value - previous, tr});
+    shared.push({day: jstDay.format(start), start, previous, value, delta: value - previous, tr});
   }
   if (single.length) {
     $('wind-single-rows').replaceChildren(...single);
@@ -2543,7 +2550,12 @@ function showWindChanges(earlier, selected) {
   const largest = $('wind-largest');
   filter.replaceChildren(new Option('All dates', ''), ...Array.from(dates, day => new Option(day, day)));
   filter.value = '';
+  const save = $('wind-save');
+  const note = $('wind-save-note');
   function showComparison() {
+    save.disabled = true;
+    save.onclick = null;
+    note.textContent = '';
     const periods = shared.filter(period => !filter.value || period.day === filter.value);
     const changed = periods.filter(period => period.delta !== 0);
     const higher = changed.filter(period => period.delta > 0).length;
@@ -2569,6 +2581,50 @@ function showWindChanges(earlier, selected) {
       : (showAll ? 'Shared' : 'Changed') + ' three-hour periods (JST)';
     $('wind-differences').replaceChildren(...shown.map(period => period.tr));
     $('wind-changes').hidden = !shown.length;
+    if (!shown.length || !/^[0-9]{6}$/.test(selected.area.code)) return;
+    // Snapshot only the visible pairs and validated source identifiers. Never
+    // serialize the request, arbitrary archive metadata or local source paths.
+    const source = report => ({
+      sourceSha256: report.sourceSha256,
+      forecastStart: new Date(report.forecastStart).toISOString(),
+    });
+    const snapshot = {
+      format: 'daiboju.drill.wind-comparison.v1',
+      areaCode: selected.area.code,
+      earlier: source(earlier),
+      selected: source(selected),
+      filters: {
+        dateJst: filter.value ? new Date(shown[0].start + 9 * 3600000).toISOString().slice(0, 10) : null,
+        minimumChangePoints: threshold || null,
+        largestOnly: !!largest.checked,
+        includeUnchanged: !!showAll,
+      },
+      countsBeforeChangeFilters: {
+        shared: periods.length, higher, lower: changed.length - higher, unchanged: periods.length - changed.length,
+      },
+      periods: shown.map(({start, previous, value, delta}) => ({
+        start: new Date(start).toISOString(), end: new Date(start + step).toISOString(),
+        earlierPercent: previous, selectedPercent: value, changePoints: delta,
+      })),
+    };
+    save.disabled = false;
+    save.onclick = function downloadWind() {
+      if (save.onclick !== downloadWind || save.disabled) return;
+      let url;
+      try {
+        const blob = new Blob([JSON.stringify(snapshot, null, 2) + '\n'], {type:'application/json'});
+        url = URL.createObjectURL(blob);
+        const link = document.createElement('a');
+        link.href = url;
+        link.download = 'daiboju-drill-wind-' + snapshot.areaCode + '.json';
+        link.click();
+        note.textContent = 'Download requested for ' + shown.length + (shown.length === 1 ? ' shared period.' : ' shared periods.');
+      } catch {
+        note.textContent = 'Could not save this comparison. Try again.';
+      } finally {
+        if (url) setTimeout(() => URL.revokeObjectURL(url), 60000);
+      }
+    };
   }
   minimum.oninput = showComparison;
   filter.onchange = include.onchange = largest.onchange = showComparison;
