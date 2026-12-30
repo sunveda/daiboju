@@ -636,7 +636,7 @@ function showJointArchive(history) {
     const end = pair[key].bulletin;
     return report && report.position <= end.position && origins.get(report) === origins.get(end);
   }
-  function pairSummary(rows, pair) {
+  function pairSummary(rows, pair, shared) {
     const lines = ['Through ' + pair.issuedAt.slice(0, -6).replace('T', ' ') + ' JST'];
     for (const key of hazards) {
       const end = pair[key].bulletin;
@@ -645,14 +645,12 @@ function showJointArchive(history) {
         ' · ' + end.reportedChange + ' · Saved reports ' + reports.length,
         sequenceChanges(reports, key));
     }
-    // A time can include a report outside the other product's selected sequence.
-    const shared = rows.filter(row => hazards.every(key => inPair(row, key, pair)));
     const both = shared.filter(row => hazards.every(key => row[key].bulletin.reportedChange));
     lines.push('Issue times with both reports ' + shared.length + ' · With both changes ' + both.length,
       'Saved reports only. Current warning status is unknown.');
     return lines.join('\n') + '\n';
   }
-  function traceJumps(matches) {
+  function traceJumps(matches, canNarrow) {
     const controls = $('joint-jumps');
     const buttons = [];
     function jump(label, row) {
@@ -676,6 +674,19 @@ function showJointArchive(history) {
         jump('Jump to ' + key + ' issuance #' + origin.position, start);
       }
       jump('Jump to both changes', sequence.pair);
+      if (canNarrow) {
+        const toggle = document.createElement('button');
+        toggle.type = 'button';
+        toggle.className = 'btn ghost';
+        toggle.textContent = sequence.sharedOnly ? 'Show all trace times' : 'Show only shared times';
+        toggle.setAttribute('aria-controls', 'joint-list');
+        toggle.onclick = () => {
+          sequence.sharedOnly = !sequence.sharedOnly;
+          page = 0;
+          render(null, null, true);
+        };
+        buttons.push(toggle);
+      }
     } else if (sequence && matches.length > 1) {
       const { key, bulletin } = sequence;
       const chosen = matches.find(row => row[key].bulletin === bulletin);
@@ -690,7 +701,7 @@ function showJointArchive(history) {
     controls.hidden = !buttons.length;
     controls.replaceChildren(...buttons);
   }
-  function render(restore = null, focusRow = null) {
+  function render(restore = null, focusRow = null, focusFirst = false) {
     back.hidden = !sequence;
     filter.disabled = day.disabled = product.disabled = !!sequence;
     let returnButton, targetRow;
@@ -722,7 +733,11 @@ function showJointArchive(history) {
         ...dates.map(key => new Option(key + ' (' + (counts.get(key) ?? 0) + ')', key)));
       day.value = selectedDay;
     }
-    const matches = selectedDay ? times.filter(row => row.issuedAt.slice(0, 10) === selectedDay) : times;
+    // A simultaneous bulletin from a different issuance is not shared evidence.
+    const shared = sequence?.pair
+      ? times.filter(row => hazards.every(key => inPair(row, key, sequence.pair))) : [];
+    const matches = sequence?.sharedOnly ? shared :
+      selectedDay ? times.filter(row => row.issuedAt.slice(0, 10) === selectedDay) : times;
     const offset = page * limit;
     const visible = matches.slice(offset, offset + limit);
     const totals = $('joint-totals');
@@ -730,7 +745,8 @@ function showJointArchive(history) {
     totals.textContent = totals.hidden ? '' : reportSummary(matches);
     let label = '';
     if (sequence?.pair) {
-      label = pairSummary(matches, sequence.pair);
+      label = pairSummary(times, sequence.pair, shared);
+      if (sequence.sharedOnly) label += 'Showing only shared times. Counts cover the full trace.\n';
     } else if (sequence?.gap) {
       const { gap, key } = sequence;
       const unresolved = matches.length - (gaps.get(gap.bulletin) === gap ? 0 : 1);
@@ -745,7 +761,8 @@ function showJointArchive(history) {
       (sequence?.origin ? '\n' + sequenceSummary(matches, sequence.key) : '');
     prev.disabled = !page;
     next.disabled = offset + limit >= matches.length;
-    traceJumps(matches);
+    traceJumps(matches, shared.length > 0 && shared.length < times.length);
+    if (focusFirst) focusRow = visible[0];
     $('joint-list').start = offset + 1;
     $('joint-list').replaceChildren(...visible.map(row => {
       const item = document.createElement('li');
