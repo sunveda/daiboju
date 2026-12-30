@@ -3158,3 +3158,99 @@ test('keep no-warning boundaries separate from earlier saved issuances and new i
   back();
   assert.equal(summary.hidden, true);
 });
+
+test('filters local change shortcuts by trace without filtering the timeline or either export', async () => {
+  let blob;
+  const download = {
+    urls: { createObjectURL(value) { blob = value; return 'blob:local'; } },
+    link: { click() {} }, schedule() {},
+  };
+  const { get, calls, select, issued, updated, cancelled, setRows, setQueue, refresh } =
+    await mountConsole(undefined, download);
+  setRows([
+    { ...issued, previousLevel: 2 }, { ...updated, previousLevel: 3 },
+    { ...cancelled, previousLevel: 4 },
+    { ...updated, id: 'later', issuedAt: '2026-11-27T12:00:00Z', previousLevel: 5 },
+    { ...cancelled, id: 'later-stop', issuedAt: '2026-11-27T13:00:00Z', previousLevel: 4 },
+  ]);
+  setQueue({ omissionTimes: [] });
+  await refresh();
+  const filter = get('follow-link-filter'), counts = get('follow-movement-counts');
+  const rise = get('follow-rise'), fall = get('follow-fall'), stop = get('follow-cancelled');
+  const scope = value => { filter.value = value; filter.onchange(); };
+  const save = traced => {
+    const option = get('follow-include-trace');
+    option.checked = traced;
+    option.onchange();
+    get('follow-save-movements').onclick();
+    return blob.text();
+  };
+  const before = calls.length;
+  const plain = await save(false), traced = await save(true);
+  assert.equal(JSON.parse(traced).changes.length, 5);
+  scope('linked');
+  assert.equal(counts.textContent, 'Increases 2 · Decreases 0 · Cancellations 1');
+  assert.equal(fall.onclick, null);
+  rise.onclick();
+  assert.equal(select.value, issued.id);
+  assert.equal(get('follow-evidence').open, true);
+  rise.onclick();
+  assert.equal(select.value, updated.id);
+  rise.onclick();
+  assert.equal(select.value, issued.id);
+  const stale = stop.onclick;
+  scope('unlinked');
+  stale();
+  assert.equal(select.value, issued.id);
+  assert.equal(counts.textContent, 'Increases 0 · Decreases 1 · Cancellations 1');
+  assert.equal(rise.hidden, true);
+  fall.onclick();
+  assert.equal(select.value, 'later');
+  stop.onclick();
+  assert.equal(select.value, 'later-stop');
+  assert.equal(select.options.length, 6);
+  assert.equal(await save(true), traced);
+  assert.equal(await save(false), plain);
+  scope('all');
+  stop.onclick();
+  assert.equal(select.value, cancelled.id);
+  assert.equal(calls.length, before);
+});
+
+test('rebuilds issuance-filtered shortcuts when only omission evidence changes and clears detached handlers', async () => {
+  const { get, select, issued, updated, cancelled, setRows, setQueue, setUnlisted, setFollowId, refresh } = await mountConsole();
+  const rows = [issued, { ...updated, previousLevel: 3 }, { ...cancelled, previousLevel: 4 }];
+  setRows(rows);
+  setQueue({ omissionTimes: [] });
+  await refresh();
+  const filter = get('follow-link-filter'), stop = get('follow-cancelled');
+  filter.value = 'unlinked';
+  filter.onchange();
+  assert.equal(get('follow-movement-counts').textContent, 'No reported changes match this filter.');
+  assert.equal(stop.onclick, null);
+  setUnlisted(1);
+  setQueue({ omissionTimes: [{ issuedAt: updated.issuedAt, count: 1 }] });
+  await refresh();
+  assert.equal(filter.value, 'unlinked');
+  assert.equal(get('follow-movement-counts').textContent, 'Increases 1 · Decreases 0 · Cancellations 1');
+  const old = filter.onchange, jump = stop.onclick;
+  setUnlisted(0);
+  setQueue({ omissionTimes: [] });
+  await refresh();
+  old();
+  jump();
+  assert.equal(select.value, '');
+  assert.equal(stop.onclick, null);
+  for (const reset of [[issued], null, rows]) {
+    if (reset === rows) setFollowId('replacement');
+    setRows(reset);
+    await refresh();
+    assert.equal(filter.value, 'all');
+    assert.equal(filter.onchange, null);
+    if (reset === rows) break;
+    setRows(rows);
+    await refresh();
+    filter.value = 'linked';
+    filter.onchange();
+  }
+});
