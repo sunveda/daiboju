@@ -790,6 +790,41 @@ class ArchiveDrillTests(unittest.TestCase):
                 self.assertNotIn(b"Traceback", run.stderr)
             self.assertEqual(path.read_bytes(), before)
 
+    def test_list_pairs_only_offers_cutoffs_with_two_linked_reports(self):
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / "archive.sqlite"
+            self.collect_nago(path)
+            before = path.read_bytes()
+            files = set(path.parent.iterdir())
+            cmd = [sys.executable, ROOT / "scripts/archive_jma.py", "drill-timeline", path, CODE]
+            args = cmd + [DAY.isoformat(), "2026-11-28", "--list-pairs"]
+            listing = json.loads(subprocess.check_output(args))
+            pairs = [
+                dict(through=f"2026-11-27T{clock}:00+09:00", rainPosition=rain, landslidePosition=slide)
+                for clock, rain, slide in [("05:51", 9, 6), ("10:19", 12, 7), ("13:47", 13, 8)]
+            ]
+            self.assertEqual(listing, dict(kind="municipal-drill-pair-list", version=1, drill=True,
+                                           currentWarningStatus="unknown", areaCode=CODE,
+                                           start=DAY.isoformat(), end="2026-11-28", pairs=pairs))
+            empty = json.loads(subprocess.check_output(cmd + ["2026-11-28", "--list-pairs"]))
+            self.assertEqual(empty["pairs"], [])
+            self.assertEqual(empty["start"], empty["end"])
+            self.assertEqual(empty["currentWarningStatus"], "unknown")
+            for mode in ("--check-pair", "--export-pair"):
+                bad = subprocess.run(args + [mode, pairs[0]["through"], path.parent / "pair.json"],
+                                     capture_output=True)
+                self.assertNotEqual(bad.returncode, 0)
+                self.assertEqual(bad.stdout, b"")
+            self.assertEqual(path.read_bytes(), before)
+            self.assertEqual(set(path.parent.iterdir()), files)
+            for pair in pairs:
+                target = path.parent / f"pair-{pair['rainPosition']}.json"
+                receipt = json.loads(subprocess.check_output(args[:-1] + ["--export-pair", pair["through"], target]))
+                self.assertEqual(receipt["through"], pair["through"])
+                last = json.loads(target.read_bytes())["timeline"][-1]
+                for hazard in ("rain", "landslide"):
+                    self.assertEqual(last[hazard]["bulletin"]["position"], pair[hazard + "Position"])
+
     def test_export_pair_creates_only_a_new_complete_file_and_checks_offline(self):
         with tempfile.TemporaryDirectory() as folder:
             path = Path(folder) / "archive.sqlite"

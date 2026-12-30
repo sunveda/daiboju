@@ -1421,18 +1421,39 @@ def drill_timeline(db, area_code, start, end):
     }
 
 
+def linked_pair(row):
+    """Both products must have their own linked issuance at this exact time."""
+    reports = {}
+    for hazard in ("rain", "landslide"):
+        report = row.get(hazard, {}).get("bulletin")
+        if not report or report["issuanceId"] is None:
+            return None
+        reports[hazard] = report
+    return reports
+
+
+def list_pairs(snapshot, start, end):
+    pairs = []
+    for row in snapshot["timeline"]:
+        reports = linked_pair(row)
+        if reports:
+            pairs.append({"through": row["issuedAt"], "rainPosition": reports["rain"]["position"],
+                          "landslidePosition": reports["landslide"]["position"]})
+    return {"kind": "municipal-drill-pair-list", "version": 1, "drill": True,
+            "currentWarningStatus": "unknown", "areaCode": snapshot["areaCode"],
+            "start": start.isoformat(), "end": end.isoformat(), "pairs": pairs}
+
+
 def paired_trace(snapshot, start, end, through):
     """Rebuild a browser download using only the archive and the requested cutoff."""
     rows = snapshot["timeline"]
     stop = next((i for i, row in enumerate(rows) if row["issuedAt"] == through), None)
     if stop is None:
         raise ValueError("Expected an exact saved JST issue time in this window")
-    origins = {}
-    for hazard in ("rain", "landslide"):
-        report = rows[stop].get(hazard, {}).get("bulletin")
-        if not report or report["issuanceId"] is None:
-            raise ValueError("Both selected reports need a linked issuance")
-        origins[hazard] = report["issuanceId"]
+    reports = linked_pair(rows[stop])
+    if not reports:
+        raise ValueError("Both selected reports need a linked issuance")
+    origins = {hazard: report["issuanceId"] for hazard, report in reports.items()}
 
     timeline = []
     for row in rows[:stop + 1]:
@@ -1593,6 +1614,8 @@ def main():
     combined.add_argument("start", type=date.fromisoformat, help="first JST issue date (YYYY-MM-DD)")
     combined.add_argument("end", type=date.fromisoformat, nargs="?", help="last JST issue date (inclusive)")
     pair = combined.add_mutually_exclusive_group()
+    pair.add_argument("--list-pairs", action="store_true",
+                      help="list JST cutoffs and report positions available for paired drill export")
     pair.add_argument("--check-pair", nargs=2, metavar=("THROUGH", "FILE"),
                       help="check the exact paired drill download at a saved JST issue time offline")
     pair.add_argument("--export-pair", nargs=2, metavar=("THROUGH", "FILE"),
@@ -1818,7 +1841,9 @@ def main():
             if args.command == "drill-timeline":
                 end = args.end or args.start
                 result = drill_timeline(db, args.area_code, args.start, end)
-                if args.check_pair or args.export_pair:
+                if args.list_pairs:
+                    result = list_pairs(result, args.start, end)
+                elif args.check_pair or args.export_pair:
                     through, filename = args.check_pair or args.export_pair
                     contents, count = paired_trace(result, args.start, end, through)
                     if args.export_pair:
