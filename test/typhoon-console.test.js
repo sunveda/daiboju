@@ -6,7 +6,7 @@ import { setImmediate } from 'node:timers/promises';
 const report = { source: 'saved.xml', sourceSha256: 'a'.repeat(64), noticeOnly: true, issuedAt: '2020-09-30T04:00:00Z', serial: '13', eventId: 'A',
   status: '通常', infoType: '発表' };
 
-async function openConsole(reports, queue = {}) {
+async function openConsole(reports, queue = {}, { blockDownload = false } = {}) {
   const controls = new Map([...html.matchAll(/ id="([^"]+)"/g)].map(([, id]) =>
     [id, { replaceChildren(...children) { this.children = children; },
       removeAttribute(name) { delete this[name]; } }]));
@@ -15,9 +15,16 @@ async function openConsole(reports, queue = {}) {
   const windHistory = { archiveId: 'original', areaCode: '460031', reports,
     pendingDownloads: 0, range: '2020-09-30', ...queue };
   const buttons = [];
+  const downloads = [];
+  const files = new Map();
   let select, baseline, filter, response, request;
   get('scen').append = group => { get('scen').group = group; };
   await runConsole({
+    Blob, URL: class extends URL {
+      static createObjectURL(file) { files.set('blob:wind', file); return 'blob:wind'; }
+      static revokeObjectURL(url) { files.delete(url); }
+    },
+    setTimeout(callback) { callback(); },
     window: {}, document: {
       getElementById: get, querySelectorAll: () => [],
       createElement(tag) {
@@ -36,6 +43,10 @@ async function openConsole(reports, queue = {}) {
         }
         const element = { append(...children) { this.children = children; } };
         if (tag === 'button') buttons.push(element);
+        if (tag === 'a') element.click = () => {
+          if (blockDownload) throw new Error('Downloads blocked');
+          downloads.push({ name: element.download, file: files.get(element.href) });
+        };
         return element;
       },
     },
@@ -57,7 +68,7 @@ async function openConsole(reports, queue = {}) {
     (button('Compare with previous saved forecast') || button('Compare with chosen earlier forecast')).onclick();
     await setImmediate();
   };
-  return { select, baseline, filter, get, button, replay, compare, lastRequest: () => request };
+  return { select, baseline, filter, get, button, replay, compare, downloads, lastRequest: () => request };
 }
 
 test('empty typhoon periods still distinguish outstanding retries from first downloads', async () => {
@@ -623,6 +634,91 @@ test('filters shared increases and decreases by an inclusive minimum without cha
   select.onchange();
   assert.equal(minimum.oninput, null);
   assert.equal(minimum.value, '');
+});
+
+test('exports only visible paired wind periods and retires stale downloads', async () => {
+  const {select, get, compare, downloads, lastRequest} = await openConsole([previous,current]);
+  select.value = current.source;
+  select.onchange();
+  get('secret').value = 'private-secret';
+  const early = forecast(previous, '2020-12-31T18:00:00+09:00', [100,0,10,3,...Array(36).fill(5)]);
+  const late = forecast(current, '2020-12-31T12:00:00Z', [10,0,4,...Array(35).fill(5),4,100]);
+  late.forecast.unused = 'private-metadata';
+  await compare(late,early);
+  const request = lastRequest();
+  const save = get('wind-save');
+  const note = get('wind-save-note');
+  const min = get('wind-minimum');
+  const day = get('wind-day');
+  const include = get('wind-unchanged');
+  const largest = get('wind-largest');
+  const stale = save.onclick;
+  include.checked = true;
+  include.onchange();
+  save.onclick();
+  assert.equal((JSON.parse(await downloads[0].file.text())).periods.length,39);
+  assert.match(note.textContent,/39 shared periods/);
+  min.value = '10';
+  min.oninput();
+  assert.equal(note.textContent,'');
+  stale();
+  assert.equal(downloads.length,1);
+  largest.checked = true;
+  largest.onchange();
+  save.onclick();
+  assert.equal(downloads[1].name,'daiboju-drill-wind-460031.json');
+  assert.equal(downloads[1].file.type,'application/json');
+  const text = await downloads[1].file.text();
+  assert.doesNotMatch(text,/private|saved\.xml|new\.xml|original/);
+  const record = JSON.parse(text);
+  assert.equal(record.format,'daiboju.drill.wind-comparison.v1');
+  assert.equal(record.areaCode,'460031');
+  assert.deepEqual(record.earlier,{sourceSha256: previous.sourceSha256,forecastStart:'2020-12-31T09:00:00.000Z'});
+  assert.deepEqual(record.selected,{sourceSha256: current.sourceSha256,forecastStart:'2020-12-31T12:00:00.000Z'});
+  assert.deepEqual(record.filters,{dateJst:null,minimumChangePoints:10,largestOnly:true,includeUnchanged:false});
+  assert.deepEqual(record.countsBeforeChangeFilters,{shared:39,higher:2,lower:2,unchanged:35});
+  assert.deepEqual(record.periods,[
+    {start:'2020-12-31T12:00:00.000Z',end:'2020-12-31T15:00:00.000Z',earlierPercent:0,selectedPercent:10,changePoints:10},
+    {start:'2020-12-31T15:00:00.000Z',end:'2020-12-31T18:00:00.000Z',earlierPercent:10,selectedPercent:0,changePoints:-10},
+  ]);
+  day.value = day.children[2].value;
+  day.onchange();
+  save.onclick();
+  const subset = JSON.parse(await downloads[2].file.text());
+  assert.equal(subset.filters.dateJst,'2021-01-01');
+  assert.equal(subset.countsBeforeChangeFilters.shared,8);
+  assert.deepEqual(subset.periods,[record.periods[1]]);
+  for (const value of ['11','101']) {
+    min.value = value;
+    min.oninput();
+    assert.equal(save.disabled,true);
+    assert.equal(save.onclick,null);
+    assert.equal(note.textContent,'');
+  }
+  min.value = '';
+  min.oninput();
+  const last = save.onclick;
+  select.onchange();
+  last();
+  assert.equal(save.disabled,true);
+  assert.equal(save.onclick,null);
+  assert.equal(downloads.length,3);
+  assert.equal(lastRequest(),request);
+});
+
+test('a blocked download leaves the visible comparison available without another inspection', async () => {
+  const { select, get, compare, lastRequest, downloads } = await openConsole([previous, current], {}, { blockDownload: true });
+  select.value = current.source;
+  select.onchange();
+  const start = '2020-09-30T12:00:00Z';
+  await compare(forecast(current, start, Array(40).fill(10)), forecast(previous, start, Array(40).fill(20)));
+  const request = lastRequest();
+  get('wind-save').onclick();
+  assert.match(get('wind-save-note').textContent, /Could not save/);
+  assert.equal(get('wind-save').disabled, false);
+  assert.equal(get('wind-differences').children.length, 40);
+  assert.equal(downloads.length, 0);
+  assert.equal(lastRequest(), request);
 });
 
 test('limits date choices to the actual overlap when the selected forecast starts earlier', async () => {
