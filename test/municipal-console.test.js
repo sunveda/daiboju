@@ -23,6 +23,10 @@ async function mountConsole(catalog = { scenarios: {} }, download = null, { cloc
     for (const control of group.children) if (control.id) controls.set(control.id, control);
   };
   controls.set('follow-bulletin', select);
+  controls.set('follow-omission-date', {
+    options: [], value: '',
+    replaceChildren(...items) { this.options = items; this.value = ''; },
+  });
   controls.set('follow-day', {
     options: [], value: '',
     replaceChildren() { this.options = []; this.value = ''; },
@@ -3555,4 +3559,62 @@ test('JST day coverage separates omitted reports, distinct times and exact ties 
   await refresh();
   assert.match(note.textContent, /No omissions recorded/);
   assert.deepEqual(calls, Array(6).fill('GET'));
+});
+
+test('filter omission times by JST date even without a saved bulletin, then reconcile late entries', async () => {
+  const { get, calls, select, issued, setRows, setQueue, setUnlisted, refresh } = await mountConsole();
+  const date = get('follow-omission-date'), label = get('follow-omission-date-label');
+  const filter = get('follow-unmatched'), list = get('follow-omissions-list');
+  const counts = get('follow-omission-counts');
+  const before = { issuedAt: '2026-11-27T23:59:59.999999+09:00', count: 2 };
+  const midnight = { issuedAt: '2026-11-28T00:00:00+09:00', count: 3 };
+  const after = { issuedAt: '2026-11-28T00:00:00.000001+09:00', count: 1 };
+  setRows([]);
+  setUnlisted(6);
+  setQueue({ pendingDownloads: 0, omissionTimes: [before, midnight, after] });
+  await refresh();
+  assert.equal(label.hidden, false);
+  assert.deepEqual(Array.from(date.options, o => o.value), ['', '2026-11-27', '2026-11-28']);
+  date.value = '2026-11-28';
+  date.onchange();
+  assert.equal(counts.textContent, 'Showing 2 of 3 issue times · 4 of 6 reports');
+  assert.match(list.items[0].textContent, /2026-11-28 00:00:00 JST/);
+  filter.checked = true;
+  filter.onchange();
+  assert.equal(list.items.length, 2);
+  setRows([issued, { ...issued, id: 'late', issuedAt: '2026-11-27T15:00:00Z' }]);
+  await refresh();
+  assert.equal(date.value, '2026-11-28');
+  assert.equal(counts.textContent, 'Showing 1 of 3 issue times · 1 of 6 reports');
+  assert.match(list.items[0].textContent, /000001/);
+  get('follow-latest').onclick();
+  get('s1').textContent = 'prior preview';
+  get('follow-day').value = '2026-11-28';
+  date.value = '2026-11-27';
+  date.onchange();
+  assert.equal(counts.textContent, 'Showing 1 of 3 issue times · 2 of 6 reports');
+  assert.equal(select.value, 'late');
+  assert.equal(get('s1').textContent, 'prior preview');
+  assert.equal(get('follow-day').value, '2026-11-28');
+  setUnlisted(3);
+  setQueue({ pendingDownloads: 0, omissionTimes: [midnight] });
+  await refresh();
+  assert.equal(date.value, '');
+  assert.equal(label.hidden, true);
+  assert.equal(filter.checked, true);
+  assert.equal(list.hidden, true);
+  setUnlisted(6);
+  setQueue({ pendingDownloads: 0, omissionTimes: [before, midnight, after] });
+  await refresh();
+  date.value = '2026-11-28';
+  date.onchange();
+  setUnlisted(7);
+  await refresh();
+  assert.equal(date.value, '');
+  assert.equal(date.options.length, 0);
+  assert.equal(date.onchange, null);
+  assert.equal(label.hidden, true);
+  assert.equal(filter.checked, false);
+  assert.equal(counts.textContent, '');
+  assert.deepEqual(calls, Array(7).fill('GET'));
 });
