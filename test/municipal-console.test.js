@@ -3891,6 +3891,74 @@ test('the first gap persists through an unresolved cancellation, which starts th
   assert.deepEqual(calls, before);
 });
 
+test('product filtering requires the change on the selected report, even at a shared time', async () => {
+  const h = linkedArchive();
+  h.end = '2026-11-28';
+  h.timeline[9].issuedAt = '2026-11-28T00:00:00+09:00';
+  Object.assign(h.timeline[9].rain.bulletin, { level: 4, reportedChange: 'escalation' });
+  const { get, calls } = await mountConsole({ scenarios: {}, jointHistory: h });
+  const before = [...calls];
+  const rows = () => get('joint-list').items;
+  const product = get('joint-product'), day = get('joint-day'), filter = get('joint-filter');
+  const choose = (input, value) => { input.value = value; input.onchange(); };
+  get('joint-next').onclick();
+  choose(product, 'landslide');
+  assert.equal(get('joint-list').start, 1);
+  assert.equal(rows().length, 2);
+  choose(filter, 'escalation');
+  assert.equal(rows().length, 0);
+  choose(filter, 'cancellation');
+  assert.deepEqual(day.options.map(o => o.text), ['All dates (1)', '2026-11-27 (0)', '2026-11-28 (1)']);
+  choose(day, h.end);
+  assert.match(rows()[0].children[1].textContent, /^Context only · Rain .*escalation/);
+  assert.equal(rows()[0].children[1].children.length, 0);
+  rows()[0].children[2].child.onclick();
+  assert.ok(product.disabled);
+  assert.match(get('joint-count').textContent, /Landslide .*Unresolved reports 1/);
+  get('joint-back').onclick();
+  assert.ok(rows()[0].children[2].child.focused);
+  assert.equal(product.disabled, false);
+  assert.equal(product.value, 'landslide');
+  choose(product, 'rain');
+  assert.equal(day.value, h.end);
+  assert.equal(rows().length, 0);
+  choose(filter, 'escalation');
+  assert.equal(rows().length, 1);
+  rows()[0].children[1].child.onclick();
+  assert.equal(rows().length, 2);
+  assert.match(get('joint-count').textContent, /Reported escalations 1 · Downgrades 0 · Cancellations 0/);
+  get('joint-back').onclick();
+  assert.ok(rows()[0].children[1].child.focused);
+  assert.equal(filter.value, 'escalation');
+  assert.equal(product.value, 'rain');
+  choose(filter, 'omissions');
+  assert.equal(rows().length, 0);
+  choose(product, '');
+  assert.equal(rows().length, 1);
+  assert.deepEqual(calls, before);
+});
+
+test('reported changes exclude adjacent guesses and count a shared cancellation only once', async () => {
+  const h = linkedArchive();
+  Object.assign(h.timeline[1].rain.bulletin, { status: '警報から注意報', level: 2, reportedChange: 'downgrade' });
+  h.timeline[2].rain.bulletin.previousLevel = 2;
+  Object.assign(h.timeline[9].rain.bulletin, { status: '解除', level: null, reportedChange: 'cancellation' });
+  const { get } = await mountConsole({ scenarios: {}, jointHistory: h });
+  const filter = get('joint-filter'), product = get('joint-product');
+  const rows = () => get('joint-list').items;
+  for (const [key, counts] of [['', [1, 2, 3]], ['rain', [1, 2, 3]], ['landslide', [0, 1, 1]]]) {
+    product.value = key;
+    for (const [i, change] of ['downgrade', 'cancellation', 'changes'].entries()) {
+      filter.value = change;
+      filter.onchange();
+      assert.equal(rows().length, counts[i]);
+    }
+    filter.value = 'both';
+    filter.onchange();
+    assert.equal(rows().length, 1);
+  }
+});
+
 test('issue dates count matching times once and keep cross-midnight gaps intact', async () => {
   const h = pairedArchive();
   h.end = '2026-11-28';
