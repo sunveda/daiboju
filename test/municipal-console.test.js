@@ -9,7 +9,7 @@ async function mountConsole(catalog = { scenarios: {} }, download = null, { cloc
     [id, { replaceChildren() { this.textContent = ''; }, removeAttribute(name) { delete this[name]; } }]));
   const get = id => controls.get(id);
   get('joint-back').focus = function () { this.focused = true; };
-  for (const id of ['joint-list', 'follow-absent-list', 'follow-current-list', 'follow-omissions-list', 'follow-sequence-list']) {
+  for (const id of ['joint-list', 'joint-jumps', 'follow-absent-list', 'follow-current-list', 'follow-omissions-list', 'follow-sequence-list']) {
     if (get(id)) get(id).replaceChildren = function (...items) { this.items = items; };
   }
   const select = {
@@ -3808,6 +3808,34 @@ test('a stopped sequence includes its issuance and cancellation across filters a
   assert.deepEqual(calls, before);
 });
 
+test('trace jumps follow the chosen report across pages and restore the original filter page', async () => {
+  const { get, calls } = await mountConsole({ scenarios: {}, jointHistory: pairedArchive() });
+  const original = [...calls];
+  const jumps = () => get('joint-jumps').items;
+  const list = () => get('joint-list').items;
+  assert.equal(get('joint-jumps').hidden, true);
+  get('joint-next').onclick();
+  list()[0].children[1].child.onclick();
+  assert.deepEqual(jumps().map(button => button.textContent),
+    ['First in trace · Rain #1', 'Selected report · Rain #9', 'Last in trace · Rain #10']);
+  jumps()[1].onclick();
+  assert.equal(get('joint-list').start, 9);
+  assert.equal(list()[0].focused, true);
+  jumps()[2].onclick();
+  assert.equal(list()[1].focused, true);
+  jumps()[0].onclick();
+  assert.equal(get('joint-list').start, 1);
+  assert.equal(list()[0].focused, true);
+  get('joint-back').onclick();
+  assert.equal(get('joint-list').start, 9);
+  assert.equal(list()[0].children[1].child.focused, true);
+  assert.equal(get('joint-jumps').hidden, true);
+  assert.equal(jumps().length, 0);
+  list()[1].children[2].child.onclick();
+  assert.equal(get('joint-jumps').hidden, true);
+  assert.deepEqual(calls, original);
+});
+
 test('the sequence summary counts reported changes including the issuance and clears on return', async () => {
   const h = linkedArchive();
   const [first, second, last] = h.timeline.map(row => row.rain.bulletin);
@@ -4046,6 +4074,13 @@ test('paired trace uses two verified issuances, excludes unrelated reports and r
   const trace = () => list().at(-1).children[3];
   assert.equal(trace().textContent, 'Trace both changes');
   trace().onclick();
+  const jumps = () => get('joint-jumps').items;
+  assert.deepEqual(jumps().map(button => button.textContent),
+    ['Jump to rain issuance #9', 'Jump to landslide issuance #1', 'Jump to both changes']);
+  for (const [index, row] of [[0, 1], [1, 0], [2, 2]]) {
+    jumps()[index].onclick();
+    assert.equal(list()[row].focused, true);
+  }
   assert.match(get('joint-count').textContent, /Rain · Issuance #9 to #10 · escalation/);
   assert.match(get('joint-count').textContent, /Landslide · Issuance #1 to #2 · cancellation/);
   assert.equal(list().length, 3);
