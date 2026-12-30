@@ -706,6 +706,80 @@ test('exports only visible paired wind periods and retires stale downloads', asy
   assert.equal(lastRequest(),request);
 });
 
+test('checks only the current wind export bytes locally and ignores superseded file reads', async () => {
+  const {select, get, compare, downloads, lastRequest} = await openConsole([previous,current]);
+  select.value = current.source;
+  select.onchange();
+  const early = forecast(previous, '2020-12-31T18:00:00+09:00', [100,0,10,3,...Array(36).fill(5)]);
+  const late = forecast(current, '2020-12-31T12:00:00Z', [10,0,4,...Array(35).fill(5),4,100]);
+  await compare(late,early);
+  const request = lastRequest();
+  get('wind-save').onclick();
+  const file = downloads[0].file;
+  const picker = get('wind-file'), note = get('wind-check-note');
+  const read = value => {
+    picker.files = value ? [value] : [];
+    return picker.onchange();
+  };
+  const text = await file.text();
+  await read(file);
+  assert.match(note.textContent,/Exact match/);
+  assert.equal(picker.value,'');
+  await read(new Blob([text.replace(previous.sourceSha256,'f'.repeat(64))]));
+  assert.match(note.textContent,/Different/);
+  await read(new Blob([text.trimEnd()]));
+  assert.match(note.textContent,/Different/);
+  let opened = false;
+  await read({size:file.size+1,arrayBuffer() { opened = true; }});
+  assert.equal(opened,false);
+  assert.match(note.textContent,/Different/);
+  await read({size:file.size,arrayBuffer() { throw Error('private'); }});
+  assert.match(note.textContent,/Could not check/);
+  assert.doesNotMatch(note.textContent,/private/);
+  await read(null);
+  assert.equal(note.textContent,'');
+  const delayed = () => {
+    const {promise,resolve,reject} = Promise.withResolvers();
+    const done = read({size:file.size,arrayBuffer:()=>promise});
+    return {done,resolve,reject};
+  };
+  const first = delayed();
+  await read(file);
+  first.reject(Error('late'));
+  await first.done;
+  assert.match(note.textContent,/Exact match/);
+  const second = delayed();
+  const old = picker.onchange;
+  const min = get('wind-minimum');
+  min.value = '10';
+  min.oninput();
+  await old();
+  second.resolve(await file.arrayBuffer());
+  await second.done;
+  assert.equal(note.textContent,'');
+  await read(file);
+  assert.match(note.textContent,/Different/);
+  for (const value of ['11','101']) {
+    min.value = value;
+    min.oninput();
+    assert.equal(picker.disabled,true);
+    assert.equal(picker.onchange,null);
+    assert.equal(note.textContent,'');
+  }
+  min.value = '';
+  min.oninput();
+  assert.equal(picker.disabled,false);
+  const third = delayed();
+  select.onchange();
+  third.resolve(await file.arrayBuffer());
+  await third.done;
+  assert.equal(picker.disabled,true);
+  assert.equal(picker.onchange,null);
+  assert.equal(note.textContent,'');
+  assert.equal(downloads.length,1);
+  assert.equal(lastRequest(),request);
+});
+
 test('a blocked download leaves the visible comparison available without another inspection', async () => {
   const { select, get, compare, lastRequest, downloads } = await openConsole([previous, current], {}, { blockDownload: true });
   select.value = current.source;
