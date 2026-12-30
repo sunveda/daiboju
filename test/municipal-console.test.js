@@ -1712,6 +1712,48 @@ test('an omission shortcut selects only the matching current issue and never rep
   assert.ok(calls.every(method => method === 'GET'));
 });
 
+test('matching omissions track exact instants, selected date, late reports and invalidation', async () => {
+  const { get, select, calls, issued, setRows, setQueue, setUnlisted, refresh } = await mountConsole();
+  const all = get('follow-omission-all'), matched = get('follow-matched');
+  const date = get('follow-omission-date'), list = get('follow-omissions-list');
+  const counts = get('follow-omission-counts');
+  const first = { issuedAt: '2026-11-27T19:00:00+09:00', count: 2 };
+  const second = { issuedAt: '2026-11-28T00:00:00.000001+09:00', count: 3 };
+  setUnlisted(5);
+  setQueue({ pendingDownloads: 0, omissionTimes: [first, second] });
+  await refresh();
+  get('follow-latest').onclick();
+  get('s1').textContent = 'preview';
+  const before = calls.length;
+  matched.checked = true;
+  matched.onchange();
+  assert.equal(counts.textContent, 'Showing 1 of 2 issue times · 2 of 5 reports');
+  assert.equal(list.items[0].child.textContent, 'Select matching bulletin');
+  date.value = '2026-11-28';
+  date.onchange();
+  assert.equal(list.hidden, true);
+  assert.equal(get('s1').textContent, 'preview');
+  assert.equal(select.value, issued.id);
+  assert.equal(calls.length, before);
+  setRows([issued, { ...issued, id: 'near', issuedAt: '2026-11-27T15:00:00Z' }]);
+  await refresh();
+  assert.equal(counts.textContent, 'Showing 0 of 2 issue times · 0 of 5 reports');
+  setRows([issued, { ...issued, id: 'match', issuedAt: '2026-11-27T15:00:00.0000010Z' }]);
+  await refresh();
+  assert.equal(matched.checked, true);
+  assert.equal(counts.textContent, 'Showing 1 of 2 issue times · 3 of 5 reports');
+  assert.equal(list.hidden, false);
+  assert.match(list.items[0].textContent, /000001 JST/);
+  setUnlisted(4);
+  await refresh();
+  assert.equal(matched.checked, false);
+  assert.equal(matched.onchange, null);
+  assert.equal(all.checked, true);
+  assert.equal(all.onchange, null);
+  assert.equal(counts.textContent, '');
+  assert.ok(calls.every(method => method === 'GET'));
+});
+
 test('filtering unmatched times counts reports separately, follows refresh and clears on invalid data', async () => {
   const { get, select, calls, refresh, setRows, setUnlisted, setQueue, issued, updated } = await mountConsole();
   const filter = get('follow-unmatched');
