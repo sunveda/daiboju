@@ -106,6 +106,15 @@
   .forecast table { border-collapse: collapse; width: 100%; }
   .forecast th, .forecast td { padding: .35rem .5rem; border-bottom: 1px solid var(--line); text-align: left; }
   .forecast details { margin-top: 1rem; }
+  #joint-archive { overflow-wrap: anywhere; }
+  #joint-summary, #joint-queues { white-space: pre-line; }
+  #joint-archive h2, #joint-archive p { margin-bottom: .7rem; }
+  #joint-list li > strong { font-size: .9rem; font-variant-numeric: tabular-nums; }
+  #joint-archive .btn { min-width: 0; padding-inline: .4em; font-size: 1rem; }
+  #joint-list { padding-left: 1.65rem; }
+  #joint-list li { padding: .7rem 0; border-top: 1px solid var(--line); }
+  #joint-list div { margin-top: .3rem; }
+  #joint-filter { width: 100%; min-width: 0; }
   .lane h2 { margin-bottom: 2px; }
   .lane-sub { margin-bottom: 12px; }
 </style>
@@ -113,6 +122,26 @@
 <body>
 <main>
   <a class="brand" href="./"><img class="brand-mark" src="icon.svg" alt="" width="36" height="36">Daiboju · Drill console</a>
+
+  <section class="card" id="joint-archive" hidden>
+    <h2>DRILL · Rain and landslide archive</h2>
+    <p id="joint-summary"></p>
+    <p class="small muted">Saved reports only. Missing reports do not mean a warning ended. Each level comes from that report alone. This view sends no alerts.</p>
+    <p id="joint-queues" class="small"></p>
+    <label for="joint-filter">Show issue times</label>
+    <select id="joint-filter">
+      <option value="all">All saved times</option>
+      <option value="both">Both list the area</option>
+      <option value="changes">Changes or cancellations</option>
+      <option value="omissions">Area omitted</option>
+    </select>
+    <p id="joint-count" role="status"></p>
+    <ol id="joint-list"></ol>
+    <div class="row">
+      <button type="button" class="btn ghost" id="joint-prev">Previous</button>
+      <button type="button" class="btn ghost" id="joint-next">Next</button>
+    </div>
+  </section>
 
   <section class="card">
     <div class="row" style="align-items:end">
@@ -434,7 +463,7 @@
 </main>
 
 <script type="module">
-import { checkMunicipalTimeline, issueInstant, municipalChoices, reportedChange, previousLevelDiffers, sameMunicipalSelection, followedIssue, sameIssue, samePreviousIssue } from './municipal-timeline.js';
+import { checkMunicipalTimeline, issueInstant, municipalChoices, reportedChange, previousLevelDiffers, sameMunicipalSelection, followedIssue, sameIssue, samePreviousIssue, checkJointHistory } from './municipal-timeline.js';
 
 const $ = (id) => document.getElementById(id);
 const API = window.DAIBOJU_API || '';
@@ -444,10 +473,79 @@ const jstDay = new Intl.DateTimeFormat('en-GB', { timeZone: 'Asia/Tokyo', dateSt
 const esc = (s) => String(s ?? '').replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]);
 
 const safeLink = (u) => { try { const x = new URL(u, location.href); return ['https:', 'http:'].includes(x.protocol) ? x.href : '#'; } catch { return '#'; } };
-const { scenarios, bulletins = {}, municipalTimelines = {}, forecastAreas = {}, windHistory, volcanoHistory, municipalFollow } = await fetch(API + '/api/drill', { signal: AbortSignal.timeout(10000) }).then((r) => (r.ok ? r.json() : Promise.reject(new Error(`HTTP ${r.status}`)))).catch((err) => {
+const { scenarios, bulletins = {}, municipalTimelines = {}, forecastAreas = {}, windHistory, volcanoHistory, municipalFollow, jointHistory } = await fetch(API + '/api/drill', { signal: AbortSignal.timeout(10000) }).then((r) => (r.ok ? r.json() : Promise.reject(new Error(`HTTP ${r.status}`)))).catch((err) => {
   $('status').textContent = `The Daiboju API is not reachable (${err.message}). Drills need a deployed API.`;
   return { scenarios: {} };
 });
+function showJointArchive(history) {
+  $('joint-archive').hidden = false;
+  try {
+    checkJointHistory(history);
+  } catch {
+    $('joint-summary').textContent = 'Inconsistent archive. Recheck the saved reports before comparing them.';
+    $('joint-filter').disabled = $('joint-prev').disabled = $('joint-next').disabled = true;
+    return;
+  }
+  const { municipality, areaCode, start, end, products, timeline } = history;
+  const names = { rain: 'Rain', landslide: 'Landslide' };
+  const hazards = Object.keys(names);
+  $('joint-summary').textContent = [municipality?.name, areaCode].filter(Boolean).join(' · ') +
+    '\n' + (start === end ? start : start + ' to ' + end) + ' JST';
+  $('joint-queues').textContent = 'Downloads across all dates\n' + hazards.map(key => {
+    const product = products[key];
+    return names[key] + ' · ' + product.pendingDownloads + ' pending, retries ' + product.retryPending;
+  }).join('\n');
+  const filter = $('joint-filter'), prev = $('joint-prev'), next = $('joint-next');
+  const limit = 8;
+  let page = 0;
+  function describe(part) {
+    if (!part) return 'No saved report at this time';
+    const b = part.bulletin;
+    const details = [];
+    if (b) {
+      details.push('#' + b.position, b.status);
+      if (b.previousLevel != null) details.push('Previous level ' + b.previousLevel);
+      if (b.level !== null) details.push('Level ' + b.level);
+      if (b.reportedChange) details.push(b.reportedChange);
+    }
+    if (part.unlistedReports) details.push('Reports omitting this area · ' + part.unlistedReports);
+    return details.join(' · ');
+  }
+  function render() {
+    const matches = timeline.filter(row => {
+      if (filter.value === 'both') return row.rain?.bulletin && row.landslide?.bulletin;
+      if (filter.value === 'changes') return hazards.some(key => row[key]?.bulletin?.reportedChange);
+      if (filter.value === 'omissions') return hazards.some(key => row[key]?.unlistedReports);
+      return true;
+    });
+    const offset = page * limit;
+    const visible = matches.slice(offset, offset + limit);
+    $('joint-count').textContent = matches.length
+      ? 'Issue times ' + (offset + 1) + '–' + (offset + visible.length) + ' of ' + matches.length
+      : 'No matching issue times in this archive.';
+    prev.disabled = !page;
+    next.disabled = offset + limit >= matches.length;
+    $('joint-list').start = offset + 1;
+    $('joint-list').replaceChildren(...visible.map(row => {
+      const item = document.createElement('li');
+      const stamp = document.createElement('strong');
+      stamp.textContent = row.issuedAt.slice(0, -6).replace('T', ' ') + ' JST';
+      item.append(stamp);
+      for (const key of hazards) {
+        const detail = document.createElement('div');
+        detail.textContent = names[key] + ' · ' + describe(row[key]);
+        item.append(detail);
+      }
+      return item;
+    }));
+  }
+  filter.onchange = () => { page = 0; render(); };
+  prev.onclick = () => { if (!prev.disabled) { page--; render(); } };
+  next.onclick = () => { if (!next.disabled) { page++; render(); } };
+  render();
+}
+if (jointHistory) showJointArchive(jointHistory);
+
 // Local municipal drills have no subscriber audience. Accept a metadata-only
 // response or one complete pair of stages for the same drill before rendering.
 function completeMunicipalReplay({ ms, deliveries, events, previews, bulletin }) {

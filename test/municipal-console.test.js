@@ -8,7 +8,7 @@ async function mountConsole(catalog = { scenarios: {} }, download = null, { cloc
   const controls = new Map([...html.matchAll(/ id="([^"]+)"/g)].map(([, id]) =>
     [id, { replaceChildren() { this.textContent = ''; }, removeAttribute(name) { delete this[name]; } }]));
   const get = id => controls.get(id);
-  for (const id of ['follow-absent-list', 'follow-current-list', 'follow-omissions-list', 'follow-sequence-list']) {
+  for (const id of ['joint-list', 'follow-absent-list', 'follow-current-list', 'follow-omissions-list', 'follow-sequence-list']) {
     if (get(id)) get(id).replaceChildren = function (...items) { this.items = items; };
   }
   const select = {
@@ -3617,4 +3617,86 @@ test('filter omission times by JST date even without a saved bulletin, then reco
   assert.equal(filter.checked, false);
   assert.equal(counts.textContent, '');
   assert.deepEqual(calls, Array(7).fill('GET'));
+});
+
+function pairedArchive() {
+  const timeline = Array.from({ length: 10 }, (_, i) => ({
+    issuedAt: '2026-11-27T10:0' + i + ':00+09:00',
+    rain: { unlistedReports: 0, bulletin: {
+      position: i + 1, status: '継続', level: 3, previousLevel: 3, bulletinId: 'r' + i, reportedChange: null,
+    } },
+  }));
+  timeline[0].landslide = { bulletin: null, unlistedReports: 2 };
+  timeline[9].landslide = { unlistedReports: 1, bulletin: {
+    position: 1, status: '解除', previousLevel: 2, level: null, reportedChange: 'cancellation', bulletinId: 'l',
+  } };
+  return { areaCode: '4720900', municipality: { code: '4720900', name: '名護市' },
+    start: '2026-11-27', end: '2026-11-27', timeline,
+    products: {
+      rain: { pendingDownloads: 2, retryPending: 1, bulletinCount: 10, unlistedReports: 0 },
+      landslide: { pendingDownloads: 0, retryPending: 0, bulletinCount: 1, unlistedReports: 3 },
+    } };
+}
+
+test('local joint archive filters listed pairs, changes and omissions independently without replay', async () => {
+  const { get, calls } = await mountConsole({ scenarios: {}, jointHistory: pairedArchive() });
+  const original = [...calls];
+  const filter = get('joint-filter');
+  const rows = () => get('joint-list').items;
+  const choose = value => { filter.value = value; filter.onchange(); };
+  assert.equal(get('joint-archive').hidden, false);
+  assert.equal(rows().length, 8);
+  assert.match(rows()[0].children[2].textContent, /omitting this area · 2/);
+  assert.match(rows()[1].children[2].textContent, /No saved report/);
+  assert.match(get('joint-queues').textContent, /Rain · 2 pending, retries 1/);
+  get('joint-next').onclick();
+  assert.equal(rows().length, 2);
+  assert.equal(get('joint-next').disabled, true);
+  choose('both');
+  assert.equal(get('joint-prev').disabled, true);
+  assert.equal(rows().length, 1);
+  assert.match(rows()[0].children[1].textContent, /Rain · #10 · 継続/);
+  assert.match(rows()[0].children[2].textContent, /Landslide · #1 · 解除.*cancellation.*omitting this area · 1/);
+  choose('omissions');
+  assert.equal(rows().length, 2);
+  choose('changes');
+  assert.equal(rows().length, 1);
+  choose('all');
+  get('joint-next').onclick();
+  get('joint-prev').onclick();
+  assert.equal(rows().length, 8);
+  assert.deepEqual(calls, original);
+});
+
+test('joint archive rejects inconsistent evidence even beyond the visible page', async () => {
+  for (const alter of [
+    h => { h.timeline[9].rain.bulletin.position = 8; },
+    h => { h.timeline[9].issuedAt = h.timeline[8].issuedAt; },
+    h => { h.timeline[9].landslide.bulletin.reportedChange = null; },
+    h => { h.timeline[9].rain.bulletin.level = 7; },
+    h => { h.timeline[9].rain.bulletin.bulletinId = 'r1'; },
+    h => { h.timeline[0].landslide.unlistedReports = 0; },
+    h => { h.products.rain.retryPending = 4; },
+    h => { h.products.landslide.unlistedReports = 0; },
+    h => { h.municipality.code = '0000000'; },
+    h => { h.start = '2026-11-28'; },
+  ]) {
+    const jointHistory = pairedArchive();
+    alter(jointHistory);
+    const { get } = await mountConsole({ scenarios: {}, jointHistory });
+    assert.match(get('joint-summary').textContent, /Inconsistent archive/);
+    assert.equal(get('joint-filter').disabled, true);
+    assert.equal(get('joint-list').items, undefined);
+  }
+});
+
+test('the CLI snapshot is absent by default and cannot be replaced through the browser', async () => {
+  const { GET, configureJointHistory } = await import('../api/drill.js?joint-test');
+  assert.equal((await GET().json()).jointHistory, undefined);
+  const input = pairedArchive();
+  configureJointHistory(input);
+  input.timeline.length = 0;
+  const data = await GET(new Request('http://localhost/api/drill?areaCode=0000000&start=1900-01-01')).json();
+  assert.deepEqual(data.jointHistory, pairedArchive());
+  assert.ok(!Object.keys(data.scenarios).some(id => id.includes('archive-timeline')));
 });

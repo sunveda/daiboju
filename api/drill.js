@@ -2,7 +2,7 @@
 // Only subscribers who signed up with "drill" checked receive it, and every message is marked DRILL.
 // Returns the previews (what each language receives) for the stage demo screen.
 import { randomUUID } from 'node:crypto';
-import { checkMunicipalTimeline, sameMunicipalSelection, followedIssue, sameIssue, samePreviousIssue } from '../public/municipal-timeline.js';
+import { checkJointHistory, checkMunicipalTimeline, sameMunicipalSelection, followedIssue, sameIssue, samePreviousIssue } from '../public/municipal-timeline.js';
 import { baseUrl, checkSecret, json, readJson } from './_lib/http.js';
 import { archivedMunicipalHistory, buildDrill, SCENARIOS } from './_lib/drills.js';
 import { handleEvents } from './_lib/pipeline.js';
@@ -10,6 +10,13 @@ import typhoon from './_lib/jma-typhoon-sample.json' with { type: 'json' };
 
 const windScenario = 'jma-typhoon-wind-probability';
 const { areas: windAreas, ...windBulletin } = typhoon;
+
+// Operator-selected snapshot only. This adds no POST scenario or follow reader.
+let jointHistory;
+export function configureJointHistory(history) {
+  checkJointHistory(history);
+  jointHistory = structuredClone(history);
+}
 
 const archiveVolcanoScenario = 'jma-local-volcano-history';
 let archiveVolcano;
@@ -117,6 +124,7 @@ export function GET(request) {
     .map(([key, s]) => [key, s.bulletins.filter(b => b.municipality.code === s.defaultArea)]));
   return json({
     bulletins,
+    ...(jointHistory && { jointHistory }),
     ...(municipalFollow && { municipalFollow: { followId: municipalFollow.followId, hazard: municipalFollow.hazard, areaCode: municipalFollow.areaCode } }),
     municipalTimelines: Object.fromEntries(Object.entries(SCENARIOS).filter(([, s]) => s.municipalTimelines)
       .map(([key, s]) => [key, s.municipalTimelines])),
