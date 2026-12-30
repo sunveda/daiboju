@@ -3938,6 +3938,64 @@ test('product filtering requires the change on the selected report, even at a sh
   assert.deepEqual(calls, before);
 });
 
+test('matching reports span pages and count each omission separately from listed evidence', async () => {
+  const { get, calls } = await mountConsole({ scenarios: {}, jointHistory: pairedArchive() });
+  const before = [...calls];
+  const totals = get('joint-totals');
+  const initial = totals.textContent;
+  assert.match(initial, /Rain · Listed area 10 · Omitted area 0/);
+  assert.match(initial, /Landslide · Listed area 1 · Omitted area 3\n.*Cancellations 1/);
+  get('joint-next').onclick();
+  assert.equal(totals.textContent, initial);
+  const filter = get('joint-filter');
+  filter.value = 'omissions';
+  filter.onchange();
+  assert.match(totals.textContent, /Landslide · Listed area 0 · Omitted area 3/);
+  assert.doesNotMatch(totals.textContent, /Cancellations/);
+  filter.value = 'both';
+  filter.onchange();
+  assert.match(totals.textContent, /Rain · Listed area 1 · Omitted area 0/);
+  assert.match(totals.textContent, /Landslide · Listed area 1 · Omitted area 0/);
+  get('joint-product').value = 'landslide';
+  get('joint-product').onchange();
+  assert.doesNotMatch(totals.textContent, /Rain/);
+  assert.match(totals.textContent, /Cancellations 1/);
+  assert.deepEqual(calls, before);
+});
+
+test('daily totals distinguish simultaneous changes and clear in traces and empty results', async () => {
+  const h = linkedArchive();
+  h.end = '2026-11-28';
+  h.timeline[9].issuedAt = '2026-11-28T00:00:00+09:00';
+  Object.assign(h.timeline[9].rain.bulletin, { level: 4, reportedChange: 'escalation' });
+  const { get } = await mountConsole({ scenarios: {}, jointHistory: h });
+  const choose = (id, value) => { get(id).value = value; get(id).onchange(); };
+  const totals = get('joint-totals');
+  const empty = () => {
+    assert.equal(totals.hidden, true);
+    assert.equal(totals.textContent, '');
+  };
+  choose('joint-day', h.end);
+  choose('joint-filter', 'changes');
+  const both = totals.textContent;
+  assert.match(both, /Rain · Listed area 1 · Omitted area 0\nReported escalations 1/);
+  assert.match(both, /Landslide · Listed area 1 · Omitted area 0\n.*Cancellations 1/);
+  for (const index of [1, 2]) {
+    get('joint-list').items[0].children[index].child.onclick();
+    empty();
+    get('joint-back').onclick();
+    assert.equal(totals.hidden, false);
+    assert.equal(totals.textContent, both);
+  }
+  choose('joint-filter', 'cancellation');
+  assert.match(totals.textContent, /Rain · Listed area 0 · Omitted area 0/);
+  assert.doesNotMatch(totals.textContent, /escalations 1/);
+  choose('joint-day', h.start);
+  assert.doesNotMatch(totals.textContent, /Landslide · Listed area 1/);
+  choose('joint-product', 'landslide');
+  empty();
+});
+
 test('reported changes exclude adjacent guesses and count a shared cancellation only once', async () => {
   const h = linkedArchive();
   Object.assign(h.timeline[1].rain.bulletin, { status: '警報から注意報', level: 2, reportedChange: 'downgrade' });

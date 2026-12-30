@@ -107,7 +107,7 @@
   .forecast th, .forecast td { padding: .35rem .5rem; border-bottom: 1px solid var(--line); text-align: left; }
   .forecast details { margin-top: 1rem; }
   #joint-archive { overflow-wrap: anywhere; }
-  #joint-summary, #joint-queues, #joint-count { white-space: pre-line; }
+  #joint-summary, #joint-queues, #joint-count, #joint-totals { white-space: pre-line; }
   #joint-archive h2, #joint-archive p { margin-bottom: .7rem; }
   #joint-list li > strong { font-size: .9rem; font-variant-numeric: tabular-nums; }
   #joint-archive .btn { min-width: 0; padding-inline: .4em; font-size: 1rem; }
@@ -155,6 +155,7 @@
     </div>
     <button type="button" class="btn ghost" id="joint-back" hidden>Back to issue times</button>
     <p id="joint-count" role="status"></p>
+    <p id="joint-totals" class="small" aria-live="polite" aria-atomic="true" hidden></p>
     <ol id="joint-list"></ol>
     <div class="row">
       <button type="button" class="btn ghost" id="joint-prev">Previous</button>
@@ -557,6 +558,10 @@ function showJointArchive(history) {
     if (part.unlistedReports) details.push('Reports omitting this area · ' + part.unlistedReports);
     return details.join(' · ');
   }
+  function changeSummary(totals) {
+    return 'Reported escalations ' + totals.escalation +
+      ' · Downgrades ' + totals.downgrade + ' · Cancellations ' + totals.cancellation;
+  }
   function sequenceSummary(rows, key) {
     const totals = { escalation: 0, downgrade: 0, cancellation: 0 };
     for (const row of rows) {
@@ -566,9 +571,47 @@ function showJointArchive(history) {
     const stamp = row => row.issuedAt.slice(0, -6).replace('T', ' ');
     const time = rows.length === 1 ? 'Saved at ' + stamp(rows[0]) :
       'First saved report ' + stamp(rows[0]) + ' · Last saved report ' + stamp(rows.at(-1));
-    return time + ' JST\nReported escalations ' + totals.escalation +
-      ' · Downgrades ' + totals.downgrade + ' · Cancellations ' + totals.cancellation +
+    return time + ' JST\n' + changeSummary(totals) +
       '\nSaved reports only. Current warning status is unknown.';
+  }
+  // Use the same product and category test for issue times and report totals.
+  function matchesReport(row, key) {
+    if ((product.value && product.value !== key) || !row[key]) return false;
+    if (filter.value === 'both') return !!(row.rain?.bulletin && row.landslide?.bulletin);
+    const { bulletin, unlistedReports } = row[key];
+    switch (filter.value) {
+      case 'changes': return !!bulletin?.reportedChange;
+      case 'escalation':
+      case 'downgrade':
+      case 'cancellation': return bulletin?.reportedChange === filter.value;
+      case 'omissions': return unlistedReports > 0;
+      case 'linked': return bulletin?.link === 'linked';
+      case 'unlinked': return gaps.has(bulletin);
+      case 'boundaries': return boundaries.has(bulletin);
+      default: return true;
+    }
+  }
+  function reportSummary(rows) {
+    const lines = ['Matching reports across all pages'];
+    for (const key of hazards) {
+      if (product.value && product.value !== key) continue;
+      let listed = 0, omitted = 0;
+      const changes = { escalation: 0, downgrade: 0, cancellation: 0 };
+      for (const row of rows) {
+        if (!matchesReport(row, key)) continue;
+        const { bulletin, unlistedReports } = row[key];
+        // A time can include a listed bulletin and several other reports
+        // omitting the same municipality. Count only the matching evidence.
+        if (!filter.value || filter.value === 'all' || filter.value === 'omissions')
+          omitted += unlistedReports;
+        if (!bulletin || filter.value === 'omissions') continue;
+        listed++;
+        if (bulletin.reportedChange) changes[bulletin.reportedChange]++;
+      }
+      lines.push(names[key] + ' · Listed area ' + listed + ' · Omitted area ' + omitted);
+      if (listed) lines.push(changeSummary(changes));
+    }
+    return lines.join('\n');
   }
   function render(restore = null) {
     back.hidden = !sequence;
@@ -581,23 +624,7 @@ function showJointArchive(history) {
         if (sequence.gap) return b === sequence.gap.bulletin || gaps.get(b) === sequence.gap;
         return origins.get(b) === sequence.origin;
       }
-      if (filter.value === 'both') return row.rain?.bulletin && row.landslide?.bulletin;
-      // Product and category must match the same report at a shared time.
-      return hazards.some(key => {
-        if ((product.value && product.value !== key) || !row[key]) return false;
-        const { bulletin, unlistedReports } = row[key];
-        switch (filter.value) {
-          case 'changes': return !!bulletin?.reportedChange;
-          case 'escalation':
-          case 'downgrade':
-          case 'cancellation': return bulletin?.reportedChange === filter.value;
-          case 'omissions': return unlistedReports > 0;
-          case 'linked': return bulletin?.link === 'linked';
-          case 'unlinked': return gaps.has(bulletin);
-          case 'boundaries': return boundaries.has(bulletin);
-          default: return true;
-        }
-      });
+      return hazards.some(key => matchesReport(row, key));
     });
     // The validated issue timestamps already use +09:00. Count each time
     // once even when both products contributed a report.
@@ -615,6 +642,9 @@ function showJointArchive(history) {
     const matches = selectedDay ? times.filter(row => row.issuedAt.slice(0, 10) === selectedDay) : times;
     const offset = page * limit;
     const visible = matches.slice(offset, offset + limit);
+    const totals = $('joint-totals');
+    totals.hidden = !!sequence || !matches.length;
+    totals.textContent = totals.hidden ? '' : reportSummary(matches);
     let label = '';
     if (sequence?.gap) {
       const { gap, key } = sequence;
