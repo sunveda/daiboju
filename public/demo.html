@@ -317,6 +317,9 @@
             <button id="follow-first" type="button" class="btn ghost" disabled>Select first bulletin on date</button>
             <button id="follow-last" type="button" class="btn ghost" hidden>Select last bulletin on date</button>
             <button id="follow-day-change" type="button" class="btn ghost" hidden>Next reported change on date</button>
+            <p id="follow-day-stages" class="small" role="status" hidden></p>
+            <button id="follow-day-both" type="button" class="btn ghost" hidden>Next two-stage bulletin on date</button>
+            <button id="follow-day-none" type="button" class="btn ghost" hidden>Next bulletin without stages on date</button>
           </div>
           <details class="source-checksums small">
             <summary>Reopen a downloaded comparison</summary>
@@ -1694,7 +1697,13 @@ function clearFileCheck() {
   $('follow-file').value = '';
 }
 
+function clearDayStages() {
+  $('follow-day-stages').hidden = true;
+  $('follow-day-stages').textContent = '';
+  $('follow-day-both').hidden = $('follow-day-none').hidden = true;
+}
 function clearStagePlan() {
+  clearDayStages();
   $('follow-plan').hidden = true;
   $('follow-plan').open = false;
   $('follow-plan-count').textContent = '';
@@ -2579,9 +2588,32 @@ if (municipalFollow) {
     $('follow-plan-count').textContent = rows.length + ' saved' +
       ' · ' + planned.length + ' with both stages\n' + skipped.length + ' without stages';
   }
+  const dayBoth = $('follow-day-both'), dayNone = $('follow-day-none');
+  function stageDay() {
+    if (plan.hidden) return;
+    const bounds = dayPlan(displayed);
+    if (!bounds) return;
+    // Stage positions include the selector placeholder. Date bounds are zero-based.
+    const inDay = index => index > bounds.first && index <= bounds.last + 1;
+    return { both: planned.filter(inDay), none: skipped.filter(inDay) };
+  }
+  function showDayStages(current) {
+    const subset = stageDay();
+    if (!subset) return clearDayStages();
+    const { both, none } = subset;
+    const note = $('follow-day-stages');
+    note.hidden = false;
+    note.textContent = 'Drill on ' + $('follow-day').value + ' JST · ' +
+      both.length + ' with both stages · ' + none.length + ' without stages';
+    dayBoth.hidden = !both.some(index => index !== current);
+    dayNone.hidden = !none.some(index => index !== current);
+  }
+  dayBoth.onclick = () => jumpStage(dayBoth, stageDay()?.both ?? []);
+  dayNone.onclick = () => jumpStage(dayNone, stageDay()?.none ?? []);
   function showStagePlan(current) {
     if (!displayed.length) return clearStagePlan();
     if (plan.hidden) return;
+    showDayStages(current);
     withStages.hidden = !planned.length || (planned.length === 1 && planned[0] === current);
     withoutStages.hidden = !skipped.length || (skipped.length === 1 && skipped[0] === current);
     const row = displayed[current - 1];
@@ -2897,7 +2929,10 @@ if (municipalFollow) {
     result.textContent = extras ? match + ' Extra fields were ignored.' : match;
   };
   const day = $('follow-day');
-  day.onchange = () => showDayPlan(displayed, intervals);
+  day.onchange = () => {
+    showDayPlan(displayed, intervals);
+    showDayStages(select.selectedIndex);
+  };
   function chooseOnDay(which) {
     // Late additions can move either endpoint even when the date remains.
     const plan = dayPlan(displayed);
