@@ -134,6 +134,8 @@
       <option value="both">Both list the area</option>
       <option value="changes">Changes or cancellations</option>
       <option value="omissions">Area omitted</option>
+      <option value="linked">Updates with a saved issuance</option>
+      <option value="unlinked">Updates without a linked issuance</option>
     </select>
     <p id="joint-count" role="status"></p>
     <ol id="joint-list"></ol>
@@ -478,9 +480,10 @@ const { scenarios, bulletins = {}, municipalTimelines = {}, forecastAreas = {}, 
   return { scenarios: {} };
 });
 function showJointArchive(history) {
+  let origins;
   $('joint-archive').hidden = false;
   try {
-    checkJointHistory(history);
+    origins = checkJointHistory(history);
   } catch {
     $('joint-summary').textContent = 'Inconsistent archive. Recheck the saved reports before comparing them.';
     $('joint-filter').disabled = $('joint-prev').disabled = $('joint-next').disabled = true;
@@ -498,6 +501,12 @@ function showJointArchive(history) {
   const filter = $('joint-filter'), prev = $('joint-prev'), next = $('joint-next');
   const limit = 8;
   let page = 0;
+  const breaks = {
+    no_linked_issuance: 'No linked issuance in this window',
+    area_omitted: 'Link interrupted by an area omission',
+    unknown_previous_level: 'Cannot compare previous levels',
+    previous_level_mismatch: 'Previous level differs from the saved level',
+  };
   function describe(part) {
     if (!part) return 'No saved report at this time';
     const b = part.bulletin;
@@ -507,6 +516,12 @@ function showJointArchive(history) {
       if (b.previousLevel != null) details.push('Previous level ' + b.previousLevel);
       if (b.level !== null) details.push('Level ' + b.level);
       if (b.reportedChange) details.push(b.reportedChange);
+      if (b.link === 'issuance') details.push('Saved issuance');
+      else if (b.link === 'linked') {
+        const origin = origins.get(b);
+        details.push('Linked to #' + origin.position + ' at ' +
+          origin.issuedAt.slice(0, -6).replace('T', ' ') + ' JST');
+      } else if (breaks[b.link]) details.push(breaks[b.link]);
     }
     if (part.unlistedReports) details.push('Reports omitting this area · ' + part.unlistedReports);
     return details.join(' · ');
@@ -516,6 +531,8 @@ function showJointArchive(history) {
       if (filter.value === 'both') return row.rain?.bulletin && row.landslide?.bulletin;
       if (filter.value === 'changes') return hazards.some(key => row[key]?.bulletin?.reportedChange);
       if (filter.value === 'omissions') return hazards.some(key => row[key]?.unlistedReports);
+      if (filter.value === 'linked') return hazards.some(key => row[key]?.bulletin?.link === 'linked');
+      if (filter.value === 'unlinked') return hazards.some(key => breaks[row[key]?.bulletin?.link]);
       return true;
     });
     const offset = page * limit;

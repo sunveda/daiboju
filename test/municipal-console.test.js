@@ -3624,11 +3624,13 @@ function pairedArchive() {
     issuedAt: '2026-11-27T10:0' + i + ':00+09:00',
     rain: { unlistedReports: 0, bulletin: {
       position: i + 1, status: '継続', level: 3, previousLevel: 3, bulletinId: 'r' + i, reportedChange: null,
+      link: 'no_linked_issuance', issuanceId: null,
     } },
   }));
   timeline[0].landslide = { bulletin: null, unlistedReports: 2 };
   timeline[9].landslide = { unlistedReports: 1, bulletin: {
     position: 1, status: '解除', previousLevel: 2, level: null, reportedChange: 'cancellation', bulletinId: 'l',
+    link: 'no_linked_issuance', issuanceId: null,
   } };
   return { areaCode: '4720900', municipality: { code: '4720900', name: '名護市' },
     start: '2026-11-27', end: '2026-11-27', timeline,
@@ -3699,4 +3701,81 @@ test('the CLI snapshot is absent by default and cannot be replaced through the b
   const data = await GET(new Request('http://localhost/api/drill?areaCode=0000000&start=1900-01-01')).json();
   assert.deepEqual(data.jointHistory, pairedArchive());
   assert.ok(!Object.keys(data.scenarios).some(id => id.includes('archive-timeline')));
+});
+
+const linkedArchive = () => {
+  const history = pairedArchive();
+  const rows = history.timeline.map(t => t.rain.bulletin);
+  const issue = i => Object.assign(rows[i], { status: '発表', issuanceId: 'r' + i, link: 'issuance' });
+  const link = (i, source) => Object.assign(rows[i], { issuanceId: 'r' + source, link: 'linked' });
+  issue(0);
+  link(1, 0);
+  link(2, 0);
+  Object.assign(rows[2], { status: '解除', level: null, reportedChange: 'cancellation' });
+  issue(4);
+  Object.assign(rows[5], { previousLevel: null, link: 'unknown_previous_level' });
+  issue(6);
+  Object.assign(rows[7], { status: '発表警報・注意報はなし', level: null, previousLevel: null, link: 'no_warning' });
+  issue(8);
+  link(9, 8);
+  return history;
+};
+
+test('issuance references survive pagination and end at cancellation, unknown levels and no warning', async () => {
+  const { get, calls } = await mountConsole({ scenarios: {}, jointHistory: linkedArchive() });
+  const before = [...calls];
+  const filter = get('joint-filter');
+  const choose = value => { filter.value = value; filter.onchange(); return get('joint-list').items; };
+  const rain = item => item.children[1].textContent;
+  assert.match(rain(choose('all')[0]), /Saved issuance/);
+  get('joint-next').onclick();
+  const linked = choose('linked');
+  assert.equal(linked.length, 3);
+  assert.equal(get('joint-prev').disabled, true);
+  assert.match(rain(linked[1]), /cancellation.*Linked to #1 at 2026-11-27 10:00:00 JST/);
+  assert.match(rain(linked[2]), /Linked to #9 at 2026-11-27 10:08:00 JST/);
+  const unlinked = choose('unlinked');
+  assert.equal(unlinked.length, 3);
+  assert.match(rain(unlinked[0]), /#4.*No linked issuance/);
+  assert.match(rain(unlinked[1]), /#6.*Cannot compare previous levels/);
+  assert.match(unlinked[2].children[2].textContent, /cancellation.*No linked issuance/);
+  assert.match(rain(unlinked[2]), /Linked to #9/);
+  assert.deepEqual(calls, before);
+});
+
+test('omissions at either endpoint or between bulletins interrupt only that product', async () => {
+  const { configureJointHistory } = await import('../api/drill.js?joint-invalid');
+  for (const when of ['start', 'between', 'end']) {
+    const h = linkedArchive();
+    const row = h.timeline[9].rain.bulletin;
+    Object.assign(row, { link: 'area_omitted', issuanceId: null });
+    h.products.rain.unlistedReports = 1;
+    if (when === 'between') {
+      h.timeline.splice(9, 0, { issuedAt: '2026-11-27T10:08:30+09:00',
+        rain: { bulletin: null, unlistedReports: 1 } });
+    } else h.timeline[when === 'start' ? 8 : 9].rain.unlistedReports = 1;
+    const { get } = await mountConsole({ scenarios: {}, jointHistory: h });
+    get('joint-next').onclick();
+    assert.match(get('joint-list').items.at(-1).children[1].textContent, /interrupted by an area omission/);
+    Object.assign(row, { link: 'linked', issuanceId: 'r8' });
+    assert.throws(() => configureJointHistory(h), /issuance link/);
+  }
+});
+
+test('mismatched explicit levels break links and fabricated origins fail before filtering', async () => {
+  const { configureJointHistory } = await import('../api/drill.js?joint-invalid');
+  const h = linkedArchive();
+  Object.assign(h.timeline[9].rain.bulletin, { previousLevel: 2, reportedChange: 'escalation',
+    issuanceId: null, link: 'previous_level_mismatch' });
+  const { get } = await mountConsole({ scenarios: {}, jointHistory: h });
+  get('joint-next').onclick();
+  assert.match(get('joint-list').items[1].children[1].textContent, /Previous level differs/);
+  for (const [i, id] of [[0, 'l'], [3, 'r0'], [5, 'r4'], [9, 'l'], [9, 'r0'], [9, null]]) {
+    const jointHistory = linkedArchive();
+    Object.assign(jointHistory.timeline[i].rain.bulletin, { link: 'linked', issuanceId: id });
+    assert.throws(() => configureJointHistory(jointHistory), /issuance link/);
+    const view = await mountConsole({ scenarios: {}, jointHistory });
+    assert.equal(view.get('joint-list').items, undefined);
+    assert.equal(view.get('joint-filter').disabled, true);
+  }
 });
