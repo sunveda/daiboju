@@ -215,6 +215,52 @@ class ArchiveDrillTests(unittest.TestCase):
         self.assertEqual(linked["bulletin"]["id"], "10")
         self.assertNotIn("issuanceGap", linked)
 
+        for reason in {reason for _, _, reason in gaps}:
+            filtered = find_drill_changes(snapshot, "any", gap_reason=reason)
+            self.assertEqual(filtered["gapReason"], reason)
+            self.assertEqual(filtered["issuanceFilter"], "unresolved")
+            self.assertEqual(filtered["matchingMunicipalities"], 2 if reason == "no_initial_issuance" else 1)
+            self.assertEqual(filtered["matchingTimelines"][0]["matches"],
+                             [m for m in a["matches"] if m["issuanceGap"]["reason"] == reason])
+
+    def test_gap_search_retains_context_before_midnight_and_filters_after_tracing(self):
+        rows = [dict(id="a", issuedAt="2026-11-26T21:00:00+09:00", status="発表", previousLevel=2, level=3),
+                dict(id="c", issuedAt="2026-11-26T23:00:00+09:00", status="継続", previousLevel=3, level=3),
+                dict(id="d", issuedAt="2026-11-27T00:00:00+09:00", status="解除", previousLevel=3, level=None)]
+        other = dict(rows[0], id="b", issuedAt="2026-11-26T22:00:00+09:00")
+        snapshot = {"municipalTimelines": [{"areas": ["A", "B"], "bulletins": rows},
+                                          {"areas": ["C"], "bulletins": [other]}], "pendingDownloads": 4}
+        result = find_drill_changes(snapshot, "cancellation", match_from=DAY, gap_reason="area_omitted",
+                                    with_previous=True, with_issuance=True)
+        self.assertEqual((result["scannedMunicipalities"], result["matchingMunicipalities"]), (3, 2))
+        self.assertEqual(result["pendingDownloads"], 4)
+        match, = result["matchingTimelines"][0]["matches"]
+        self.assertEqual(match["issuanceGap"], {"position": 2, "reason": "area_omitted", "bulletinId": "c"})
+        self.assertEqual(match["precedingBulletin"], rows[1])
+        self.assertIsNone(match["issuanceEvidence"])
+        self.assertEqual(match["position"], 3)
+        self.assertEqual(find_drill_changes(snapshot, "any", gap_reason="no_warning")["matchingTimelines"], [])
+
+    def test_reject_conflicting_gap_search_before_reading_archive(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "missing.sqlite"
+            for first, last in (("traced", "unresolved"), ("unresolved", "traced"), ("unresolved", "unresolved")):
+                result = subprocess.run([sys.executable, ROOT / "scripts/archive_jma.py", "drill-areas",
+                                         path, "rain", DAY.isoformat(), "--find-change", "any",
+                                         "--issuance", first, "--gap-reason", "no_warning", "--issuance", last],
+                                        capture_output=True, text=True)
+                self.assertEqual(result.returncode, 2)
+                self.assertIn("provide --issuance only once", result.stderr)
+                self.assertFalse(path.exists())
+            for extra in [["--issuance", "traced"], ["--issuance-id", "a"*64],
+                          ["--gap-reason", "area_omitted"], ["--gap-reason", "made_up"]]:
+                result = subprocess.run([sys.executable, ROOT / "scripts/archive_jma.py", "drill-areas",
+                                         path, "rain", DAY.isoformat(), "--find-change", "any",
+                                         "--gap-reason", "no_warning", *extra], capture_output=True, text=True)
+                self.assertEqual(result.returncode, 2)
+                self.assertIn("--gap-reason", result.stderr)
+                self.assertFalse(path.exists())
+
     def test_issuance_evidence_keeps_each_municipal_level_for_shared_reports(self):
         def timeline(area, level):
             return {"areas": [area], "bulletins": [
@@ -321,9 +367,9 @@ class ArchiveDrillTests(unittest.TestCase):
     def test_previous_context_requires_change_search_before_opening_archive(self):
         with tempfile.TemporaryDirectory() as folder:
             path = Path(folder) / "unused.sqlite"
-            for option in ("--with-previous", "--trace-updates", "--issuance", "--match-from", "--with-issuance", "--issuance-id"):
+            for option in ("--with-previous", "--trace-updates", "--issuance", "--match-from", "--with-issuance", "--issuance-id", "--gap-reason"):
                 value = {"--issuance": ["traced"], "--match-from": [DAY.isoformat()],
-                         "--issuance-id": ["a"*64]}.get(option, [])
+                         "--gap-reason": ["no_warning"], "--issuance-id": ["a"*64]}.get(option, [])
                 for extra in ([], ["--find-previous-mismatch"]):
                     result = subprocess.run([sys.executable, ROOT / "scripts/archive_jma.py", "drill-areas",
                                              path, "rain", DAY.isoformat(), option, *value, *extra],
@@ -513,6 +559,10 @@ class ArchiveDrillTests(unittest.TestCase):
                 self.assertEqual(picked, find_drill_changes(listing, "cancellation", issuance_id=issued[-1],
                                                            with_issuance=True))
                 self.assertGreater(picked["matchingMunicipalities"], 0)
+                unresolved = json.loads(subprocess.check_output([sys.executable, ROOT / "scripts/archive_jma.py",
+                    "drill-areas", path, hazard, DAY.isoformat(), "2026-11-28", "--find-change", "any",
+                    "--gap-reason", "no_initial_issuance", "--issuance", "unresolved"]))
+                self.assertEqual(unresolved, find_drill_changes(listing, "any", gap_reason="no_initial_issuance"))
                 groups = listing["municipalTimelines"]
                 codes = [a["code"] for group in groups for a in group["areas"]]
                 self.assertEqual(len(codes), len(set(codes)))

@@ -906,6 +906,12 @@ With `--issuance unresolved`, use `issuanceGap.position` and `issuanceGap.bullet
 | `area_omitted` | The first municipal row whose link crosses another report omitting this area, including a tied endpoint |
 | `unknown_previous_level` or `previous_level_mismatch` | The row where adjacent levels could not be compared or disagreed |
 
+To isolate one kind of interruption, add `--gap-reason` with one reason from the table. The filter implies `--issuance unresolved` and returns `gapReason` alongside `issuanceFilter`. A change can inherit an earlier break even when that bulletin did not change level or predates `--match-from`. The command still scans the full evidence window. It rejects an issuance ID or a traced-only filter with this option. Supply `--issuance` at most once.
+
+```sh
+python3 scripts/archive_jma.py drill-areas .jma-replay/bulletins.sqlite rain 2026-11-27 2026-11-28 --find-change cancellation --gap-reason area_omitted --with-previous
+```
+
 A cancellation keeps its own trace. Only subsequent changes use that cancellation as a boundary. A new issuance starts a new trace.
 
 Add `--with-previous` to a change search to inspect the source evidence for each match.
