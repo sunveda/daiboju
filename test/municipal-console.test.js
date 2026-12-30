@@ -4558,11 +4558,13 @@ test('checking a different saved cutoff offers only an exact filtered pair and w
   assert.equal(open.hidden, false);
   assert.equal(open.textContent, 'Open matching pair · 2026-11-28 00:00:00 JST');
   assert.match(status.textContent, /^Does not match.*another pair/);
+  assert.match(status.textContent, /Issue times in both 0 · Selected pair only 1 · Saved file only 2/);
   assert.equal(get('joint-count').textContent, initial);
   const stale = open.onclick;
   await check(new Blob([(await saved.text()).replace('"drill": true', '"drill": null')]));
   assert.equal(open.hidden, true);
   assert.equal(open.onclick, null);
+  assert.doesNotMatch(status.textContent, /Issue times in both/);
   stale();
   assert.equal(get('joint-count').textContent, initial);
   await check(saved);
@@ -4580,6 +4582,27 @@ test('checking a different saved cutoff offers only an exact filtered pair and w
   assert.equal(open.hidden, true);
   assert.doesNotMatch(status.textContent, /another pair/);
   assert.deepEqual(calls, callsBefore);
+});
+
+test('verified pair comparison counts each issue time once and distinguishes the selected trace', async () => {
+  let saved;
+  const download = {
+    urls: { createObjectURL(blob) { saved = blob; return 'blob:pair'; } },
+    link: { click() {} }, schedule() {},
+  };
+  const { get } = await mountConsole({ scenarios: {}, jointHistory: staggeredPairs() }, download);
+  const select = i => get('joint-list').items[i].children[3].onclick();
+  const picker = get('joint-file'), result = get('joint-result');
+  select(2);
+  get('joint-save').onclick();
+  get('joint-back').onclick();
+  select(6);
+  picker.files = [saved];
+  await picker.onchange();
+  assert.match(result.textContent, /Issue times in both 3 · Selected pair only 4 · Saved file only 0/);
+  assert.match(result.textContent, /Current warning status unknown/);
+  get('joint-other').onclick();
+  assert.equal(result.textContent, 'Exact match · Issue times 3 · Current warning status unknown.');
 });
 
 test('a pending alternative pair cannot outlive the selected trace', async () => {

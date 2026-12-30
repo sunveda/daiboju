@@ -177,7 +177,7 @@
       <p class="small" id="joint-check-hint">Compare an unedited download with the full paired trace on this device. No file is uploaded.</p>
       <input type="file" id="joint-file" accept=".json,application/json" aria-describedby="joint-check-hint">
       <p class="small" id="joint-result" role="status"></p>
-      <button type="button" id="joint-other" class="btn ghost" aria-controls="joint-count joint-list" hidden></button>
+      <button type="button" id="joint-other" aria-describedby="joint-result" class="btn ghost" aria-controls="joint-count joint-list" hidden></button>
     </div>
     <div id="joint-jumps" class="row" hidden></div>
     <p id="joint-totals" class="small" aria-live="polite" aria-atomic="true" hidden></p>
@@ -723,14 +723,14 @@ function showJointArchive(history) {
     const pair = sourceRows[index];
     const times = timeline.filter(row => hazards.some(key => inPair(row, key, pair)));
     if (await sameFileBytes(file, pairBlob(pair, times))) {
-      return { pair, sourceRows, index, count: times.length };
+      return { pair, sourceRows, index, times };
     }
   }
-  function showSavedPair({ pair, sourceRows, index, count }) {
+  function showSavedPair({ pair, sourceRows, index, times }) {
     sequence = { pair, sourceRows, page: Math.floor(index / limit) };
     page = 0;
     render();
-    $('joint-result').textContent = matchMessage(count);
+    $('joint-result').textContent = matchMessage(times.length);
     $('joint-count').focus();
   }
   function openPair(sourceRows) {
@@ -793,7 +793,12 @@ function showJointArchive(history) {
         if (!active()) return;
         result.textContent = 'Does not match this paired trace.';
         if (!match) return;
-        result.textContent += ' Exact match for another pair in these results.';
+        // A new issuance can restart either history. Compare the full timelines, not their cutoffs.
+        const selected = new Set(times.map(row => row.issuedAt));
+        const shared = match.times.filter(row => selected.has(row.issuedAt)).length;
+        result.textContent += ' Exact match for another pair in these results.' +
+          ' Issue times in both ' + shared + ' · Selected pair only ' + (selected.size - shared) +
+          ' · Saved file only ' + (match.times.length - shared) + '. Current warning status unknown.';
         other.textContent = 'Open matching pair · ' +
           match.pair.issuedAt.slice(0, -6).replace('T', ' ') + ' JST';
         other.onclick = () => { if (active()) showSavedPair(match); };
