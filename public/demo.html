@@ -266,6 +266,8 @@
         </div>
         <button id="follow-forget" type="button" class="btn ghost" hidden>Forget previous selection</button>
         <button id="follow-refresh" class="btn ghost">Refresh saved bulletins</button>
+        <label id="follow-visibility"><input type="checkbox" id="follow-visible-only" autocomplete="off" aria-describedby="follow-visibility-help"> Pause automatic checks in hidden tabs</label>
+        <p id="follow-visibility-help" class="small muted">When selected, returning checks the local archive once unless paused manually or already checking. The collector keeps running.</p>
         <button id="follow-pause" type="button" class="btn ghost" aria-describedby="follow-pause-status">Pause automatic refresh</button>
       </div>
     </div>
@@ -779,6 +781,8 @@ function expireFollow() {
   $('follow-choices').hidden = true;
   $('follow-refresh').hidden = true;
   $('follow-pause').hidden = true;
+  $('follow-visibility').hidden = $('follow-visibility-help').hidden = true;
+  $('follow-visible-only').checked = false;
   $('follow-pause-status').textContent = '';
   $('follow-forget').hidden = true;
   $('follow-status').textContent = 'Municipal archive changed. Reload the drill console before selecting another bulletin.';
@@ -1802,6 +1806,20 @@ if (municipalFollow) {
   refresh();
   let paused = false;
   const pause = $('follow-pause');
+  const visibleOnly = $('follow-visible-only');
+  visibleOnly.checked = false;
+  let suspended = false;
+  function automaticCheck() {
+    if (!paused && !followExpired && !(visibleOnly.checked && document.hidden)) return refresh();
+  }
+  function updateVisibility() {
+    if (followExpired) return;
+    const wasSuspended = suspended;
+    suspended = visibleOnly.checked && document.hidden;
+    if (wasSuspended && !suspended) return automaticCheck();
+  }
+  visibleOnly.onchange = updateVisibility;
+  document.addEventListener('visibilitychange', updateVisibility);
   pause.onclick = () => {
     if (followExpired) return;
     paused = !paused;
@@ -1809,9 +1827,9 @@ if (municipalFollow) {
     $('follow-pause-status').textContent = paused
       ? 'Automatic refresh paused. A check in progress can still finish. Use Refresh saved bulletins to check for changes.'
       : '';
-    if (!paused) return refresh();
+    if (!paused) return automaticCheck();
   };
-  setInterval(() => { if (!paused) return refresh(); }, 60000);
+  setInterval(automaticCheck, 60000);
 }
 for (const [key, label] of Object.entries(scenarios)) {
   const b = Object.assign(document.createElement('button'), { className: 'btn' + (key === 'p2p-latest' ? ' ghost' : ' signal'), type: 'button', textContent: label });
