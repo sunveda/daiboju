@@ -244,6 +244,14 @@ class ArchiveDrillTests(unittest.TestCase):
     def test_reject_conflicting_gap_search_before_reading_archive(self):
         with tempfile.TemporaryDirectory() as directory:
             path = Path(directory) / "missing.sqlite"
+            for first, last in (("traced", "unresolved"), ("unresolved", "traced"), ("unresolved", "unresolved")):
+                result = subprocess.run([sys.executable, ROOT / "scripts/archive_jma.py", "drill-areas",
+                                         path, "rain", DAY.isoformat(), "--find-change", "any",
+                                         "--issuance", first, "--gap-reason", "no_warning", "--issuance", last],
+                                        capture_output=True, text=True)
+                self.assertEqual(result.returncode, 2)
+                self.assertIn("provide --issuance only once", result.stderr)
+                self.assertFalse(path.exists())
             for extra in [["--issuance", "traced"], ["--issuance-id", "a"*64],
                           ["--gap-reason", "area_omitted"], ["--gap-reason", "made_up"]]:
                 result = subprocess.run([sys.executable, ROOT / "scripts/archive_jma.py", "drill-areas",

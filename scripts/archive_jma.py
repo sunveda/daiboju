@@ -1351,7 +1351,7 @@ def main():
                                help="trace each --find-change match to a saved municipal issuance")
             drill.add_argument("--match-from", type=date.fromisoformat,
                                help="first JST change date to return, retaining earlier reports for context")
-            drill.add_argument("--issuance", choices=("traced", "unresolved"),
+            drill.add_argument("--issuance", action="append", choices=("traced", "unresolved"),
                                help="filter changes by saved issuance evidence and include the update trace")
             drill.add_argument("--gap-reason", action="append", choices=GAP_REASONS,
                                help="find unresolved changes by the first break in their issuance trace")
@@ -1369,6 +1369,10 @@ def main():
             parser.error(str(exc))
     if args.command == "typhoon-history" and args.compare_previous and not args.list_periods and args.period_start is None:
         parser.error("--compare-previous requires --period-start or --list-periods")
+    if args.command == "drill-areas" and args.issuance:
+        if len(args.issuance) != 1:
+            parser.error("provide --issuance only once")
+        args.issuance = args.issuance[0]
     if args.command == "drill-areas" and args.gap_reason:
         if not args.find_change:
             parser.error("--gap-reason requires --find-change")
