@@ -63,6 +63,8 @@
   #follow-differences details { overflow-wrap: anywhere; }
   #follow-differences summary, #follow-omissions summary { cursor: pointer; }
   #follow-omissions { margin-bottom: 12px; }
+  #follow-omissions fieldset { min-width: 0; margin-block: 8px; }
+  #follow-omissions fieldset label { display: block; }
   #follow-omissions-list { max-height: 16rem; overflow: auto; padding-left: 1.75rem; }
   #follow-omissions-list li { font-variant-numeric: tabular-nums; text-wrap: balance; }
   #follow-omissions-list li + li { margin-top: 6px; }
@@ -277,7 +279,12 @@
           <label id="follow-omission-date-label" hidden>Omission issue date (JST)
             <select id="follow-omission-date" autocomplete="off" aria-controls="follow-omissions-list"></select>
           </label>
-          <label><input type="checkbox" id="follow-unmatched"> Only show times without a matching saved bulletin</label>
+          <fieldset>
+            <legend>Saved bulletin at the same issue time</legend>
+            <label><input type="radio" name="follow-match" id="follow-omission-all" autocomplete="off" checked> All issue times</label>
+            <label><input type="radio" name="follow-match" id="follow-matched" autocomplete="off"> Only times with a matching saved bulletin</label>
+            <label><input type="radio" name="follow-match" id="follow-unmatched" autocomplete="off"> Only times without a matching saved bulletin</label>
+          </fieldset>
           <p id="follow-omission-counts" role="status"></p>
           <button id="follow-omission-back" type="button" class="btn ghost" hidden>Return to saved issue date</button>
           <ol id="follow-omissions-list" tabindex="0" aria-describedby="follow-omission-counts" aria-label="Issue times of reports omitting this municipality"></ol>
@@ -1291,15 +1298,24 @@ function exactJst(value) {
   return local.replace('T', ' ') + fraction + ' JST';
 }
 const omissionTargets = new WeakMap();
+function resetOmissionMatch() {
+  $('follow-matched').checked = false;
+  $('follow-unmatched').checked = false;
+  $('follow-omission-all').checked = true;
+}
 function showOmissions(data, choose) {
   const focused = omissionTargets.get(document.activeElement);
   let replacement;
   const panel = $('follow-omissions');
   const list = $('follow-omissions-list');
-  const filter = $('follow-unmatched');
+  const matched = $('follow-matched'), unmatched = $('follow-unmatched');
+  const filters = [$('follow-omission-all'), matched, unmatched];
   const counts = $('follow-omission-counts');
   const dates = $('follow-omission-date');
   const dateLabel = $('follow-omission-date-label');
+  function includesTime(day, matching) {
+    return (!dates.value || dates.value === day) && (matching ? !unmatched.checked : !matched.checked);
+  }
   // A strict interval ends at the next listed bulletin. A report at the
   // same instant as either endpoint is handled by the matching shortcut.
   const between = new Map();
@@ -1379,8 +1395,8 @@ function showOmissions(data, choose) {
     dates.onchange = null;
     dates.replaceChildren();
     dates.value = '';
-    filter.checked = false;
-    filter.onchange = null;
+    resetOmissionMatch();
+    for (const filter of filters) filter.onchange = null;
     counts.textContent = '';
     list.replaceChildren();
     list.hidden = true;
@@ -1396,7 +1412,7 @@ function showOmissions(data, choose) {
       const shown = [];
       let reports = 0;
       for (const { item, day, count, matching } of items) {
-        if ((dates.value && dates.value !== day) || (filter.checked && matching)) continue;
+        if (!includesTime(day, matching)) continue;
         shown.push(item);
         reports += count;
       }
@@ -1408,12 +1424,11 @@ function showOmissions(data, choose) {
       list.hidden = !shown.length;
     }
     dates.onchange = showTimes;
-    filter.onchange = showTimes;
+    for (const filter of filters) filter.onchange = showTimes;
     showTimes();
   }
   if (focused && !followExpired) {
-    if (!panel.hidden && replacement && (!filter.checked || !replacement.exact) &&
-        (!dates.value || replacement.day === dates.value)) {
+    if (!panel.hidden && replacement && includesTime(replacement.day, replacement.exact)) {
       replacement.jump.focus({ preventScroll: true });
     } else $('follow-refresh').focus();
   }
@@ -2955,9 +2970,8 @@ if (municipalFollow) {
     // Only this explicit jump links the two selectors. Include same-time reports.
     const dates = $('follow-omission-date');
     if (!$('follow-omission-date-label').hidden) dates.value = day.value;
-    const unmatched = $('follow-unmatched');
-    unmatched.checked = false;
-    unmatched.onchange();
+    resetOmissionMatch();
+    $('follow-omission-all').onchange();
     panel.open = true;
     const list = $('follow-omissions-list');
     list.scrollTop = 0;
