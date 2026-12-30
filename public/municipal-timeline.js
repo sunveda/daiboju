@@ -122,20 +122,47 @@ export function checkJointHistory({ areaCode, municipality, products, timeline, 
       throw new Error('Invalid archive issue time');
     last = issueInstant(issuedAt);
   }
+  const origins = new Map();
   for (const key of ['rain', 'landslide']) {
     const totals = products[key];
     const rows = [];
     let omitted = 0;
+    let origin = null, previous = null, gap = false;
     for (const entry of timeline) {
       if (!(key in entry)) continue;
       const { bulletin, unlistedReports } = entry[key];
       if (!count(unlistedReports) || (bulletin === null && !unlistedReports))
         throw new Error('Missing report evidence');
       omitted += unlistedReports;
+      if (unlistedReports) gap = true;
       if (bulletin === null) continue;
       if (!municipality || bulletin.position !== rows.length + 1 ||
           bulletin.reportedChange !== reportedChange(bulletin))
         throw new Error('Inconsistent bulletin');
+      // Match trace_municipal_updates. Omissions tied with either endpoint
+      // break continuity because reports at the same instant have no ordering.
+      let link;
+      if (bulletin.status === '発表') {
+        link = 'issuance';
+        origin = { id: bulletin.bulletinId, issuedAt: entry.issuedAt, position: bulletin.position };
+      } else if (bulletin.status === '発表警報・注意報はなし') {
+        link = 'no_warning';
+      } else if (!origin) {
+        link = 'no_linked_issuance';
+      } else if (gap) {
+        link = 'area_omitted';
+      } else if (!Number.isInteger(previous.level) || !Number.isInteger(bulletin.previousLevel)) {
+        link = 'unknown_previous_level';
+      } else {
+        link = previous.level === bulletin.previousLevel ? 'linked' : 'previous_level_mismatch';
+      }
+      if (link !== 'issuance' && link !== 'linked') origin = null;
+      if (bulletin.link !== link || bulletin.issuanceId !== (origin?.id ?? null))
+        throw new Error('Inconsistent issuance link');
+      if (origin) origins.set(bulletin, origin);
+      if (bulletin.status === '解除') origin = null;
+      previous = bulletin;
+      gap = unlistedReports > 0;
       rows.push({ ...bulletin, id: bulletin.bulletinId, issuedAt: entry.issuedAt });
     }
     checkMunicipalTimeline(rows);
@@ -144,4 +171,5 @@ export function checkJointHistory({ areaCode, municipality, products, timeline, 
         totals.retryPending > totals.pendingDownloads)
       throw new Error('Inconsistent product summary');
   }
+  return origins;
 }
