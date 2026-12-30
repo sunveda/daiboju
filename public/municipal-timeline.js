@@ -122,12 +122,12 @@ export function checkJointHistory({ areaCode, municipality, products, timeline, 
       throw new Error('Invalid archive issue time');
     last = issueInstant(issuedAt);
   }
-  const origins = new Map();
+  const origins = new Map(), gaps = new Map();
   for (const key of ['rain', 'landslide']) {
     const totals = products[key];
     const rows = [];
     let omitted = 0;
-    let origin = null, previous = null, gap = false;
+    let origin = null, previous = null, gap = false, boundary = null;
     for (const entry of timeline) {
       if (!(key in entry)) continue;
       const { bulletin, unlistedReports } = entry[key];
@@ -159,8 +159,22 @@ export function checkJointHistory({ areaCode, municipality, products, timeline, 
       if (link !== 'issuance' && link !== 'linked') origin = null;
       if (bulletin.link !== link || bulletin.issuanceId !== (origin?.id ?? null))
         throw new Error('Inconsistent issuance link');
-      if (origin) origins.set(bulletin, origin);
-      if (bulletin.status === '解除') origin = null;
+      // Mirror issuance_gaps. Keep the first broken link for later updates.
+      // A cancellation can have its own gap and only cuts off subsequent rows.
+      if (origin) {
+        origins.set(bulletin, origin);
+        boundary = null;
+      } else {
+        if (!boundary || link !== 'no_linked_issuance') {
+          boundary = { bulletin, issuedAt: entry.issuedAt,
+            reason: link === 'no_linked_issuance' ? 'no_initial_issuance' : link };
+        }
+        if (link !== 'no_warning') gaps.set(bulletin, boundary);
+      }
+      if (bulletin.status === '解除') {
+        origin = null;
+        boundary = { bulletin, issuedAt: entry.issuedAt, reason: 'after_cancellation' };
+      }
       previous = bulletin;
       gap = unlistedReports > 0;
       rows.push({ ...bulletin, id: bulletin.bulletinId, issuedAt: entry.issuedAt });
@@ -171,5 +185,5 @@ export function checkJointHistory({ areaCode, municipality, products, timeline, 
         totals.retryPending > totals.pendingDownloads)
       throw new Error('Inconsistent product summary');
   }
-  return origins;
+  return { origins, gaps };
 }
