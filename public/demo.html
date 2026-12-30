@@ -727,7 +727,7 @@ function showJointArchive(history) {
       }
     };
   }
-  function traceJumps(matches, canShare, canShowChanges) {
+  function traceJumps(matches, canShare, canShowChanges, singleCount) {
     const controls = $('joint-jumps');
     const buttons = [];
     function jump(label, row) {
@@ -765,13 +765,15 @@ function showJointArchive(history) {
         };
         buttons.push(toggle);
       }
+      if (singleCount) switchView('Show times with one selected report (' + singleCount + ')', 'single');
       if (canShowChanges) switchView('Show only changes and cancellations', 'changes');
       if (canShare) switchView('Show only shared times', 'shared');
       if (sequence.view) switchView('Show all trace times', null);
       else {
         const resume = sequence.resume;
         if (resume) {
-          const name = resume.view === 'changes' ? 'changes and cancellations' : 'shared times';
+          const name = resume.view === 'changes' ? 'changes and cancellations' :
+            resume.view === 'single' ? 'times with one selected report' : 'shared times';
           const stamp = resume.row.issuedAt.slice(0, -6).replace('T', ' ') + ' JST';
           switchView('Return to ' + name + ' · ' + stamp, resume.view, resume);
         }
@@ -825,12 +827,17 @@ function showJointArchive(history) {
     // A simultaneous bulletin from a different issuance is not shared evidence.
     const shared = sequence?.pair
       ? times.filter(row => hazards.every(key => inPair(row, key, sequence.pair))) : [];
+    // Every time in the paired trace has at least one selected report.
+    // Exclude shared times by row identity, even when the other product is present outside its sequence.
+    const sharedRows = new Set(shared);
+    const single = sequence?.pair ? times.filter(row => !sharedRows.has(row)) : [];
     // Keep the other report for context, but never let another issuance
     // or an omission qualify this time as a change in the selected pair.
     const changes = sequence?.pair ? times.filter(row => hazards.some(key =>
       inPair(row, key, sequence.pair) && row[key].bulletin.reportedChange)) : [];
     const matches = sequence?.view === 'changes' ? changes :
       sequence?.view === 'shared' ? shared :
+      sequence?.view === 'single' ? single :
       selectedDay ? times.filter(row => row.issuedAt.slice(0, 10) === selectedDay) : times;
     const offset = page * limit;
     const visible = matches.slice(offset, offset + limit);
@@ -842,6 +849,8 @@ function showJointArchive(history) {
       label = pairSummary(times, sequence.pair, shared);
       if (sequence.view === 'changes')
         label += 'Showing only changes and cancellations. Counts cover the full trace.\n';
+      if (sequence.view === 'single')
+        label += 'Showing times with one selected report. Counts cover the full trace.\n';
       if (sequence.view === 'shared') label += 'Showing only shared times. Counts cover the full trace.\n';
     } else if (sequence?.gap) {
       const { gap, key } = sequence;
@@ -861,7 +870,7 @@ function showJointArchive(history) {
     // Both filters preserve trace order. Offer a switch only if the rows would change.
     const canSwitch = rows => rows.length > 0 && rows.length < times.length &&
       (rows.length !== matches.length || rows.some((row, index) => row !== matches[index]));
-    traceJumps(matches, canSwitch(shared), canSwitch(changes));
+    traceJumps(matches, canSwitch(shared), canSwitch(changes), canSwitch(single) ? single.length : 0);
     if (focusFirst) focusRow = visible[0];
     $('joint-list').start = offset + 1;
     $('joint-list').replaceChildren(...visible.map(row => {
