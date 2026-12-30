@@ -116,10 +116,10 @@
   #joint-list div { margin-top: .3rem; }
   #joint-list .btn { display: block; max-width: 100%; margin-top: .4rem; }
   #joint-file { max-width: 100%; min-width: 0; }
-  #joint-back[hidden], #joint-jumps[hidden], #joint-save[hidden] { display: none; }
-  #joint-list li:focus { outline: 2px solid currentColor; outline-offset: 2px; }
-  #joint-jumps { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 14rem), 1fr)); }
-  #joint-jumps .btn { white-space: normal; overflow-wrap: anywhere; }
+  #joint-back[hidden], #joint-pairs[hidden], #joint-jumps[hidden], #joint-save[hidden] { display: none; }
+  #joint-count:focus, #joint-list li:focus { outline: 2px solid currentColor; outline-offset: 2px; }
+  #joint-pairs, #joint-jumps { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 14rem), 1fr)); }
+  #joint-pairs .btn, #joint-jumps .btn { white-space: normal; overflow-wrap: anywhere; }
   #joint-filter, #joint-day, #joint-product { width: 100%; min-width: 0; }
   .lane h2 { margin-bottom: 2px; }
   .lane-sub { margin-bottom: 12px; }
@@ -162,7 +162,8 @@
       <select id="joint-day" autocomplete="off" aria-controls="joint-list"></select>
     </div>
     <button type="button" class="btn ghost" id="joint-back" hidden>Back to issue times</button>
-    <p id="joint-count" role="status"></p>
+    <p id="joint-count" role="status" tabindex="-1"></p>
+    <div id="joint-pairs" class="row" hidden></div>
     <button type="button" class="btn ghost" id="joint-save" hidden>Download full paired trace (JSON)</button>
     <p class="small" role="status" id="joint-save-status"></p>
     <div id="joint-check" hidden>
@@ -746,6 +747,37 @@ function showJointArchive(history) {
       }
     };
   }
+  function pairNavigation() {
+    const controls = $('joint-pairs');
+    const buttons = [];
+    if (sequence?.pair) {
+      // Keep the filtered list, including non-pairs, so Back can restore the exact page.
+      const { pair, sourceRows } = sequence;
+      const index = sourceRows.indexOf(pair);
+      for (const step of [-1, 1]) {
+        let i = index + step;
+        while (sourceRows[i] && !exportSizes.has(sourceRows[i])) i += step;
+        const target = sourceRows[i];
+        if (!target) continue;
+        const button = document.createElement('button');
+        button.type = 'button';
+        button.className = 'btn ghost';
+        button.textContent = (step < 0 ? 'Earlier pair' : 'Later pair') + ' · ' +
+          target.issuedAt.slice(0, -6).replace('T', ' ') + ' JST';
+        button.setAttribute('aria-controls', 'joint-count joint-list');
+        button.onclick = () => {
+          if (sequence?.pair !== pair || sequence.sourceRows !== sourceRows) return;
+          sequence = { pair: target, sourceRows, page: Math.floor(i / limit) };
+          page = 0;
+          render();
+          $('joint-count').focus();
+        };
+        buttons.push(button);
+      }
+    }
+    controls.hidden = !buttons.length;
+    controls.replaceChildren(...buttons);
+  }
   function traceJumps(matches, canShare, canShowChanges, singleCount, byProduct) {
     const controls = $('joint-jumps');
     const buttons = [];
@@ -899,6 +931,7 @@ function showJointArchive(history) {
       (sequence?.origin ? '\n' + sequenceSummary(matches, sequence.key) : '');
     prev.disabled = !page;
     next.disabled = offset + limit >= matches.length;
+    pairNavigation();
     pairDownload(sequence?.pair, times);
     // All filters preserve trace order. Offer a switch only if the rows would change.
     const canSwitch = rows => rows.length > 0 && rows.length < times.length &&
@@ -961,7 +994,7 @@ function showJointArchive(history) {
         compare.textContent = bothChanged(row) ? 'Trace both changes' : 'Trace both reports';
         compare.setAttribute('aria-label', compare.textContent + ' through ' + stamp.textContent);
         compare.onclick = () => {
-          sequence = { pair: row, page };
+          sequence = { pair: row, page, sourceRows: matches };
           page = 0;
           render();
           back.focus();
