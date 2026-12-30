@@ -8,7 +8,7 @@ async function mountConsole(catalog = { scenarios: {} }, download = null, { cloc
   const controls = new Map([...html.matchAll(/ id="([^"]+)"/g)].map(([, id]) =>
     [id, { replaceChildren() { this.textContent = ''; }, removeAttribute(name) { delete this[name]; } }]));
   const get = id => controls.get(id);
-  for (const id of ['joint-back', 'joint-count']) {
+  for (const id of ['joint-back', 'joint-count', 'joint-rain-selected', 'joint-rain-file', 'joint-landslide-selected', 'joint-landslide-file']) {
     get(id).focus = function () { this.focused = true; };
   }
   for (const id of ['joint-list', 'joint-jumps', 'joint-pairs', 'follow-absent-list', 'follow-current-list', 'follow-omissions-list', 'follow-sequence-list']) {
@@ -4699,6 +4699,56 @@ test('verified difference jumps restore the full trace, focus the correct page a
   assert.match(get('joint-result').textContent, /^Exact match/);
   get('joint-back').onclick();
   assert.equal(rows()[6].children[3].focused, true);
+  assert.deepEqual(calls, before);
+});
+
+test('returning from either verified difference restores the comparison without re-reading a file', async () => {
+  let file;
+  const download = {
+    urls: { createObjectURL(blob) { file = blob; return 'blob:pair'; } },
+    link: { click() {} }, schedule() {},
+  };
+  const { get, calls } = await mountConsole({ scenarios: {}, jointHistory: staggeredPairs() }, download);
+  const before = [...calls];
+  const select = i => get('joint-list').items[i].children[3].onclick();
+  const picker = get('joint-file');
+  select(6);
+  get('joint-save').onclick();
+  get('joint-back').onclick();
+  get('joint-next').onclick();
+  select(0);
+  get('joint-jumps').items.find(b => b.textContent === 'Show only shared times').onclick();
+  const count = get('joint-count').textContent;
+  const restore = get('joint-return-comparison'), details = get('joint-differences');
+  assert.equal(restore.hidden, true);
+  picker.files = [file];
+  await picker.onchange();
+  const summary = get('joint-result').textContent;
+  picker.files = [];
+  details.open = true;
+  for (const name of ['joint-landslide-file', 'joint-rain-selected']) {
+    const jump = get(name);
+    jump.onclick();
+    assert.equal(details.hidden, true);
+    assert.equal(restore.hidden, false);
+    restore.onclick();
+    assert.equal(details.open, true);
+    assert.equal(details.hidden, false);
+    assert.equal(jump.focused, true);
+    assert.equal(get('joint-result').textContent, summary);
+    assert.equal(get('joint-count').textContent, count);
+    assert.equal(restore.hidden, true);
+    assert.equal(restore.onclick, null);
+  }
+  get('joint-landslide-file').onclick();
+  const stale = restore.onclick;
+  picker.files = [new Blob(['edited'])];
+  await picker.onchange();
+  assert.equal(restore.hidden, true);
+  assert.equal(restore.onclick, null);
+  stale();
+  assert.equal(details.hidden, true);
+  assert.equal(get('joint-result').textContent, 'Does not match this paired trace.');
   assert.deepEqual(calls, before);
 });
 

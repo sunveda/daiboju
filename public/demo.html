@@ -117,7 +117,7 @@
   #joint-list .btn { display: block; max-width: 100%; margin-top: .4rem; }
   #joint-open-file, #joint-file { max-width: 100%; min-width: 0; }
   #joint-differences .btn { white-space: normal; max-width: 100%; overflow-wrap: anywhere; }
-  #joint-differences .btn[hidden], #joint-other[hidden], #joint-back[hidden], #joint-pairs[hidden], #joint-jumps[hidden], #joint-save[hidden] { display: none; }
+  #joint-return-comparison[hidden], #joint-differences .btn[hidden], #joint-other[hidden], #joint-back[hidden], #joint-pairs[hidden], #joint-jumps[hidden], #joint-save[hidden] { display: none; }
   #joint-count:focus, #joint-list li:focus { outline: 2px solid currentColor; outline-offset: 2px; }
   #joint-pairs, #joint-jumps { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 14rem), 1fr)); }
   #joint-pairs .btn, #joint-jumps .btn { white-space: normal; overflow-wrap: anywhere; }
@@ -178,6 +178,7 @@
       <p class="small" id="joint-check-hint">Compare an unedited download with the full paired trace on this device. No file is uploaded.</p>
       <input type="file" id="joint-file" accept=".json,application/json" aria-describedby="joint-check-hint">
       <p class="small" id="joint-result" role="status"></p>
+      <button type="button" class="btn ghost" id="joint-return-comparison" aria-controls="joint-result joint-differences joint-list" hidden>Return to comparison</button>
       <details id="joint-differences" hidden>
         <summary>Compare saved reports by product</summary>
         <p class="small">A shared issue time can include different products. Each history starts at its own issuance.</p>
@@ -772,10 +773,13 @@ function showJointArchive(history) {
       }
     };
   }
-  function pairDownload(pair, times) {
+  function pairDownload(pair, times, restore) {
     const picker = $('joint-file'), result = $('joint-result');
     const other = $('joint-other'), details = $('joint-differences');
+    const backToComparison = $('joint-return-comparison');
     function clearOffer() {
+      backToComparison.hidden = true;
+      backToComparison.onclick = null;
       details.hidden = true;
       details.open = false;
       for (const key of hazards) {
@@ -818,68 +822,90 @@ function showJointArchive(history) {
         }
         const match = await findSavedPair(file, sequence.sourceRows, active, pair);
         if (!active()) return;
-        result.textContent = 'Does not match this paired trace.';
-        if (!match) return;
-        // A new issuance can restart either history. Compare the full timelines, not their cutoffs.
-        const selected = new Set(times.map(row => row.issuedAt));
-        const shared = match.times.filter(row => selected.has(row.issuedAt)).length;
-        result.textContent += ' Exact match for another pair in these results.' +
-          ' Issue times in both ' + shared + ' · Selected pair only ' + (selected.size - shared) +
-          ' · Saved file only ' + (match.times.length - shared) + '. Current warning status unknown.';
-        // Both exports come from this timeline. A row can belong to just one product in either pair.
-        for (const key of hazards) {
-          let both = 0, selectedOnly = 0, fileOnly = 0;
-          let firstSelected, firstFile;
-          for (const row of timeline) {
-            const here = inPair(row, key, pair), there = inPair(row, key, match.pair);
-            if (here && there) both++;
-            else if (here) {
-              selectedOnly++;
-              firstSelected ??= row;
-            } else if (there) {
-              fileOnly++;
-              firstFile ??= row;
-            }
-          }
-          $('joint-' + key + '-diff').textContent = names[key] + ' · In both ' + both +
-            ' · Selected pair only ' + selectedOnly + ' · Saved file only ' + fileOnly;
-          const first = $('joint-' + key + '-first');
-          const describe = (row, side) => 'First ' + key + ' report only in ' + side +
-            ' · #' + row[key].bulletin.position + ' · ' + row.issuedAt.slice(0, -6).replace('T', ' ') + ' JST';
-          first.textContent = [
-            firstSelected && describe(firstSelected, 'selected pair'),
-            firstFile && describe(firstFile, 'saved file'),
-          ].filter(Boolean).join('\n');
-          first.hidden = !first.textContent;
-          // The verified rows belong to the full pair even when a narrower view hides them.
-          if (firstSelected) {
-            const button = $('joint-' + key + '-selected');
-            button.hidden = false;
-            button.textContent = 'Jump to selected ' + key + ' #' + firstSelected[key].bulletin.position;
-            button.onclick = () => {
-              if (!active()) return;
-              sequence.view = null;
-              sequence.resume = null;
-              page = Math.floor(times.indexOf(firstSelected) / limit);
-              render(null, firstSelected);
-            };
-          }
-          if (firstFile) {
-            const button = $('joint-' + key + '-file');
-            button.hidden = false;
-            button.textContent = 'Open file at ' + key + ' #' + firstFile[key].bulletin.position;
-            button.onclick = () => { if (active()) showSavedPair(match, firstFile); };
-          }
-        }
-        details.hidden = false;
-        other.textContent = 'Open matching pair · ' +
-          match.pair.issuedAt.slice(0, -6).replace('T', ' ') + ' JST';
-        other.onclick = () => { if (active()) showSavedPair(match); };
-        other.hidden = false;
+        showComparison(match, active);
       } catch {
         if (active()) result.textContent = 'Could not read this file.';
       }
     };
+    function showComparison(match, active) {
+      result.textContent = 'Does not match this paired trace.';
+      if (!match) return;
+      function jump(button, row, saved) {
+        if (!active()) return;
+        // Keep just the verified rows and the prior view. A new check or render drops this shortcut.
+        const previous = { ...sequence }, previousPage = page;
+        if (saved) showSavedPair(match, row);
+        else {
+          sequence.view = null;
+          sequence.resume = null;
+          page = Math.floor(times.indexOf(row) / limit);
+          render(null, row);
+        }
+        backToComparison.hidden = false;
+        backToComparison.onclick = function returnToComparison() {
+          if (backToComparison.onclick !== returnToComparison) return;
+          sequence = previous;
+          page = previousPage;
+          render(null, null, false, { match, button });
+        };
+      }
+      // A new issuance can restart either history. Compare the full timelines, not their cutoffs.
+      const selected = new Set(times.map(row => row.issuedAt));
+      const shared = match.times.filter(row => selected.has(row.issuedAt)).length;
+      result.textContent += ' Exact match for another pair in these results.' +
+        ' Issue times in both ' + shared + ' · Selected pair only ' + (selected.size - shared) +
+        ' · Saved file only ' + (match.times.length - shared) + '. Current warning status unknown.';
+      // Both exports come from this timeline. A row can belong to just one product in either pair.
+      for (const key of hazards) {
+        let both = 0, selectedOnly = 0, fileOnly = 0;
+        let firstSelected, firstFile;
+        for (const row of timeline) {
+          const here = inPair(row, key, pair), there = inPair(row, key, match.pair);
+          if (here && there) both++;
+          else if (here) {
+            selectedOnly++;
+            firstSelected ??= row;
+          } else if (there) {
+            fileOnly++;
+            firstFile ??= row;
+          }
+        }
+        $('joint-' + key + '-diff').textContent = names[key] + ' · In both ' + both +
+          ' · Selected pair only ' + selectedOnly + ' · Saved file only ' + fileOnly;
+        const first = $('joint-' + key + '-first');
+        const describe = (row, side) => 'First ' + key + ' report only in ' + side +
+          ' · #' + row[key].bulletin.position + ' · ' + row.issuedAt.slice(0, -6).replace('T', ' ') + ' JST';
+        first.textContent = [
+          firstSelected && describe(firstSelected, 'selected pair'),
+          firstFile && describe(firstFile, 'saved file'),
+        ].filter(Boolean).join('\n');
+        first.hidden = !first.textContent;
+        // The verified rows belong to the full pair even when a narrower view hides them.
+        if (firstSelected) {
+          const button = $('joint-' + key + '-selected');
+          button.hidden = false;
+          button.textContent = 'Jump to selected ' + key + ' #' + firstSelected[key].bulletin.position;
+          button.onclick = () => jump(button, firstSelected, false);
+        }
+        if (firstFile) {
+          const button = $('joint-' + key + '-file');
+          button.hidden = false;
+          button.textContent = 'Open file at ' + key + ' #' + firstFile[key].bulletin.position;
+          button.onclick = () => jump(button, firstFile, true);
+        }
+      }
+      details.hidden = false;
+      other.textContent = 'Open matching pair · ' +
+        match.pair.issuedAt.slice(0, -6).replace('T', ' ') + ' JST';
+      other.onclick = () => { if (active()) showSavedPair(match); };
+      other.hidden = false;
+    }
+    if (restore) {
+      const check = picker.onchange;
+      showComparison(restore.match, () => picker.onchange === check && read === 0);
+      details.open = true;
+      restore.button.focus();
+    }
     const save = $('joint-save'), note = $('joint-save-status');
     save.hidden = !pair;
     note.textContent = '';
@@ -1003,7 +1029,7 @@ function showJointArchive(history) {
     controls.hidden = !buttons.length;
     controls.replaceChildren(...buttons);
   }
-  function render(restore = null, focusRow = null, focusFirst = false) {
+  function render(restore = null, focusRow = null, focusFirst = false, comparison = null) {
     back.hidden = !sequence;
     filter.disabled = day.disabled = product.disabled = !!sequence;
     let returnButton, targetRow;
@@ -1088,7 +1114,7 @@ function showJointArchive(history) {
     next.disabled = offset + limit >= matches.length;
     openPair(matches);
     pairNavigation();
-    pairDownload(sequence?.pair, times);
+    pairDownload(sequence?.pair, times, comparison);
     // All filters preserve trace order. Offer a switch only if the rows would change.
     const canSwitch = rows => rows.length > 0 && rows.length < times.length &&
       (rows.length !== matches.length || rows.some((row, index) => row !== matches[index]));
