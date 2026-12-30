@@ -4535,6 +4535,89 @@ function staggeredPairs() {
   return h;
 }
 
+test('reopens only byte-identical paired files among the filtered times, with focus on the matching page', async () => {
+  let saved;
+  const download = {
+    urls: { createObjectURL(blob) { saved = blob; return 'blob:trace'; } },
+    link: { click() {} }, schedule() {},
+  };
+  const { get, calls } = await mountConsole({ scenarios: {}, jointHistory: staggeredPairs() }, download);
+  const before = [...calls];
+  const open = get('joint-open'), input = get('joint-open-file'), note = get('joint-open-result');
+  const rows = () => get('joint-list').items;
+  const choose = (id, value) => { get(id).value = value; get(id).onchange(); };
+  const load = file => { input.files = [file]; return input.onchange(); };
+  assert.equal(open.hidden, false);
+  get('joint-next').onclick();
+  rows()[1].children[3].onclick();
+  assert.equal(open.hidden, true);
+  get('joint-save').onclick();
+  get('joint-back').onclick();
+  get('joint-prev').onclick();
+  const raw = await saved.text();
+  await load(new Blob([raw.replace('"drill": true', '"drill": null')]));
+  assert.match(note.textContent, /No exact match/);
+  assert.equal(get('joint-back').hidden, true);
+  await load(new Blob(['{"through":"private"}']));
+  assert.doesNotMatch(note.textContent, /private/);
+  await load({ slice() { throw Error('private'); } });
+  assert.equal(note.textContent, 'Could not read this file.');
+  let fullRead = false;
+  await load({ size: saved.size + 1, slice() { return saved; },
+    arrayBuffer() { fullRead = true; throw Error('private'); } });
+  assert.equal(fullRead, false);
+  assert.match(note.textContent, /No exact match/);
+  choose('joint-day', '2026-11-27');
+  await load(saved);
+  assert.match(note.textContent, /No exact match/);
+  choose('joint-day', '');
+  assert.equal(note.textContent, '');
+  await load(saved);
+  assert.equal(open.hidden, true);
+  assert.equal(input.value, '');
+  assert.equal(get('joint-count').focused, true);
+  assert.match(get('joint-count').textContent, /^Through 2026-11-28 00:00:00 JST/);
+  assert.match(get('joint-result').textContent, /^Exact match.*Issue times 2.*unknown/);
+  get('joint-back').onclick();
+  assert.equal(rows()[1].children[3].focused, true);
+  choose('joint-product', 'rain');
+  assert.equal(open.hidden, true);
+  assert.equal(input.onchange, null);
+  assert.deepEqual(calls, before);
+});
+
+test('a delayed paired file cannot replace a newer choice or survive a view change', async () => {
+  let saved;
+  const download = {
+    urls: { createObjectURL(blob) { saved = blob; return 'blob:trace'; } },
+    link: { click() {} }, schedule() {},
+  };
+  const { get } = await mountConsole({ scenarios: {}, jointHistory: staggeredPairs() }, download);
+  const picker = get('joint-open-file'), result = get('joint-open-result');
+  const load = file => { picker.files = [file]; return picker.onchange(); };
+  get('joint-list').items[0].children[3].onclick();
+  get('joint-save').onclick();
+  get('joint-back').onclick();
+  let finish;
+  const slow = { slice: () => ({ text: () => new Promise(resolve => { finish = resolve; }) }) };
+  const first = load(slow);
+  await load(new Blob(['bad']));
+  finish(await saved.text());
+  await first;
+  assert.match(result.textContent, /No exact match/);
+  let started;
+  const reading = new Promise(resolve => { started = resolve; });
+  const next = load({ size: saved.size, slice: () => saved,
+    arrayBuffer: () => new Promise(resolve => { finish = resolve; started(); }) });
+  await reading;
+  get('joint-next').onclick();
+  finish(await saved.arrayBuffer());
+  await next;
+  assert.equal(result.textContent, '');
+  assert.equal(get('joint-back').hidden, true);
+  assert.equal(get('joint-list').items.length, 2);
+});
+
 test('step across matching paired traces, skip a single report and restore the selected page', async () => {
   const { get, calls } = await mountConsole({ scenarios: {}, jointHistory: staggeredPairs() });
   const before = [...calls];
