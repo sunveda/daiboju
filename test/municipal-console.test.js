@@ -3523,6 +3523,51 @@ test('inspect JST day endpoints and cycle only explicit changes inside that day'
   assert.deepEqual(calls, Array(5).fill('GET'));
 });
 
+test('step by reported change kind on one JST day and drop stale shortcuts after refresh', async () => {
+  const { get, calls, select, issued, updated, cancelled, setRows, refresh } = await mountConsole();
+  const day = get('follow-day');
+  const up = get('follow-day-escalation'), down = get('follow-day-downgrade');
+  const stop = get('follow-day-cancellation');
+  const before = { ...updated, id: 'prior', previousLevel: 3 };
+  const rise = { ...updated, id: 'rise', issuedAt: '2026-11-27T15:00:00Z', previousLevel: 3 };
+  const fall = { ...updated, id: 'fall', issuedAt: '2026-11-28T00:00:00.000001+09:00', previousLevel: 4, level: 3 };
+  const late = { ...rise, id: 'late', issuedAt: '2026-11-28T00:15:00+09:00' };
+  const end = { ...cancelled, issuedAt: '2026-11-28T01:00:00+09:00' };
+  setRows([issued, before, rise, fall, end]);
+  await refresh();
+  day.value = '2026-11-28';
+  day.onchange();
+  for (const button of [up, down, stop]) assert.equal(button.hidden, false);
+  stop.onclick();
+  assert.equal(select.value, 'b');
+  get('s1').textContent = 'same saved bulletin';
+  stop.onclick();
+  assert.equal(get('s1').textContent, 'same saved bulletin');
+  down.onclick();
+  assert.equal(select.value, 'fall');
+  assert.equal(get('s1').textContent, '');
+  setRows([issued, before, rise, fall, late, end]);
+  await refresh();
+  for (const id of ['late', 'rise', 'late']) {
+    up.onclick();
+    assert.equal(select.value, id);
+  }
+  setRows([issued, before, rise, late, end]);
+  await refresh();
+  assert.equal(down.hidden, true);
+  down.onclick();
+  assert.equal(select.value, 'late');
+  day.value = '2026-11-27';
+  day.onchange();
+  assert.equal(get('follow-day-change').hidden, false);
+  for (const button of [up, down, stop]) {
+    assert.equal(button.hidden, true);
+    button.onclick();
+  }
+  assert.equal(select.value, 'late');
+  assert.deepEqual(calls, Array(5).fill('GET'));
+});
+
 test('JST day coverage separates omitted reports, distinct times and exact ties without replay', async () => {
   const { get, calls, select, issued, setRows, refresh, setQueue, setUnlisted } = await mountConsole();
   const day = get('follow-day'), note = get('follow-day-summary');

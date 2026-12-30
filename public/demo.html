@@ -317,6 +317,9 @@
             <button id="follow-first" type="button" class="btn ghost" disabled>Select first bulletin on date</button>
             <button id="follow-last" type="button" class="btn ghost" hidden>Select last bulletin on date</button>
             <button id="follow-day-change" type="button" class="btn ghost" hidden>Next reported change on date</button>
+            <button id="follow-day-escalation" type="button" class="btn ghost" hidden>Next reported increase on date</button>
+            <button id="follow-day-downgrade" type="button" class="btn ghost" hidden>Next reported decrease on date</button>
+            <button id="follow-day-cancellation" type="button" class="btn ghost" hidden>Next reported cancellation on date</button>
             <p id="follow-day-stages" class="small" role="status" hidden></p>
             <button id="follow-day-both" type="button" class="btn ghost" hidden>Next two-stage bulletin on date</button>
             <button id="follow-day-none" type="button" class="btn ghost" hidden>Next bulletin without stages on date</button>
@@ -1472,6 +1475,11 @@ function dayPlan(rows) {
   return { first, last: end - 1, counts, changes };
 }
 
+const dayChangeKinds = ['escalation', 'downgrade', 'cancellation'];
+function hasDistinctShortcut(plan, kind) {
+  return plan && plan.counts[kind] > 0 && plan.counts[kind] < plan.changes.length;
+}
+
 function showDayPlan(rows, intervals) {
   const daily = intervals?.byDay.get($('follow-day').value);
   const coverage = !intervals ? ' Omission counts unavailable.' :
@@ -1484,6 +1492,9 @@ function showDayPlan(rows, intervals) {
   $('follow-first').disabled = !plan;
   $('follow-last').hidden = !plan || plan.first === plan.last;
   $('follow-day-change').hidden = !plan?.changes.length;
+  for (const kind of dayChangeKinds) {
+    $('follow-day-' + kind).hidden = !hasDistinctShortcut(plan, kind);
+  }
   const note = $('follow-day-summary');
   const omissionsOnly = !plan && daily && !followExpired && !$('follow-days').hidden;
   note.hidden = !plan && !omissionsOnly;
@@ -2933,12 +2944,14 @@ if (municipalFollow) {
     showDayPlan(displayed, intervals);
     showDayStages(select.selectedIndex);
   };
-  function chooseOnDay(which) {
+  function chooseOnDay(which, kind) {
     // Late additions can move either endpoint even when the date remains.
     const plan = dayPlan(displayed);
     if (!plan) return;
+    if (kind && !hasDistinctShortcut(plan, kind)) return;
+    const changes = kind ? plan.changes.filter(i => reportedChange(displayed[i]) === kind) : plan.changes;
     const index = which === 'change'
-      ? plan.changes.find(i => i > select.selectedIndex - 1) ?? plan.changes[0]
+      ? changes.find(i => i > select.selectedIndex - 1) ?? changes[0]
       : plan[which];
     if (index === undefined || (which === 'last' && plan.first === plan.last)) return;
     if (select.selectedIndex === index + 1) select.focus();
@@ -2947,6 +2960,9 @@ if (municipalFollow) {
   $('follow-first').onclick = () => chooseOnDay('first');
   $('follow-last').onclick = () => chooseOnDay('last');
   $('follow-day-change').onclick = () => chooseOnDay('change');
+  for (const kind of dayChangeKinds) {
+    $('follow-day-' + kind).onclick = () => chooseOnDay('change', kind);
+  }
   previousButton.onclick = () => selectSaved(select.selectedIndex - 1);
   nextButton.onclick = () => {
     if (select.selectedIndex > 0) selectSaved(select.selectedIndex + 1);
