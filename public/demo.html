@@ -115,7 +115,10 @@
   #joint-list li { padding: .7rem 0; border-top: 1px solid var(--line); }
   #joint-list div { margin-top: .3rem; }
   #joint-list .btn { display: block; max-width: 100%; margin-top: .4rem; }
-  #joint-back[hidden] { display: none; }
+  #joint-back[hidden], #joint-jumps[hidden] { display: none; }
+  #joint-list li:focus { outline: 2px solid currentColor; outline-offset: 2px; }
+  #joint-jumps { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 14rem), 1fr)); }
+  #joint-jumps .btn { white-space: normal; overflow-wrap: anywhere; }
   #joint-filter, #joint-day, #joint-product { width: 100%; min-width: 0; }
   .lane h2 { margin-bottom: 2px; }
   .lane-sub { margin-bottom: 12px; }
@@ -158,6 +161,7 @@
     </div>
     <button type="button" class="btn ghost" id="joint-back" hidden>Back to issue times</button>
     <p id="joint-count" role="status"></p>
+    <div id="joint-jumps" class="row" hidden></div>
     <p id="joint-totals" class="small" aria-live="polite" aria-atomic="true" hidden></p>
     <ol id="joint-list"></ol>
     <div class="row">
@@ -629,10 +633,48 @@ function showJointArchive(history) {
     const end = pair[key].bulletin;
     return report && report.position <= end.position && origins.get(report) === origins.get(end);
   }
-  function render(restore = null) {
+  function traceJumps(matches) {
+    const controls = $('joint-jumps');
+    const buttons = [];
+    function jump(label, row) {
+      const index = matches.indexOf(row);
+      if (index < 0) return;
+      const button = document.createElement('button');
+      button.type = 'button';
+      button.className = 'btn ghost';
+      button.textContent = label;
+      button.setAttribute('aria-controls', 'joint-list');
+      button.onclick = () => {
+        page = Math.floor(index / limit);
+        render(null, row);
+      };
+      buttons.push(button);
+    }
+    if (sequence?.pair) {
+      for (const key of hazards) {
+        const origin = origins.get(sequence.pair[key].bulletin);
+        const start = matches.find(row => row[key]?.bulletin?.position === origin.position);
+        jump('Jump to ' + key + ' issuance #' + origin.position, start);
+      }
+      jump('Jump to both changes', sequence.pair);
+    } else if (sequence && matches.length > 1) {
+      const { key, bulletin } = sequence;
+      const chosen = matches.find(row => row[key].bulletin === bulletin);
+      // A gap can start at a cancellation or an omission, never assume issuance.
+      const first = matches[0], last = matches.at(-1);
+      const number = row => names[key] + ' #' + row[key].bulletin.position;
+      jump('First in trace · ' + number(first), first);
+      if (chosen && chosen !== first && chosen !== last)
+        jump('Selected report · ' + number(chosen), chosen);
+      jump('Last in trace · ' + number(last), last);
+    }
+    controls.hidden = !buttons.length;
+    controls.replaceChildren(...buttons);
+  }
+  function render(restore = null, focusRow = null) {
     back.hidden = !sequence;
     filter.disabled = day.disabled = product.disabled = !!sequence;
-    let returnButton;
+    let returnButton, targetRow;
     const note = $('joint-pair-note');
     note.hidden = !!sequence || !['paired', 'different'].includes(filter.value);
     note.textContent = note.hidden ? '' : filter.value === 'paired'
@@ -690,9 +732,14 @@ function showJointArchive(history) {
       (sequence?.origin ? '\n' + sequenceSummary(matches, sequence.key) : '');
     prev.disabled = !page;
     next.disabled = offset + limit >= matches.length;
+    traceJumps(matches);
     $('joint-list').start = offset + 1;
     $('joint-list').replaceChildren(...visible.map(row => {
       const item = document.createElement('li');
+      if (row === focusRow) {
+        item.tabIndex = -1;
+        targetRow = item;
+      }
       const stamp = document.createElement('strong');
       stamp.textContent = row.issuedAt.slice(0, -6).replace('T', ' ') + ' JST';
       item.append(stamp);
@@ -754,7 +801,7 @@ function showJointArchive(history) {
       }
       return item;
     }));
-    returnButton?.focus();
+    (targetRow ?? returnButton)?.focus();
   }
   back.onclick = () => {
     if (!sequence) return;
