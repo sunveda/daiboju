@@ -107,7 +107,7 @@
   .forecast th, .forecast td { padding: .35rem .5rem; border-bottom: 1px solid var(--line); text-align: left; }
   .forecast details { margin-top: 1rem; }
   #joint-archive { overflow-wrap: anywhere; }
-  #joint-summary, #joint-queues, #joint-count, #joint-totals { white-space: pre-line; }
+  #joint-summary, #joint-queues, #joint-count, #joint-totals, #joint-differences p { white-space: pre-line; }
   #joint-archive h2, #joint-archive p { margin-bottom: .7rem; }
   #joint-list li > strong { font-size: .9rem; font-variant-numeric: tabular-nums; }
   #joint-archive .btn { min-width: 0; padding-inline: .4em; font-size: 1rem; }
@@ -181,7 +181,9 @@
         <summary>Compare saved reports by product</summary>
         <p class="small">A shared issue time can include different products. Each history starts at its own issuance.</p>
         <p class="small" id="joint-rain-diff"></p>
+        <p class="small" id="joint-rain-first" hidden></p>
         <p class="small" id="joint-landslide-diff"></p>
+        <p class="small" id="joint-landslide-first" hidden></p>
       </details>
       <button type="button" id="joint-other" aria-describedby="joint-result" class="btn ghost" aria-controls="joint-count joint-list" hidden></button>
     </div>
@@ -771,7 +773,12 @@ function showJointArchive(history) {
     function clearOffer() {
       details.hidden = true;
       details.open = false;
-      for (const key of hazards) $('joint-' + key + '-diff').textContent = '';
+      for (const key of hazards) {
+        $('joint-' + key + '-diff').textContent = '';
+        const first = $('joint-' + key + '-first');
+        first.textContent = '';
+        first.hidden = true;
+      }
       other.hidden = true;
       other.onclick = null;
       other.textContent = '';
@@ -811,14 +818,28 @@ function showJointArchive(history) {
         // Both exports come from this timeline. A row can belong to just one product in either pair.
         for (const key of hazards) {
           let both = 0, selectedOnly = 0, fileOnly = 0;
+          let firstSelected, firstFile;
           for (const row of timeline) {
             const here = inPair(row, key, pair), there = inPair(row, key, match.pair);
             if (here && there) both++;
-            else if (here) selectedOnly++;
-            else if (there) fileOnly++;
+            else if (here) {
+              selectedOnly++;
+              firstSelected ??= row;
+            } else if (there) {
+              fileOnly++;
+              firstFile ??= row;
+            }
           }
           $('joint-' + key + '-diff').textContent = names[key] + ' · In both ' + both +
             ' · Selected pair only ' + selectedOnly + ' · Saved file only ' + fileOnly;
+          const first = $('joint-' + key + '-first');
+          const describe = (row, side) => 'First ' + key + ' report only in ' + side +
+            ' · #' + row[key].bulletin.position + ' · ' + row.issuedAt.slice(0, -6).replace('T', ' ') + ' JST';
+          first.textContent = [
+            firstSelected && describe(firstSelected, 'selected pair'),
+            firstFile && describe(firstFile, 'saved file'),
+          ].filter(Boolean).join('\n');
+          first.hidden = !first.textContent;
         }
         details.hidden = false;
         other.textContent = 'Open matching pair · ' +
