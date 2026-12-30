@@ -137,9 +137,11 @@
       <option value="landslide">Landslide</option>
     </select>
     <label for="joint-filter">Show issue times</label>
-    <select id="joint-filter">
+    <select id="joint-filter" aria-describedby="joint-pair-note">
       <option value="all">All saved times</option>
       <option value="both">Both list the area</option>
+      <option value="paired">Both report changes</option>
+      <option value="different">Changes differ</option>
       <option value="changes">Changes or cancellations</option>
       <option value="escalation">Reported escalations</option>
       <option value="downgrade">Reported downgrades</option>
@@ -149,6 +151,7 @@
       <option value="unlinked">Updates without a linked issuance</option>
       <option value="boundaries">Reports behind gaps</option>
     </select>
+    <p class="small muted" id="joint-pair-note" hidden></p>
     <div id="joint-dates" hidden>
       <label for="joint-day">Issue date (JST)</label>
       <select id="joint-day" autocomplete="off" aria-controls="joint-list"></select>
@@ -580,6 +583,12 @@ function showJointArchive(history) {
     if (filter.value === 'both') return !!(row.rain?.bulletin && row.landslide?.bulletin);
     const { bulletin, unlistedReports } = row[key];
     switch (filter.value) {
+      case 'paired':
+      case 'different': {
+        const rain = row.rain?.bulletin?.reportedChange;
+        const landslide = row.landslide?.bulletin?.reportedChange;
+        return !!(rain && landslide) && (filter.value === 'paired' || rain !== landslide);
+      }
       case 'changes': return !!bulletin?.reportedChange;
       case 'escalation':
       case 'downgrade':
@@ -617,6 +626,11 @@ function showJointArchive(history) {
     back.hidden = !sequence;
     filter.disabled = day.disabled = product.disabled = !!sequence;
     let returnButton;
+    const note = $('joint-pair-note');
+    note.hidden = !!sequence || !['paired', 'different'].includes(filter.value);
+    note.textContent = note.hidden ? '' : filter.value === 'paired'
+      ? 'Each report must record an escalation, downgrade or cancellation at the same issue time.'
+      : 'Rain and landslide reports must record different changes at the same issue time. Cancellations count as changes.';
     const times = timeline.filter(row => {
       // Compare verified origin objects within one product, never by time alone.
       if (sequence) {
