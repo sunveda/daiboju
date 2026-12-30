@@ -8,8 +8,10 @@ async function mountConsole(catalog = { scenarios: {} }, download = null, { cloc
   const controls = new Map([...html.matchAll(/ id="([^"]+)"/g)].map(([, id]) =>
     [id, { replaceChildren() { this.textContent = ''; }, removeAttribute(name) { delete this[name]; } }]));
   const get = id => controls.get(id);
-  get('joint-back').focus = function () { this.focused = true; };
-  for (const id of ['joint-list', 'joint-jumps', 'follow-absent-list', 'follow-current-list', 'follow-omissions-list', 'follow-sequence-list']) {
+  for (const id of ['joint-back', 'joint-count']) {
+    get(id).focus = function () { this.focused = true; };
+  }
+  for (const id of ['joint-list', 'joint-jumps', 'joint-pairs', 'follow-absent-list', 'follow-current-list', 'follow-omissions-list', 'follow-sequence-list']) {
     if (get(id)) get(id).replaceChildren = function (...items) { this.items = items; };
   }
   const select = {
@@ -4512,7 +4514,7 @@ test('shared times span pages without counting omissions or dropping full trace 
   assert.deepEqual(calls, original);
 });
 
-test('paired export previews count the full trace at each cutoff across pages and changes of issuance', async () => {
+function staggeredPairs() {
   const h = pairedArchive();
   h.end = '2026-11-28';
   for (const [i, row] of h.timeline.entries()) {
@@ -4530,6 +4532,52 @@ test('paired export previews count the full trace at each cutoff across pages an
     } };
   }
   Object.assign(h.products.landslide, { bulletinCount: 9, unlistedReports: 0 });
+  return h;
+}
+
+test('step across matching paired traces, skip a single report and restore the selected page', async () => {
+  const { get, calls } = await mountConsole({ scenarios: {}, jointHistory: staggeredPairs() });
+  const before = [...calls];
+  const rows = () => get('joint-list').items;
+  const controls = () => get('joint-pairs').items;
+  assert.equal(get('joint-pairs').hidden, true);
+  rows()[6].children[3].onclick();
+  assert.deepEqual(controls().map(b => b.textContent), [
+    'Earlier pair · 2026-11-27 10:05:00 JST', 'Later pair · 2026-11-27 10:08:00 JST',
+  ]);
+  const later = controls()[1];
+  get('joint-result').textContent = 'Previous file result';
+  later.onclick();
+  assert.equal(get('joint-result').textContent, '');
+  assert.equal(get('joint-count').focused, true);
+  assert.match(get('joint-count').textContent, /^Through 2026-11-27 10:08:00 JST/);
+  assert.equal(controls()[1].textContent, 'Later pair · 2026-11-28 00:00:00 JST');
+  controls()[1].onclick();
+  assert.equal(rows().length, 2);
+  assert.equal(controls().length, 1);
+  controls()[0].onclick();
+  get('joint-back').onclick();
+  assert.equal(rows()[0].children[3].focused, true);
+  assert.equal(get('joint-pairs').hidden, true);
+  assert.equal(controls().length, 0);
+  later.onclick();
+  assert.equal(get('joint-back').hidden, true);
+  get('joint-filter').value = 'exportable';
+  get('joint-filter').onchange();
+  get('joint-day').value = '2026-11-27';
+  get('joint-day').onchange();
+  rows()[7].children[3].onclick();
+  assert.deepEqual(controls().map(b => b.textContent), ['Earlier pair · 2026-11-27 10:06:00 JST']);
+  controls()[0].onclick();
+  get('joint-back').onclick();
+  assert.equal(rows()[6].children[3].focused, true);
+  assert.equal(get('joint-day').value, '2026-11-27');
+  assert.equal(get('joint-filter').value, 'exportable');
+  assert.deepEqual(calls, before);
+});
+
+test('paired export previews count the full trace at each cutoff across pages and changes of issuance', async () => {
+  const h = staggeredPairs();
   const { get, calls } = await mountConsole({ scenarios: {}, jointHistory: h });
   const before = [...calls];
   const rows = () => get('joint-list').items;
