@@ -1139,15 +1139,31 @@ def municipal_changes(snapshot, hazard, area_code, *, with_issuance=False):
     }
 
 
-def check_changes_file(path, report):
+def check_changes_file(path, snapshot, hazard, area_code, *, with_issuance=False):
     # Match the browser's byte comparison. Never parse or print the supplied file.
-    expected = (json.dumps(report, ensure_ascii=False, indent=2) + "\n").encode("utf-8")
+    def export(traced):
+        report = municipal_changes(snapshot, hazard, area_code, with_issuance=traced)
+        data = (json.dumps(report, ensure_ascii=False, indent=2) + "\n").encode("utf-8")
+        return data, len(report["changes"])
+
+    expected, count = export(with_issuance)
     if not path.is_file():
         raise ValueError("Expected a local changes file")
     with path.open("rb") as saved:
-        if saved.read(len(expected) + 1) != expected:
-            raise ValueError("Different from the current changes export")
-    return {"match": True, "version": report["version"], "changes": len(report["changes"])}
+        actual = saved.read(len(expected) + 1)
+        if actual == expected:
+            return {"match": True, "version": 2 if with_issuance else 1, "changes": count}
+        # Version 2 always adds issuance fields to at least one change. Length
+        # can rule an alternative out, but only complete bytes can confirm it.
+        if (len(actual) < len(expected) if with_issuance else len(actual) > len(expected)):
+            other, _ = export(not with_issuance)
+            if len(other) > len(actual):
+                actual += saved.read(len(other) + 1 - len(actual))
+            if actual == other:
+                hint = ("Matches version 1. Remove --with-issuance and check again."
+                        if with_issuance else "Matches version 2. Add --with-issuance and check again.")
+                raise ValueError("Different from the current changes export. " + hint)
+    raise ValueError("Different from the current changes export")
 
 
 def municipal_sequences(rows, trace):
@@ -1648,14 +1664,15 @@ def main():
                 result = drill_history(db, args.hazard, getattr(args, "area_code", None), args.start, args.end or args.start,
                                        allow_empty=getattr(args, "allow_empty", False),
                                        omission_times=args.command == "drill-history" and
-                                       (args.omission_times or trace_history))
+                                       (args.omission_times or trace_history or args.check_changes is not None))
                 if args.command == "drill-history" and args.check_comparison:
                     checked = check_comparison_file(args.check_comparison, result, args.hazard, args.area_code)
                     print(json.dumps(checked))
                     return 0
                 if args.command == "drill-history" and args.check_changes:
-                    report = municipal_changes(result, args.hazard, args.area_code, with_issuance=args.with_issuance)
-                    print(json.dumps(check_changes_file(args.check_changes, report)))
+                    checked = check_changes_file(args.check_changes, result, args.hazard, args.area_code,
+                                                 with_issuance=args.with_issuance)
+                    print(json.dumps(checked))
                     return 0
                 if trace_history:
                     result["updateTrace"] = trace_municipal_updates(result, with_issuance=args.with_issuance)
