@@ -1329,12 +1329,22 @@ def find_drill_changes(snapshot, wanted, *, with_previous=False, trace_updates=F
             "matchingTimelines": groups, **drill_queue(snapshot)}
 
 
-def drill_history(db, hazard, area_code, start, end, *, allow_empty=False, omission_times=False):
+def validate_drill_window(area_code, start, end):
     if area_code is not None and not re.fullmatch(r"[0-9]{7}", area_code):
         raise ValueError("Expected a seven-digit JMA municipal area code")
     if end < start:
         raise ValueError("End date precedes start date")
-    documents, pending, retries, oldest = weather_queue_snapshot(db, PRODUCTS[hazard][0])
+
+
+def drill_history(db, hazard, area_code, start, end, *, allow_empty=False, omission_times=False):
+    validate_drill_window(area_code, start, end)
+    source = weather_queue_snapshot(db, PRODUCTS[hazard][0])
+    return project_drill_queue(source, hazard, area_code, start, end,
+                               allow_empty=allow_empty, omission_times=omission_times)
+
+
+def project_drill_queue(source, hazard, area_code, start, end, *, allow_empty, omission_times):
+    documents, pending, retries, oldest = source
     queue = {"pendingDownloads": pending, "retryPending": retries}
     # JavaScript dates support up to 100 million days from the Unix epoch.
     if oldest is not None and oldest <= 8_640_000_000_000:
@@ -1356,6 +1366,59 @@ def drill_history(db, hazard, area_code, start, end, *, allow_empty=False, omiss
     except (ValueError, ET.ParseError) as exc:
         raise ValueError(f"{exc} ({pending} pending downloads for this product)") from exc
     return {**history, **queue}
+
+
+def drill_timeline(db, area_code, start, end):
+    """Group saved municipal evidence at equal instants without carrying any level forward."""
+    validate_drill_window(area_code, start, end)
+    if area_code is None:
+        raise ValueError("Expected a seven-digit JMA municipal area code")
+    # Hold one SQLite snapshot only while reading both URL and queue indexes.
+    # Report bodies are immutable. Release the reader before parsing their XML.
+    db.execute("SAVEPOINT municipal_indexes")
+    try:
+        sources = {hazard: weather_queue_snapshot(db, PRODUCTS[hazard][0])
+                   for hazard in ("rain", "landslide")}
+    finally:
+        db.execute("RELEASE municipal_indexes")
+
+    jst = timezone(timedelta(hours=9))
+    municipality = None
+    products = {}
+    timeline = {}
+    for hazard, source in sources.items():
+        try:
+            history = project_drill_queue(source, hazard, area_code, start, end,
+                                          allow_empty=True, omission_times=True)
+        except ValueError as exc:
+            raise ValueError(f"{hazard}: {exc}") from exc
+        area = history["municipality"]
+        if area is not None:
+            if municipality is not None and municipality != area:
+                raise ValueError(f"Inconsistent municipality for {area_code} across products")
+            municipality = area
+        products[hazard] = {
+            **drill_queue(history), "bulletinCount": len(history["bulletins"]),
+            "unlistedReports": history["unlistedReports"],
+        }
+        # An omission breaks links only within its own product.
+        trace = trace_municipal_updates(history)
+        for position, row in enumerate(history["bulletins"], 1):
+            step = trace[position - 1]
+            instant = bulletin_instant(row).astimezone(jst)
+            timeline.setdefault(instant, {})[hazard] = {
+                "bulletin": {"position": position, "status": row["status"],
+                             "previousLevel": row["previousLevel"], "level": row["level"], **step},
+                "unlistedReports": 0,
+            }
+        for omission in history["omissionTimes"]:
+            instant = bulletin_instant(omission).astimezone(jst)
+            entry = timeline.setdefault(instant, {}).setdefault(hazard, {"bulletin": None})
+            entry["unlistedReports"] = omission["count"]
+    return {
+        "areaCode": area_code, "municipality": municipality, "products": products,
+        "timeline": [{"issuedAt": instant.isoformat(), **timeline[instant]} for instant in sorted(timeline)],
+    }
 
 
 def main():
@@ -1487,6 +1550,11 @@ def main():
     volcano.add_argument("volcano_code", help="three-digit JMA volcano code")
     volcano.add_argument("start", type=date.fromisoformat)
     volcano.add_argument("end", type=date.fromisoformat, nargs="?")
+    combined = commands.add_parser("drill-timeline", help="align saved rain and landslide evidence by JST issue time")
+    combined.add_argument("database")
+    combined.add_argument("area_code", help="seven-digit JMA municipal area code")
+    combined.add_argument("start", type=date.fromisoformat, help="first JST issue date (YYYY-MM-DD)")
+    combined.add_argument("end", type=date.fromisoformat, nargs="?", help="last JST issue date (inclusive)")
     flashes = commands.add_parser("weather-flashes", help="show prefectural weather flashes and legacy record-rain reports")
     flashes.add_argument("database")
     flashes.add_argument("start", type=date.fromisoformat, help="first JST issue date (YYYY-MM-DD)")
@@ -1618,7 +1686,7 @@ def main():
         print(json.dumps(result, ensure_ascii=False))
         return int(bool(result["errors"]))
     if args.command in ("backup", "verify", "pending", "pending-hazards", "inventory", "read", "list", "municipal-history",
-                        "drill-history", "drill-areas", "volcano-town", "volcano-codes", "volcano-history", "weather-flashes", "typhoon-history", "typhoon-areas"):
+                        "drill-history", "drill-areas", "drill-timeline", "volcano-town", "volcano-codes", "volcano-history", "weather-flashes", "typhoon-history", "typhoon-areas"):
         with closing(
             sqlite3.connect(
                 Path(args.database).resolve().as_uri() + "?mode=ro", uri=True
@@ -1704,6 +1772,10 @@ def main():
                 reports = weather_flash_history(documents, args.start, args.end or args.start)
                 pending = {title: count for title, (_, count) in snapshots.items()}
                 print(json.dumps({"reports": reports, "pendingDownloadsByProduct": pending}, ensure_ascii=False, indent=2))
+                return 0
+            if args.command == "drill-timeline":
+                result = drill_timeline(db, args.area_code, args.start, args.end or args.start)
+                print(json.dumps(result, ensure_ascii=False))
                 return 0
             if args.command in ("drill-history", "drill-areas"):
                 trace_history = args.command == "drill-history" and (

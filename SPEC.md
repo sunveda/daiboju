@@ -545,6 +545,18 @@ Both feeds share the download queue and the per-poll report limit. A regular cap
 
 On 2026-11-29 this procedure saved an [R06 heavy-rain report](https://www.data.jma.go.jp/developer/xml/data/20261129010554_0_VPWW55_260000.xml) with information-kind version `1.5_0`. The four groups contained 1, 2, 7 and 26 items. The saved bytes had SHA-256 `244d2caca088ff95a9e155befa4a1109ce6104021cc23efa69d24a52ffc5bf74`. These are properties of that specific report. The collector runs locally, independently of the listener. The Kanagawa exercises below cover one version of the heavy-rain format. Broader version-specific mapping and live routing remain open.
 
+#### Compare rain and landslide reports for one municipality
+
+Run the following read-only command against the [four-product archive](#collect-all-four-hazard-products-in-one-archive). Omit the end date for one JST day.
+
+~~~sh
+python3 scripts/archive_jma.py drill-timeline .jma-replay/bulletins.sqlite 4720900 2026-11-27 2026-11-28
+~~~
+
+The command reads both product indexes in one SQLite snapshot. It groups the saved evidence by issue instant in Japan time. An entry with both products has no implied order. Within each product, `bulletin.position` refers to its own one-based `drill-history` list over the same dates. The bulletin ID, reported change, issuance link and levels come only from that product. A rain cancellation cannot close a landslide sequence.
+
+A missing product key means this archive has no evidence for that product at that instant. A null bulletin with a positive `unlistedReports` count means the area was omitted. A listed bulletin and omissions can share a timestamp. The command never carries a level forward, infers an all-clear or sends a message. Check each product’s pending and retry counts separately. They cover all dates. The combined view fails if either history fails validation or the selected code has conflicting municipality names.
+
 #### Replay a collector archive in the drill console
 
 To browse all municipalities present in a saved rain or landslide product, start the local console with the following command. The optional second date extends the window through the end of that JST day.
